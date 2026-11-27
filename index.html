@@ -1766,6 +1766,8 @@
         <div id="fatture-stato-solleciti"></div>
 
         <div class="card no-print" id="fatture-detail-actions"></div>
+        <!-- 104.4 — «✉️ Testo e-mail»: il testo per mandare la fattura (solo a schermo) -->
+        <div class="no-print" id="fatture-mail"></div>
         <div class="no-print" id="fatture-allegato-banner" role="status" aria-live="polite"></div>
         <!-- FASE 58 — contratto e acconti del cantiere: SOLO a schermo, fuori da
              fatture-print e no-print. Non va mai in stampa né nel PDF. -->
@@ -2769,6 +2771,37 @@
             Giorni. Quanto prima della scadenza una fattura entra fra quelle «in scadenza».
           </div>
         </div>
+      </div>
+
+      <!-- 104.4 — il testo e-mail della fattura (per la ditta) e la firma (per chi è entrato) -->
+      <div class="card">
+        <div class="card-title">✉️ Testo e-mail della fattura</div>
+        <p style="font-size:13px; color:var(--text2); margin-bottom:12px">
+          È il testo che esce con «✉️ Testo e-mail» nella scheda di una fattura emessa. Su ogni fattura resta modificabile prima di copiarlo.
+        </p>
+        <div class="form-group">
+          <label for="imp-mail-testo" class="form-label">Testo di base</label>
+          <textarea id="imp-mail-testo" class="form-input" rows="11" maxlength="3000"></textarea>
+        </div>
+        <div class="form-hint" style="margin-bottom:12px">
+          Segnaposto: <code>[nome]</code> = il cliente · <code>[documento]</code> = «fattura» o «nota di credito» ·
+          <code>[numero]</code> = il numero · <code>[data]</code> = la data della fattura · <code>[oggetto]</code> = il cantiere
+          (o la prima riga) · <code>[importo]</code> = il totale · <code>[scadenza]</code> = la data di scadenza ·
+          <code>[sconto]</code> = la frase dello sconto, solo se nella fattura c&rsquo;è il testo dello sconto (se no la riga sparisce).
+          Il testo finisce con «Cordiali saluti»: la firma la mette la tua posta, oppure quella qui sotto.
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn-primary" onclick="salvaImpostazioniMail()">💾 Salva il testo</button>
+          <button type="button" class="btn-secondary" onclick="ripristinaTestoMail()">↺ Ripristina quello di partenza</button>
+        </div>
+        <div class="form-group" style="margin-top:14px">
+          <label class="form-label-check"><input type="checkbox" id="imp-mail-firma-si" /> <span>Aggiungi la firma al testo (vale solo per te)</span></label>
+          <textarea id="imp-mail-firma" class="form-input" rows="4" maxlength="600" placeholder="La tua firma: nome, ruolo, telefono"></textarea>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn-secondary" onclick="salvaFirmaMail()">💾 Salva la mia firma</button>
+        </div>
+        <div id="imp-mail-banner" role="status" aria-live="polite"></div>
       </div>
 
       <!-- 90 — i testi e i termini proposti per le rate del contratto -->

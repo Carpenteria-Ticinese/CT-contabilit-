@@ -9400,6 +9400,7 @@ async function viewFattura(id) {
   html('fatture-detail-banner', '')
   html('fatture-print', loadingRow('Caricamento fattura…'))
   html('fatture-detail-actions', '')
+  html('fatture-mail', '')   // 104.4
   html('fatture-stato-vendita', '')   // 103
   html('fatture-conto-schermo', '')   // 104
   try {
@@ -10288,6 +10289,8 @@ function renderDetailActions(f) {
   }
   // Stesso CSS di stampa, stesso risultato: cambia solo il nome del file proposto.
   a += '<button class="btn-secondary" onclick="scaricaFatturaPDF()">📄 Scarica PDF</button>'
+  // 104.4 — il testo per mandarla, accanto al PDF (solo emessa: una bozza non si manda).
+  if (f.stato === 'emessa') a += '<button class="btn-secondary" onclick="apriTestoEmailFattura()">✉️ Testo e-mail</button>'
   // FASE 21 — la busta col destinatario gia' pronto.
   a += '<button class="btn-secondary" onclick="apriBustaDaFattura(\'' + esc(f.id) + '\')">✉️ Stampa busta</button>'
   // FASE 7 — il PDF si allega dopo averlo generato: da li' entra nel pacchetto
@@ -12077,6 +12080,7 @@ async function initImpostazioniPage() {
     // 61h — spese, tasso di mora e i tre testi dei solleciti.
     riempiImpostazioniSolleciti()
     riempiImpostazioniRate()   // 90
+    riempiImpostazioniMail()   // 104.4
   } catch (_) { /* i dati della ditta si caricano lo stesso */ }
   html('impostazioni-banner', loadingRow('Caricamento dati azienda…'))
   try {
@@ -30218,3 +30222,167 @@ moduloPulito('movimento')
 // 79·4 — in fondo al menu la versione VERA, dalla stessa costante del
 // programma: prima c'era scritto «v1 · Giugno 2026» a mano, da sempre.
 ;(function () { var v = el('sidebar-versione'); if (v) v.textContent = 'Versione ' + VERSIONE })()
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 104.4 (Umberto, 27.11.2026, RISPOSTE_1955 e 2000) — «✉️ Testo e-mail» della fattura emessa.
+// Come «Testo mail» di Preventivi: testo pronto, «📋 Copia» e «✉️ Apri la mail» (il programma di posta, con
+// destinatario, oggetto e testo; il PDF lo allega Umberto). Niente invio automatico. Niente IBAN nel testo.
+// Il testo base si cambia in Impostazioni ditta. Finisce con «Cordiali saluti», senza firma; la firma è PER UTENTE.
+// ══════════════════════════════════════════════════════════════════════════════
+var CHIAVE_TESTO_MAIL_FATTURA = 'testo_mail_fattura'
+var TESTO_MAIL_FATTURA_BASE =
+  'Gentile [nome],\n\n' +
+  'in allegato le inviamo la [documento] n. [numero] del [data] per: [oggetto].\n\n' +
+  'Importo: CHF [importo]\n' +
+  'Da pagare entro il [scadenza].\n' +
+  '[sconto]\n' +
+  '\nRestiamo a disposizione per qualsiasi domanda.\n\n' +
+  'Cordiali saluti'
+function chiaveFirmaMail() { return 'firma_mail_' + ((currentUser && currentUser.id) || 'nessuno') }
+function testoMailFatturaBase() {
+  var t = impostazione(CHIAVE_TESTO_MAIL_FATTURA, null)
+  return (t == null || !String(t).trim()) ? TESTO_MAIL_FATTURA_BASE : String(t)
+}
+// La firma di chi è entrato: { attiva, testo }. Di base spenta (Umberto ha la firma nella sua posta).
+function firmaMailUtente() {
+  var g = impostazione(chiaveFirmaMail(), null)
+  if (g == null) return { attiva: false, testo: '' }
+  try { var o = JSON.parse(g); return { attiva: !!o.attiva, testo: String(o.testo || '') } } catch (_) { return { attiva: false, testo: '' } }
+}
+// Di che cosa parla la fattura: il cantiere, se c'è; se no la prima riga con un testo.
+function oggettoFatturaPerMail(f, righe) {
+  var c = (f && f.cantiere_id) ? (cantieriCache || []).filter(function (x) { return x.id === f.cantiere_id })[0] : null
+  if (c) return nomeCantiere(c, false)
+  var r = (righe || []).filter(function (x) { return x && String(x.descrizione || '').trim() && x.tipo_riga !== 'testo' })[0]
+  return r ? String(r.descrizione).trim().split('\n')[0].slice(0, 120) : ''
+}
+// La riga dello sconto: SOLO se nella fattura c'è il testo dello sconto, con la cifra.
+function rigaScontoMail(f) {
+  var st = f ? scontiTestoCache[f.id] : null
+  if (!st || !(st.importo > 0) || f.tipo === 'nota_credito') return ''
+  var s = scontoCassaDi(f, { sconto_cassa_giorni: st.giorni, sconto_cassa_importo: st.importo })
+  if (!s) return ''
+  return 'Pagando entro il ' + (s.entro ? fmtDate(s.entro) : st.giorni + ' giorni dalla data della fattura') +
+    ' può versare CHF ' + fmtNumIt(s.scontato) + ' invece di CHF ' + fmtNumIt(s.totale) + ' (sconto di CHF ' + fmtNumIt(s.sconto) + ').'
+}
+function datiMailFattura(f, righe) {
+  var nc = f.tipo === 'nota_credito'
+  return {
+    nome: String(f.cliente_nome || '').trim(),
+    documento: nc ? 'nota di credito' : 'fattura',
+    numero: f.numero || '',
+    data: f.data_emissione ? fmtDate(f.data_emissione) : '',
+    oggetto: oggettoFatturaPerMail(f, righe),
+    importo: fmtNumIt(safeNum(f.totale) || 0),
+    scadenza: f.data_scadenza ? fmtDate(f.data_scadenza) : '',
+    sconto: rigaScontoMail(f)
+  }
+}
+// I segnaposto, sostituiti. Una riga che resta vuota perché il dato non c'è (lo sconto, la scadenza) sparisce.
+function compilaTestoMail(testo, v) {
+  var righe = String(testo || '').replace(/\r\n/g, '\n').split('\n')
+  var fuori = []
+  righe.forEach(function (riga) {
+    var vuota = false
+    var r = riga.replace(/\[(nome|documento|numero|data|oggetto|importo|scadenza|sconto)\]/g, function (_, k) {
+      var x = v[k] == null ? '' : String(v[k])
+      if (!x) vuota = true
+      return x
+    })
+    if (vuota) r = r.replace(/ per: \.$/, '.')   // «per: .» senza oggetto
+    if (vuota && !r.replace(/[\s:.,;–-]|CHF|Da pagare entro il|per/g, '').trim()) return   // la riga non dice più niente
+    fuori.push(r)
+  })
+  return fuori.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+function testoMailFattura(f, righe) {
+  var t = compilaTestoMail(testoMailFatturaBase(), datiMailFattura(f, righe))
+  var firma = firmaMailUtente()
+  if (firma.attiva && firma.testo.trim()) t += '\n' + firma.testo.trim()
+  return t
+}
+function oggettoMailFattura(f, righe) {
+  var v = datiMailFattura(f, righe)
+  var doc = v.documento.charAt(0).toUpperCase() + v.documento.slice(1)
+  return doc + (v.numero ? ' n. ' + v.numero : '') + (v.oggetto ? ' – ' + v.oggetto : '')
+}
+function emailClienteFattura(f) {
+  var c = (f && f.contatto_id) ? (contattiCache || []).filter(function (x) { return x.id === f.contatto_id })[0] : null
+  return c && c.email ? String(c.email).trim() : ''
+}
+function linkMailFattura(email, oggetto, testo) {
+  return 'mailto:' + encodeURIComponent(email || '') + '?subject=' + encodeURIComponent(oggetto) + '&body=' + encodeURIComponent(testo)
+}
+// Il riquadro sotto la barra della fattura.
+function apriTestoEmailFattura() {
+  var f = currentDetailFattura
+  if (!f) return
+  var box = el('fatture-mail')
+  if (box && box.innerHTML && box.getAttribute && box.getAttribute('data-per') === f.id) { html('fatture-mail', ''); box.setAttribute('data-per', ''); return }
+  var righe = righeDetailCorrenti || []
+  var oggetto = oggettoMailFattura(f, righe), testo = testoMailFattura(f, righe), email = emailClienteFattura(f)
+  html('fatture-mail',
+    '<div class="card testo-mail-fattura">' +
+      '<div class="card-title">✉️ Testo e-mail</div>' +
+      '<div class="form-hint">Testo pronto con i dati di questa fattura. Rileggilo, poi «📋 Copia» o «✉️ Apri la mail». ' +
+        'Il PDF lo alleghi tu («📄 Scarica PDF»). Niente parte da solo.</div>' +
+      (email ? '' : '<div class="form-hint">⚠️ Il cliente non ha un indirizzo e-mail in Anagrafiche: la mail si apre senza destinatario.</div>') +
+      '<label class="form-label" for="mail-fatt-oggetto">Oggetto</label>' +
+      '<input type="text" id="mail-fatt-oggetto" class="form-input" value="' + esc(oggetto) + '" />' +
+      '<label class="form-label" for="mail-fatt-testo" style="margin-top:8px">Testo</label>' +
+      '<textarea id="mail-fatt-testo" class="form-input" rows="14">' + esc(testo) + '</textarea>' +
+      '<div class="form-actions">' +
+        '<button type="button" class="btn-primary" onclick="copiaTestoEmailFattura()">📋 Copia</button>' +
+        '<button type="button" class="btn-secondary" onclick="apriMailFattura()">✉️ Apri la mail</button>' +
+        '<button type="button" class="btn-secondary" onclick="html(\'fatture-mail\', \'\')">✖ Chiudi</button>' +
+      '</div>' +
+      '<div id="mail-fatt-msg" role="status" aria-live="polite"></div>' +
+    '</div>')
+  if (box && box.setAttribute) box.setAttribute('data-per', f.id)
+}
+async function copiaNegliAppunti(testo) {
+  try { await navigator.clipboard.writeText(testo); return true } catch (_) { /* ripiego qui sotto */ }
+  try {
+    var ta = document.createElement('textarea')
+    ta.value = testo; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.left = '-9999px'
+    document.body.appendChild(ta); ta.select()
+    var fatto = document.execCommand('copy')
+    document.body.removeChild(ta)
+    return !!fatto
+  } catch (__) { return false }
+}
+async function copiaTestoEmailFattura() {
+  var ok = await copiaNegliAppunti(getVal('mail-fatt-testo'))
+  html('mail-fatt-msg', '<span class="form-hint">' + (ok ? '✅ Copiato: incollalo nella mail e rileggilo.' : '❌ Non riesco a copiare: seleziona il testo e copialo a mano.') + '</span>')
+}
+function apriMailFattura() {
+  var f = currentDetailFattura
+  if (!f) return
+  window.location.href = linkMailFattura(emailClienteFattura(f), getVal('mail-fatt-oggetto'), getVal('mail-fatt-testo'))
+  html('mail-fatt-msg', '<span class="form-hint">✉️ Mail aperta nel programma di posta: allega il PDF e rileggi prima di mandare.</span>')
+}
+// Impostazioni ditta: il testo base (per la ditta) e la firma (per chi è entrato).
+function riempiImpostazioniMail() {
+  setVal('imp-mail-testo', testoMailFatturaBase())
+  var fm = firmaMailUtente()
+  if (el('imp-mail-firma-si')) el('imp-mail-firma-si').checked = fm.attiva
+  setVal('imp-mail-firma', fm.testo)
+}
+async function salvaImpostazioniMail() {
+  try {
+    var t = getVal('imp-mail-testo')
+    await salvaImpostazioneConta(CHIAVE_TESTO_MAIL_FATTURA, t.trim() ? t : TESTO_MAIL_FATTURA_BASE, 'Testo e-mail della fattura (104.4).')
+    showFattureBanner('imp-mail-banner', 'ok', 'Testo e-mail salvato.')
+  } catch (e) { showFattureBanner('imp-mail-banner', 'err', 'Testo e-mail non salvato: ' + (e.message || e)) }
+}
+async function ripristinaTestoMail() {
+  setVal('imp-mail-testo', TESTO_MAIL_FATTURA_BASE)
+  await salvaImpostazioniMail()
+}
+async function salvaFirmaMail() {
+  try {
+    var v = JSON.stringify({ attiva: !!(el('imp-mail-firma-si') && el('imp-mail-firma-si').checked), testo: getVal('imp-mail-firma') })
+    await salvaImpostazioneConta(chiaveFirmaMail(), v, 'Firma nel testo e-mail, solo per questo utente (104.4).')
+    showFattureBanner('imp-mail-banner', 'ok', 'La tua firma è salvata (vale solo per te).')
+  } catch (e) { showFattureBanner('imp-mail-banner', 'err', 'Firma non salvata: ' + (e.message || e)) }
+}
