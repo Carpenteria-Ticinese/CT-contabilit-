@@ -2806,15 +2806,36 @@ function buildIvaOptions(selectedId) {
 // non ci sono o se il programma non riesce a leggerli. La tabella `cantieri`
 // e' di App Cantieri e si legge in sola lettura: se torna vuota, la causa piu'
 // probabile sono i permessi di lettura, non un errore di questo programma.
+// 104.4 (RISPOSTE_2010) — la frase decisa, uguale nella tendina e sotto.
+var TESTO_NESSUN_CANTIERE = 'Nessun cantiere trovato — premi «Aggiorna l\'elenco» o crea la commessa in Anagrafiche'
 function notaCantieriVuoti() {
   if (cantieriCache && cantieriCache.length) return ''
   return '<div class="form-hint" role="status">' +
-           '⚠️ <strong>Nessun cantiere disponibile.</strong> I cantieri arrivano da ' +
-           'App&nbsp;Cantieri. Se in App&nbsp;Cantieri ce ne sono, il permesso di lettura ' +
-           'su questa tabella non è attivo per questo programma: la classificazione ' +
-           'funziona lo stesso, il documento resta «Ditta (generale)». ' +
-           'Con «➕ Nuovo cantiere» qui sopra ne puoi creare uno.' +
+           '⚠️ <strong>' + esc(TESTO_NESSUN_CANTIERE) + '.</strong> ' +
+           'La classificazione funziona lo stesso: il documento resta «Ditta (generale)».' +
          '</div>'
+}
+
+// 104.4 (RISPOSTE_2010) — la tendina Cantiere della classificazione non resta mai senza voci.
+// Si riempie subito, con quello che c'è; poi si leggono i cantieri e si riempie di nuovo.
+function riempiCantiereClassifica(selId) {
+  var sel = el('cls-cantiere')
+  if (!sel) return
+  sel.innerHTML = buildCantiereOptions(selId || null, true)
+  html('cls-cantiere-vuoto', notaCantieriVuoti())
+}
+// Torna true se i cantieri sono stati letti. Se la lettura si ferma, la finestra va avanti e lo dice.
+async function caricaCantieriClassifica(selId) {
+  try {
+    await loadCantieri()
+  } catch (e) {
+    riempiCantiereClassifica(selId)
+    html('cls-cantiere-vuoto', '<div class="form-hint" role="alert">❌ Cantieri non letti (' + esc(e.message || String(e)) +
+      '): premi «↻ Aggiorna l\'elenco». La classificazione funziona lo stesso.</div>')
+    return false
+  }
+  riempiCantiereClassifica(selId)
+  return true
 }
 
 function buildCantiereOptions(selectedId, includeGenerale) {
@@ -2823,6 +2844,9 @@ function buildCantiereOptions(selectedId, includeGenerale) {
   // 76 — stessa voce del menu di registrazione: vuoto = non ancora assegnato.
   var out = includeGenerale ? '<option value="">— Nessun cantiere (da assegnare) —</option>' : ''
   var list = cantieriOrdinati()
+  // 104.4 — elenco vuoto: si dice nella tendina stessa (prima si apriva una lista vuota, alta 2 mm).
+  if (includeGenerale && !list.length) out += '<option value="" disabled>' + esc(TESTO_NESSUN_CANTIERE) + '</option>'
+
   var found = false
   for (var i = 0; i < list.length; i++) {
     var c = list[i]
@@ -2987,9 +3011,11 @@ async function openSingleClassify(m, prefill, opzioni) {
   el('classify-overlay').style.display = 'flex'
   registraAperturaModale('classify-overlay')
   disegnaDocumentoClassifica(m)   // 88 — la foto accanto al modulo (non si aspetta)
+  // 104.4 — la tendina Cantiere ha subito le sue voci (prima restava vuota finché le letture non finivano).
+  riempiCantiereClassifica(prefill ? prefill.cantiere_id : cantierePropostoSpesa(m))
 
   await ensureContiIva()
-  await loadCantieri()
+  await caricaCantieriClassifica(prefill ? prefill.cantiere_id : cantierePropostoSpesa(m))   // 104.4 — non si ferma più qui
   el('cls-conto').innerHTML = buildContoOptions('', prefill ? prefill.conto_id : null)
   preparaCampoGruppo()
   // FASE 20 — ordine delle fonti: una classificazione gia' fatta vince su
@@ -2997,8 +3023,7 @@ async function openSingleClassify(m, prefill, opzioni) {
   // Resta modificabile: una spesa si puo' dividere su conti con IVA diversa.
   el('cls-iva').innerHTML = buildIvaOptions(
     prefill ? prefill.codice_iva_id : (m.codice_iva_id || null))
-  el('cls-cantiere').innerHTML = buildCantiereOptions(prefill ? prefill.cantiere_id : cantierePropostoSpesa(m), true)   // 104
-  html('cls-cantiere-vuoto', notaCantieriVuoti())
+  // 104 · 104.4 — la tendina Cantiere l'ha già riempita caricaCantieriClassifica (con l'avviso, se la lettura si è fermata).
   html('cls-cantiere-origine', esc(testoDestinazioneSpesa(m)))   // 104
   setIvaInclusa(prefill ? (prefill.iva_inclusa !== false) : true)
 
@@ -20063,9 +20088,11 @@ async function aggiornaDaAnagrafiche(manuale) {
       riempiTendinaCantieri()
       if (el('cantieri-elenco-view') && el('cantieri-elenco-view').style.display !== 'none') renderElencoCantieri()
     }
+    // 104.4 — sempre, anche se la tendina era vuota (prima restava vuota: «Aggiorna l'elenco» non faceva niente).
     ;['cls-cantiere', 'cls-cantiere-comune'].forEach(function (id) {
-      var s = el(id); if (s && s.options.length) { var prima = s.value; s.innerHTML = buildCantiereOptions(prima, true) }
+      var s = el(id); if (s) { var prima = s.value; s.innerHTML = buildCantiereOptions(prima, true) }
     })
+    if (el('cls-cantiere-vuoto')) html('cls-cantiere-vuoto', notaCantieriVuoti())
     if (el('arch-cantiere')) riempiCantieriArchivio()
   } catch (e2) { console.warn('Elenchi non ridisegnati:', e2.message || e2) }
 }
