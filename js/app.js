@@ -435,6 +435,14 @@ function fmtNum2(n) {
 }
 
 // ─── Navigazione pagine ───────────────────────────────────────────────────────
+// 104.4 (Umberto, 27.11.2026) — la prima pagina è «Situazione». «Controllo collegamento» è del tecnico:
+// non si apre mai da sola (né al login, né alla riapertura, né dall'indirizzo rimasto nel browser).
+var PAGINA_INIZIALE = 'cruscotto'
+var PAGINE_MAI_DA_SOLE = ['setup', 'login']
+function apriPaginaIniziale() {
+  showPage(PAGINA_INIZIALE)
+  caricaPagina(PAGINA_INIZIALE)
+}
 function showPage(pageId) {
   document.querySelectorAll('.page').forEach(function (p) { p.classList.remove('active') })
   document.querySelectorAll('.nav-item[data-page]').forEach(function (n) { n.classList.remove('active') })
@@ -610,8 +618,7 @@ async function doLogin() {
     if (!(await controllaSoloTitolare())) return   // 103
     loadIbanRubrica(true).catch(function () { /* lo dice la Rubrica, quando si apre */ })   // 104
     controllaLettureNuove()   // 104
-    showPage('setup')
-    runSetupCheck()
+    apriPaginaIniziale()      // 104.4 — «Situazione», non più «Controllo collegamento»
     await refreshDaClassificareCount()
     // FASE 4 — badge delle scadenze e, se serve, la finestrella di riepilogo
     await refreshScadenzeCount()
@@ -23987,6 +23994,7 @@ function caricaPagina(pageId) {
     if (pageId === 'cantieri')    { initCantieriPage() }
     if (pageId === 'impostazioni'){ initImpostazioniPage() }
     if (pageId === 'conti')       { initContiPage() }   // 104.1
+    if (pageId === 'setup')       { runSetupCheck() }   // 104.4
   } catch (e) { console.warn('Caricamento pagina ' + pageId + ':', e.message || e) }
 }
 
@@ -24025,7 +24033,7 @@ function installaCronologia() {
     if (stato && stato.p) applicaStato(stato)
     else {
       // Si e' risaliti oltre l'inizio: si torna alla schermata di partenza.
-      applicaStato({ p: currentUser ? 'setup' : 'login', v: null })
+      applicaStato({ p: currentUser ? PAGINA_INIZIALE : 'login', v: null })   // 104.4
     }
   })
 }
@@ -24045,6 +24053,7 @@ function statoDaIndirizzo() {
 function apriDaIndirizzo() {
   var stato = statoDaIndirizzo()
   if (!stato) return false
+  if (PAGINE_MAI_DA_SOLE.indexOf(stato.p) !== -1) return false   // 104.4 — si riparte da «Situazione»
   // Le pagine riservate si aprono solo a utente autenticato: senza, si finisce
   // sul login e l'indirizzo verrebbe solo a promettere qualcosa che non c'e'.
   var btn = document.querySelector('.nav-item[data-page="' + stato.p + '"]')
@@ -27775,7 +27784,7 @@ document.addEventListener('DOMContentLoaded', function () {
       if (pageId === 'cantieri')    { initCantieriPage() }
       if (pageId === 'impostazioni'){ initImpostazioniPage() }
       if (pageId === 'conti')       { initContiPage() }   // 104.1
-      if (pageId === 'setup')       { /* già caricata */ }
+      if (pageId === 'setup')       { runSetupCheck() }   // 104.4 — si controlla quando la si apre
     })
   })
 
@@ -27817,10 +27826,7 @@ document.addEventListener('DOMContentLoaded', function () {
         refreshDaClassificareCount()
         refreshDaConfermareCount()
         refreshScadenzeCount()
-        if (currentPage === 'login') {
-          showPage('setup')
-          runSetupCheck()
-        }
+        if (currentPage === 'login') apriPaginaIniziale()   // 104.4
       })
     } else if (event === 'SIGNED_OUT') {
       currentUser = null
@@ -27851,7 +27857,7 @@ document.addEventListener('DOMContentLoaded', function () {
         controllaLettureNuove()   // 104
         // Se l'indirizzo chiede una schermata precisa si apre quella, altrimenti
         // si parte dal setup come sempre.
-        if (!apriDaIndirizzo()) { showPage('setup'); runSetupCheck() }
+        if (!apriDaIndirizzo()) apriPaginaIniziale()   // 104.4
         refreshDaClassificareCount()
         refreshDaConfermareCount()
         // FASE 4 — all'avvio: badge, e la finestrella se c'e' qualcosa in sospeso

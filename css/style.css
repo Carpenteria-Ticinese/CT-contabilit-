@@ -3793,3 +3793,6 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
   #sidebar { width: 290px; }
   .nav-item { padding-top: 11px; padding-bottom: 11px; }
 }
+
+/* 104.4 — «Per il tecnico», in fondo al menu: staccato dalle pagine di lavoro. */
+.sidebar-section.sidebar-tecnico { margin-top: 18px; border-top: 1px solid rgba(255,255,255,0.18); padding-top: 12px; }

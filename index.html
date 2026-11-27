@@ -37,11 +37,6 @@
 
     <div class="sidebar-section">Modulo</div>
 
-    <button class="nav-item" data-page="setup">
-      <span aria-hidden="true">🔌</span>
-      <span class="nav-testo"><span class="nav-nome">Controllo collegamento</span><span class="nav-sotto">per il tecnico: il database risponde?</span></span>
-    </button>
-
     <button class="nav-item auth-only" data-page="cruscotto">
       <span aria-hidden="true">📊</span>
       <span class="nav-testo"><span class="nav-nome">Situazione</span><span class="nav-sotto">entrate, uscite, da incassare</span></span>
@@ -122,6 +117,13 @@
     <button class="nav-item auth-only nav-settings" data-page="impostazioni">
       <span aria-hidden="true">⚙️</span>
       <span class="nav-testo"><span class="nav-nome">Impostazioni ditta</span><span class="nav-sotto">nome, indirizzo, logo</span></span>
+    </button>
+
+    <!-- 104.4 (Umberto, 27.11.2026) — la pagina del tecnico sta in fondo e non si apre mai da sola: si parte da «Situazione». -->
+    <div class="sidebar-section sidebar-tecnico">Per il tecnico</div>
+    <button class="nav-item" data-page="setup">
+      <span aria-hidden="true">🔌</span>
+      <span class="nav-testo"><span class="nav-nome">Controllo collegamento</span><span class="nav-sotto">il database risponde? (non serve per lavorare)</span></span>
     </button>
 
     <div id="sidebar-user" class="sidebar-user" style="display:none">
