@@ -6762,16 +6762,37 @@ function arrotondamentoDellaFattura(f, righe) {
     return { descrizione: x.descrizione || '', quantita: x.quantita, prezzo_unitario: x.prezzo_unitario, codice_iva_id: x.codice_iva_id || '',
              tipo_riga: x.tipo_riga || 'voce', sconto_pct: x.sconto_pct == null ? '' : x.sconto_pct }
   })
-  var salvato = Math.round((safeNum(f && f.totale) || 0) * 100)
+  // Giro 5 (controllo F) — si confrontano il totale E le righe salvate (totale_riga delle voci): due righe che si compensano
+  // (una sale e una scende di 1 centesimo) lasciano il totale uguale, ma le righe no.
+  var cent = function (x) { return Math.round((safeNum(x) || 0) * 100) }
+  var salvato = [cent(f && f.totale)].concat((righe || []).map(function (x) {
+    return (x && (x.tipo_riga || 'voce') === 'voce' && x.totale_riga != null) ? cent(x.totale_riga) : null
+  }))
   function conto(vecchio) {
     var prima = arrotondamentoVecchio
     arrotondamentoVecchio = vecchio
     try {
       var t = calcolaTotaliFattura(r, (f && f.sconto_doc_tipo) || 'pct', f && f.sconto_doc_valore)
-      return Math.round(round2(t.totale + (safeNum(f && f.arrotondamento) || 0)) * 100)
+      return [Math.round(round2(t.totale + (safeNum(f && f.arrotondamento) || 0)) * 100)].concat(t.righe.map(function (q, k) {
+        return (salvato[k + 1] == null || !q) ? null : Math.round(round2(q.imponibile + (q.iva || 0)) * 100)
+      }))
     } finally { arrotondamentoVecchio = prima }
   }
-  return conto(false) !== salvato && conto(true) === salvato
+  var uguale = function (a) { return a.every(function (v, k) { return v == null || salvato[k] == null || v === salvato[k] }) }
+  var nuovo = conto(false), vecchio = conto(true)
+  if (!uguale(nuovo) && uguale(vecchio)) return true
+  // Senza le cifre salvate delle righe (dal database ci sono sempre: totale_riga è NOT NULL) e col totale uguale nei due modi:
+  // se i due modi danno righe diverse, si tiene il modo di prima, così le righe non cambiano da sole.
+  var righeSalvate = salvato.slice(1).some(function (v) { return v != null })
+  if (!righeSalvate && nuovo[0] === salvato[0] && vecchio[0] === salvato[0]) {
+    var cr = function (vec) {
+      var prima = arrotondamentoVecchio; arrotondamentoVecchio = vec
+      try { return calcolaTotaliFattura(r, (f && f.sconto_doc_tipo) || 'pct', f && f.sconto_doc_valore).righe.map(function (q) { return q ? q.netto : null }).join('|') }
+      finally { arrotondamentoVecchio = prima }
+    }
+    return cr(false) !== cr(true)
+  }
+  return false
 }
 
 function calcolaTotaliFattura(righe, scontoTipo, scontoValore) {
@@ -7453,11 +7474,17 @@ async function editFattura(id, correzione) {
       try {
         const { data: rif, error: rifErr } = await sb
           .from('tm_conta_fatture')
-          .select('id, numero, data_emissione, totale')
+          .select('id, numero, data_emissione, totale, sconto_doc_tipo, sconto_doc_valore, arrotondamento')   // 104.5 giro 5
           .eq('id', f.rif_fattura_id)
           .eq('azienda_id', currentAziendaId)
           .single()
         if (!rifErr && rif) { editorRifTotale = safeNum(rif.totale); editorRifInfo = rif }
+        // 104.5 giro 5 (controllo G) — la nota di una fattura calcolata col modo di prima si calcola col modo di prima:
+        // mai 1 centesimo in più (l'emissione si fermerebbe) o in meno (resterebbe aperto 0.01 sulla fattura).
+        if (!rifErr && rif && f.stato === 'bozza') {
+          const { data: rifRighe, error: rrErr } = await sb.from('tm_conta_fatture_righe').select('*').eq('fattura_id', f.rif_fattura_id).order('ordine')
+          if (!rrErr) arrotondamentoVecchio = arrotondamentoDellaFattura(rif, rifRighe || [])
+        }
       } catch (_) { /* riferimento non disponibile: nessun limite mostrato */ }
     }
     fatturaRighe = (righe || []).map(function (r) {
