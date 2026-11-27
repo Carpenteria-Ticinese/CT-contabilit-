@@ -17990,12 +17990,10 @@ function calcolaScadenze(righe, oggi, preavviso) {
     // quella data. Il residuo totale si scrive accanto, fra parentesi, cosi'
     // non si perde di vista il quadro.
     var rate = rateDi(r.tabella_origine, r.id_origine)
-    var nonPagate = rate.filter(function (x) { return !x.pagamento_id })
-    if (nonPagate.length) {
-      // 104 — solo le rate con una data scadono; se le altre hanno solo il testo, la riga va fra quelle senza data.
-      var pross = nonPagate.filter(function (x) { return !!x.data_prevista }).sort(function (x, y) {
-        return String(x.data_prevista).localeCompare(String(y.data_prevista))
-      })[0]
+    // 104.4 — la regola di scadenzaDaRate (una sola): rata pagata o senza data = mai scaduta.
+    var sR = scadenzaDaRate(rate, r.data_scadenza)
+    if (sR.conRate) {
+      var pross = sR.rata
       if (!pross) { b.senzaData.righe.push(r); b.senzaData.somma += imp; continue }
       // Si usa una COPIA della riga: la vista non va modificata, la stanno
       // leggendo anche il cruscotto e i cantieri.
@@ -18058,18 +18056,9 @@ async function initScadenzePage() {
   }
   html('scad-blocchi', loadingRow('Caricamento scadenze…'))
   try {
-    await loadImpostazioniConta(true)
-    await loadFlussi(true)
-    // 84 — pagamenti, note di credito e stralci: la cifra unica. Se una
-    // lettura non riesce, l'errore si vede (mai una cifra con un pezzo in meno).
-    await caricaPerResiduo(true)
-    await loadRate(true)
-    // 95 — i solleciti: una fattura col termine di un sollecito ancora aperto
-    // non e' un avviso. Se non si leggono si dice, e contano tutte come avvisi.
-    var avvisoSol95 = ''
-    try { await loadSolleciti(true) } catch (eS95) {
-      avvisoSol95 = 'Solleciti non letti (' + (eS95.message || eS95) + '): le fatture sollecitate compaiono come se non lo fossero.'
-    }
+    // 104.4 — la stessa funzione del numero rosso e della finestrella all'apertura.
+    var bLetto = await caricaECalcolaScadenze(true)
+    var avvisoSol95 = bLetto.avvisi.join(' ')
     // 89 — bozze e ordini di pagamento: il riquadro «Da fare» e i segni sulle righe.
     var acqDaFare = await caricaAcquistiDaFare()
     await preparaDaFareAcquisti(acqDaFare)   // 89 — le vecchie senza giustificativo
@@ -18078,7 +18067,8 @@ async function initScadenzePage() {
     html('scadenze-da-fare', daFareAcquistiHtml(acqDaFare))
     renderScadenze()
     if (avvisoSol95) showScadenzeBanner('warn', avvisoSol95)
-    await refreshScadenzeCount()
+    // 104.4 — il numero rosso: gli stessi blocchi della pagina (senza la ricerca: il pallino conta tutto).
+    scriviBadgeScadenze(contaScadenzeUrgenti(scadenzeCache))
   } catch (e) {
     html('scad-blocchi', '')
     showScadenzeBanner('err', 'Scadenze non caricate: ' + (e.message || e))
@@ -18319,33 +18309,53 @@ async function apriDocumentoDaCantiere(tabella, id) {
   catch (e) { showCantieriBanner('err', 'Impossibile aprire il documento: ' + (e.message || e)) }
 }
 
+// ── 104.4 — UNA funzione per avviso all'apertura, numero rosso e pagina «Scadenze» ──
+// Prima il numero rosso e la finestrella non leggevano le RATE (la pagina sì): una fattura a rate,
+// con la rata pagata e le altre senza data, contava come «incasso non arrivato» per la scadenza
+// della fattura. Adesso si legge tutto qui, sempre, e si calcola con calcolaScadenze.
+async function caricaECalcolaScadenze(force) {
+  await loadImpostazioniConta(force)
+  var righe = await loadFlussi(force)
+  // 84 — pagamenti, note di credito e stralci: la cifra unica. Se una lettura non riesce, l'errore risale.
+  await caricaPerResiduo(force)
+  await loadRate(force)
+  var avvisi = []
+  if (!cacheOk('rate')) avvisi.push('Rate non lette: le fatture a rate possono comparire con la scadenza della fattura. Ricarica la pagina.')
+  // 95 — i solleciti: se non si leggono si dice, e contano tutte come avvisi.
+  try { await loadSolleciti(force) } catch (eS95) {
+    avvisi.push('Solleciti non letti (' + (eS95.message || eS95) + '): le fatture sollecitate compaiono come se non lo fossero.')
+  }
+  var b = calcolaScadenze(righe, oggiISO(), giorniPreavviso())
+  b.avvisi = avvisi
+  scadenzeCache = b
+  return b
+}
+
+// Il numero rosso, scritto da un calcolo già fatto.
+function scriviBadgeScadenze(n) {
+  var badge = el('nav-badge-scadenze')
+  if (!badge) return
+  if (n > 0) {
+    badge.style.display = ''
+    badge.textContent = String(n)
+    badge.setAttribute('aria-label', n === 1 ? '1 scadenza da controllare' : n + ' scadenze da controllare')
+  } else {
+    // Zero non si mostra: un pallino con lo 0 e' rumore.
+    badge.style.display = 'none'
+    badge.textContent = ''
+    badge.removeAttribute('aria-label')
+  }
+}
+
 // ── FASE 4B — il badge nel menu ──────────────────────────────────────────────
 // Stessa classe .nav-badge di «Da classificare», stesso posto nella voce.
 // Unica differenza: a zero non c'e' nessun pallino.
 async function refreshScadenzeCount() {
   if (!currentUser || !currentAziendaId) return 0
   try {
-    await loadImpostazioniConta()
-    var righe = await loadFlussi()
-    await caricaPerResiduo()   // 84 — il pallino nel menu conta come la pagina
-    try { await loadSolleciti() } catch (_) { /* 95 — senza, contano tutte: un avviso in piu', non in meno */ }
-    var b = calcolaScadenze(righe, oggiISO(), giorniPreavviso())
-    scadenzeCache = b
+    var b = await caricaECalcolaScadenze(false)   // 104.4 — la stessa funzione della pagina (rate comprese)
     var n = contaScadenzeUrgenti(b)
-
-    var badge = el('nav-badge-scadenze')
-    if (badge) {
-      if (n > 0) {
-        badge.style.display = ''
-        badge.textContent = String(n)
-        badge.setAttribute('aria-label', n === 1 ? '1 scadenza da controllare' : n + ' scadenze da controllare')
-      } else {
-        // Zero non si mostra: un pallino con lo 0 e' rumore.
-        badge.style.display = 'none'
-        badge.textContent = ''
-        badge.removeAttribute('aria-label')
-      }
-    }
+    scriviBadgeScadenze(n)
     return n
   } catch (_) { return 0 }   // non bloccante: il badge non deve fermare l'app
 }
@@ -23101,17 +23111,23 @@ function prossimoLivelloSollecito(fatturaId) {
 // 104 — RATE DENTRO UNA FATTURA. Con un piano rateale la fattura è aperta, non scaduta: scade la RATA con la data passata e non pagata.
 // Una rata con la scadenza scritta come testo («entro 10 gg prima dell'inizio dei lavori») non scade finché non ha una data.
 // Senza rate lette (cache non riuscita) vale la scadenza della fattura, come prima.
+// 104.4 — LA regola, una sola, per avviso all'apertura, numero rosso, pagina «Scadenze» e vista «Scadute»:
+//   · una rata pagata non scade mai; una rata senza data non scade mai (va fra le «senza scadenza — da completare»);
+//   · un documento a rate scade SOLO per la rata NON pagata con la data più vecchia;
+//   · senza rate vale la scadenza scritta sul documento.
+// Torna { data, rata, conRate }: data null = senza scadenza.
+function scadenzaDaRate(rate, dataDocumento) {
+  if (rate && rate.length) {
+    var conData = rate.filter(function (r) { return !r.pagamento_id && !!r.data_prevista })
+      .sort(function (x, y) { return String(x.data_prevista).localeCompare(String(y.data_prevista)) })
+    return conData.length ? { data: conData[0].data_prevista, rata: conData[0], conRate: true }
+                          : { data: null, rata: null, conRate: true }
+  }
+  return { data: dataDocumento || null, rata: null, conRate: false }
+}
 function scadenzaFattura(f) {
   if (!f) return null
-  if (cacheOk('rate')) {
-    var rate = rateDi('tm_conta_fatture', f.id)
-    if (rate.length) {
-      var aperte = rate.filter(function (r) { return !r.pagamento_id && r.data_prevista })
-        .sort(function (x, y) { return String(x.data_prevista).localeCompare(String(y.data_prevista)) })
-      return aperte.length ? aperte[0].data_prevista : null
-    }
-  }
-  return f.data_scadenza || null
+  return scadenzaDaRate(cacheOk('rate') ? rateDi('tm_conta_fatture', f.id) : [], f.data_scadenza).data
 }
 function haRate(f) { return !!f && cacheOk('rate') && rateDi('tm_conta_fatture', f.id).length > 0 }
 
@@ -26065,7 +26081,7 @@ function salvaAcquistoComunque() {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '104.3'
+var VERSIONE = '104.4'
 
 function controllaVersionePagina() {
   try {
