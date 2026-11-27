@@ -8224,6 +8224,50 @@ async function classificaNotaEmessa(idNota) {
   }
 }
 
+// 104.4 (Umberto, 27.11.2026) — senza NPA e località del cliente la fattura non si emette.
+// Il PDF stampa il testo «Indirizzo» salvato sulla fattura (cliente_indirizzo), non la scheda del cliente:
+// è lì che devono esserci NPA e località. Svizzera e Liechtenstein: 4 cifre e la località; estero: 3–6 cifre
+// (anche con «D-», «I-»…) e la località.
+function indirizzoCompletoCliente(testo, paese) {
+  var t = String(testo == null ? '' : testo).replace(/\s+/g, ' ').trim()
+  if (!t) return false
+  var p = String(paese || '').trim().toUpperCase() || 'CH'
+  if (p === 'CH' || p === 'LI') return /(^|[\s,])((CH|FL)-)?\d{4} +[A-Za-zÀ-ÿ]{2,}/.test(t)
+  return /(^|[\s,])([A-Z]{1,2}-)?\d{3,6} +[A-Za-zÀ-ÿ]{2,}/.test(t)
+}
+// L'avviso, con il tasto per Anagrafiche. dove: 'modulo' (fattura aperta in modifica) o 'scheda' (bozza dalla scheda).
+function avvisoIndirizzoClienteHtml(dove, contattoId) {
+  var id = (contattoId && UUID_VALIDO.test(String(contattoId))) ? String(contattoId) : ''
+  var tastoAnag = dove === 'modulo'
+    ? '<button type="button" class="btn-secondary" onclick="apriAnagraficheDaScelta(\'v\')">↗️ Apri Anagrafiche</button>' +
+      '<button type="button" class="btn-secondary" onclick="riprendiIndirizzoCliente()">↻ Riprendi l\'indirizzo dalla scheda</button>'
+    : '<button type="button" class="btn-secondary" onclick="apriAnagrafiche(' +
+        (id ? 'frammentoContatto(\'' + id + '\', \'modifica\')' : '\'#contatti\'') + ', false)">↗️ Apri Anagrafiche</button>'
+  var come = dove === 'modulo'
+    ? 'Completa la scheda del cliente in Anagrafiche, poi premi «↻ Riprendi l\'indirizzo dalla scheda». Oppure scrivi NPA e località nel campo «Indirizzo».'
+    : 'Completa la scheda del cliente in Anagrafiche, poi apri la bozza con «Modifica» e riprendi l\'indirizzo (o scrivi NPA e località nel campo «Indirizzo»).'
+  return '<div class="fase-banner err" role="alert"><span class="icon" aria-hidden="true">❌</span><div class="msg">' +
+    '<strong>Manca l\'indirizzo completo del cliente</strong> (NPA e località): la fattura non si emette.<br>' + esc(come) +
+    '<div class="campo-anagrafiche">' + tastoAnag + '</div></div></div>'
+}
+// «↻ Riprendi l'indirizzo dalla scheda»: rilegge il cliente collegato e rimette via, NPA e località nel campo.
+async function riprendiIndirizzoCliente() {
+  var id = getVal('f-cli-contatto-id')
+  try { await loadContatti(true) } catch (e) { showFattureBanner('fatture-edit-banner', 'err', 'Clienti non letti: ' + (e.message || e)); return }
+  var x = (contattiCache || []).filter(function (k) { return k.id === id })[0]
+  if (!x) {
+    showFattureBanner('fatture-edit-banner', 'warn', 'Nessun cliente collegato: sceglilo dall\'elenco, oppure scrivi NPA e località nel campo «Indirizzo».')
+    return
+  }
+  var nuovo = indirizzoPerFattura(x)
+  if (!indirizzoCompletoCliente(nuovo, x.paese || getVal('f-cli-paese'))) {
+    showFattureBanner('fatture-edit-banner', 'warn', 'Nella scheda del cliente mancano ancora NPA o località: completala in Anagrafiche e riprova.')
+    return
+  }
+  el('f-cli-indirizzo').value = nuovo
+  showFattureBanner('fatture-edit-banner', 'ok', 'Indirizzo ripreso dalla scheda del cliente: ' + nuovo.replace(/\n/g, ', ') + '. Ora si può emettere.')
+}
+
 async function emettiFatturaCorrente() {
   // FASE 22 / P5 — le righe-titolo non contano, e il messaggio lo dice.
   //
@@ -8246,6 +8290,11 @@ async function emettiFatturaCorrente() {
     return
   }
   if (!el('f-cli-nome').value.trim()) { showFattureBanner('fatture-edit-banner', 'err', 'Il nome cliente è obbligatorio.'); return }
+  // 104.4 — senza NPA e località non si emette (il PDF stampa questo campo).
+  if (!indirizzoCompletoCliente(el('f-cli-indirizzo') ? el('f-cli-indirizzo').value : '', el('f-cli-paese') ? el('f-cli-paese').value : '')) {
+    html('fatture-edit-banner', avvisoIndirizzoClienteHtml('modulo'))
+    return
+  }
 
   // 104 — prima del numero: il totale deve essere la somma di quello che si stamperà.
   var hdr104 = collectFatturaHeader()
@@ -8324,6 +8373,11 @@ async function doEmitCorrente() {
 async function emettiFatturaById(id) {
   var f = currentDetailFattura
   var sumRows
+  // 104.4 — senza NPA e località non si emette (il PDF stampa cliente_indirizzo).
+  if (f && f.id === id && !indirizzoCompletoCliente(f.cliente_indirizzo, f.cliente_paese)) {
+    html('fatture-detail-banner', avvisoIndirizzoClienteHtml('scheda', f.contatto_id))
+    return
+  }
   if (f && f.id === id) {
     var tLbl = f.tipo === 'nota_credito' ? 'Nota di credito' : 'Fattura'
     sumRows = [['Tipo', tLbl], ['Cliente', f.cliente_nome || '—'], ['Data', f.data_emissione ? fmtDate(f.data_emissione) : 'oggi (all\'emissione)']]
