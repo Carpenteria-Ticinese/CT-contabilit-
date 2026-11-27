@@ -65,14 +65,12 @@
       <span class="nav-testo"><span class="nav-nome">Spese della ditta</span><span class="nav-sotto">banca, tasse, assicurazioni, affitto, abbonamenti</span></span>
     </button>
 
-    <button class="nav-item auth-only" data-page="rubrica">
-      <span aria-hidden="true">📇</span>
-      <span class="nav-testo"><span class="nav-nome">Clienti e fornitori</span><span class="nav-sotto">solo da leggere: si cambiano in Anagrafiche</span></span>
-    </button>
+    <!-- 104.4 (Umberto, 27.11.2026) — «Clienti e fornitori» non è più nel menu: clienti e fornitori si scrivono in
+         Anagrafiche, il tasto «Apri Anagrafiche» sta dentro Fatture di vendita e Acquisti. La pagina resta (#rubrica). -->
 
     <button class="nav-item auth-only" data-page="fatture">
       <span aria-hidden="true">📃</span>
-      <span class="nav-testo"><span class="nav-nome">Fatture ai clienti</span><span class="nav-sotto">fatture che mandi tu</span></span>
+      <span class="nav-testo"><span class="nav-nome">Fatture di vendita</span><span class="nav-sotto">fatture che mandi tu</span></span>
     </button>
 
     <button class="nav-item auth-only" data-page="acquisti">
@@ -1293,7 +1291,7 @@
           </div>
         </div>
         <div class="arch-tipi" role="group" aria-label="Tipi di documento">
-          <label class="check-riga"><input type="checkbox" id="arch-tipo-vendita" checked onchange="onFiltroArchivio()" /><span>📃 Fatture ai clienti</span></label>
+          <label class="check-riga"><input type="checkbox" id="arch-tipo-vendita" checked onchange="onFiltroArchivio()" /><span>📃 Fatture di vendita</span></label>
           <label class="check-riga"><input type="checkbox" id="arch-tipo-nota" checked onchange="onFiltroArchivio()" /><span>↩️ Note di credito</span></label>
           <label class="check-riga"><input type="checkbox" id="arch-tipo-acquisto" checked onchange="onFiltroArchivio()" /><span>📥 Fatture d&rsquo;acquisto</span></label>
           <label class="check-riga"><input type="checkbox" id="arch-tipo-movimento" checked onchange="onFiltroArchivio()" /><span>🏢 Movimenti manuali</span></label>
@@ -1371,7 +1369,7 @@
 
         <div class="card-title" style="margin-top:6px">☑️ Cosa esportare</div>
         <div class="sezioni-box">
-          <label class="form-label-check"><input type="checkbox" id="exp-sec-vendite"  checked onchange="updateExportPreview()" /> <span>📃 Fatture ai clienti</span></label>
+          <label class="form-label-check"><input type="checkbox" id="exp-sec-vendite"  checked onchange="updateExportPreview()" /> <span>📃 Fatture di vendita</span></label>
           <label class="form-label-check"><input type="checkbox" id="exp-sec-note"     checked onchange="updateExportPreview()" /> <span>↩️ Note di credito</span></label>
           <label class="form-label-check"><input type="checkbox" id="exp-sec-acquisti" checked onchange="updateExportPreview()" /> <span>📥 Fatture d'acquisto</span></label>
           <label class="form-label-check"><input type="checkbox" id="exp-sec-spese"    checked onchange="updateExportPreview()" /> <span>🧾 Spese e movimenti</span></label>
@@ -1452,7 +1450,7 @@
       <div id="fatture-list-view">
         <div class="page-header">
           <div>
-            <div class="page-title">📃 Fatture ai clienti</div>
+            <div class="page-title">📃 Fatture di vendita</div>
             <div class="page-subtitle">
               Emissione manuale. Numerazione progressiva per anno, assegnata all'emissione.
               Dopo l'emissione la fattura è di sola lettura: si corregge con una nota di credito.
@@ -1550,6 +1548,13 @@
               Scrivi due lettere per cercare, oppure premi &laquo;Scegli dalla rubrica&raquo;
               per vedere l&rsquo;elenco completo.
             </div>
+            <!-- 104.4 — cliente nuovo o indirizzo da completare: si fa in Anagrafiche -->
+            <div class="campo-anagrafiche">
+              <button type="button" class="btn-secondary" onclick="apriAnagraficheDaScelta('v')">↗️ Apri Anagrafiche</button>
+              <button type="button" class="btn-secondary" onclick="aggiornaElencoContatti('v')">🔄 Aggiorna elenco</button>
+              <span class="form-hint">Cliente nuovo o indirizzo da completare: si fa in Anagrafiche. Tornando qui l&rsquo;elenco si aggiorna da solo.</span>
+            </div>
+            <div id="f-cli-elenco-msg" role="status"></div>
             <input type="hidden" id="f-cli-contatto-id" />
             <div id="f-cli-nome-suggest" class="rubrica-suggest" role="listbox"
                  aria-label="Contatti trovati in rubrica"></div>
@@ -2223,6 +2228,13 @@
             <div id="a-fornitore-suggest" class="rubrica-suggest" role="listbox"
                  aria-label="Contatti trovati in rubrica"></div>
             <div id="a-contatto-legato"></div>
+            <!-- 104.4 — fornitore nuovo o dati da correggere: si fa in Anagrafiche -->
+            <div class="campo-anagrafiche">
+              <button type="button" class="btn-secondary" onclick="apriAnagraficheDaScelta('a')">↗️ Apri Anagrafiche</button>
+              <button type="button" class="btn-secondary" onclick="aggiornaElencoContatti('a')">🔄 Aggiorna elenco</button>
+              <span class="form-hint">Fornitore nuovo: si scrive in Anagrafiche. Tornando qui l&rsquo;elenco si aggiorna da solo.</span>
+            </div>
+            <div id="a-fornitore-elenco-msg" role="status"></div>
           </div>
           <div class="form-row">
             <div class="form-group" style="flex:2">

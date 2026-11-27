@@ -4980,7 +4980,7 @@ async function updateExportPreview() {
     for (var i = 0; i < d.classificatiTutti.length; i++) if (d.classificatiTutti[i].cls.stato === 'bloccato') nBlocc++
 
     prev.innerHTML =
-      riga(sez.vendite,  '📃 Fatture ai clienti', d.vendite.length,  t.vendite) +
+      riga(sez.vendite,  '📃 Fatture di vendita', d.vendite.length,  t.vendite) +
       riga(sez.note,     '↩️ Note di credito',    d.note.length,     t.note) +
       riga(sez.acquisti, '📥 Fatture d\'acquisto', d.acquisti.length, t.acquisti) +
       riga(sez.spese,    '🧾 Spese e movimenti',  docsDistinti(d.spese), t.spese) +
@@ -19966,6 +19966,28 @@ function apriNuovaCommessaInAnagrafiche() { apriAnagrafiche('#nuova-commessa', t
 function apriContattoInAnagrafiche(id, come, confermaSeStessaScheda) { apriAnagrafiche(frammentoContatto(id, come), !!confermaSeStessaScheda) }
 function apriNuovoContattoInAnagrafiche() { apriAnagrafiche('#nuovo-contatto-rubrica') }
 
+// 104.4 (Umberto, 27.11.2026) — «↗️ Apri Anagrafiche» dentro Fatture di vendita ('v') e Acquisti ('a'),
+// vicino alla scelta del cliente / fornitore. Con un contatto collegato si apre la sua scheda da modificare
+// (per esempio per completare NPA e località); senza, il modulo del contatto nuovo.
+function apriAnagraficheDaScelta(prefix) {
+  var c = rubricaCampi(prefix)
+  var id = el(c.hidden) ? String(el(c.hidden).value || '') : ''
+  var frammento = (id && UUID_VALIDO.test(id)) ? frammentoContatto(id, 'modifica') : '#nuovo-contatto-rubrica'
+  return apriAnagrafiche(frammento, true)
+}
+// «🔄 Aggiorna elenco»: rilegge i contatti e lo dice vicino al campo. Il cliente nuovo si trova scrivendo il nome.
+async function aggiornaElencoContatti(prefix) {
+  var c = rubricaCampi(prefix)
+  var idMsg = prefix === 'a' ? 'a-fornitore-elenco-msg' : 'f-cli-elenco-msg'
+  html(idMsg, '<span class="form-hint">⏳ Rileggo l\'elenco…</span>')
+  await aggiornaDaAnagrafiche(true)
+  if (!cacheOk('contatti')) { html(idMsg, '<span class="form-hint">❌ Elenco non aggiornato: riprova fra poco.</span>'); return }
+  var attivi = (contattiCache || []).filter(function (x) { return x.attivo !== false }).length
+  html(idMsg, '<span class="form-hint">✅ Elenco aggiornato: ' + attivi + (attivi === 1 ? ' contatto' : ' contatti') +
+    '. Scrivi il nome per cercare.</span>')
+  if (getVal(c.testo).trim().length >= 2) await rubricaSuggerisci(prefix)
+}
+
 // Rilegge cantieri e contatti e ridisegna quello che si vede. Si chiama dal tasto
 // «↻ Aggiorna l'elenco» e, da solo, quando si torna su questa scheda dopo aver
 // aperto Anagrafiche.
@@ -24099,7 +24121,7 @@ function movimentoPerClassificare(tabella, doc) {
       descrizione: (doc.tipo === 'nota_credito' ? 'Nota di credito ' : 'Fattura ') +
                    (doc.numero || '') + ' — ' + (doc.cliente_nome || ''),
       ente: doc.cliente_nome || null,
-      _sorgente: 'Fatture ai clienti', _tipo_label: 'Fattura di vendita', _icon: '📃'
+      _sorgente: 'Fatture di vendita', _tipo_label: 'Fattura di vendita', _icon: '📃'
     }
   }
   if (tabella === 'tm_conta_fatture_acquisto') {
