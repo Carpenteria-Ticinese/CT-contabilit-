@@ -317,7 +317,14 @@ function badgePagamentoConResiduo(verso, stato, tabella, id, totale) {
   }
   // 91 — incassata con lo sconto di cassa: si dice, con la cifra.
   if (statoVero === 'pagato' && tabella === 'tm_conta_fatture' && cacheOk('stralci') && scontoCassaAttivo(id)) {
-    return badge('ok', '✅ Incassata — sconto di cassa ' + fmtNumIt(safeNum(scontoCassaAttivo(id).importo) || 0) + ' CHF')   // 103
+    return badge('ok', '✅ Pagata con sconto — sconto di cassa ' + fmtNumIt(safeNum(scontoCassaAttivo(id).importo) || 0) + ' CHF')   // 103 · 104.4
+  }
+  // 104.4 — pagata in tempo con lo scontato: «pagata con sconto», non «in parte». Resta da chiudere con ✂️.
+  if (statoVero === 'parziale' && tabella === 'tm_conta_fatture') {
+    var fPcs = (fattureList || []).filter(function (x) { return x.id === id })[0] ||
+               ((currentDetailFattura && currentDetailFattura.id === id) ? currentDetailFattura : null)
+    var pcs = fPcs ? pagataConSconto(fPcs) : null
+    if (pcs) return badge('ok', '✅ Pagata con sconto (in tempo) — da chiudere con «✂️ Chiudi con lo sconto di cassa»')
   }
   // 75·4 — pagato con una data che deve ancora venire: è un pagamento
   // programmato. Nessun avviso di scadenza (per il trigger è pagato), e la
@@ -5422,6 +5429,7 @@ async function loadFattureList() {
     // su fatture gia' sollecitate tre volte. Meglio un elenco che lo dichiara.
     try { await loadSolleciti(true) } catch (eS) { contorno.push('solleciti non letti: ' + (eS.message || eS)) }
     await loadRate(true)   // 104 — con un piano rateale la fattura scade per rata (se non si leggono: la scadenza della fattura)
+    try { await loadScontiTesto(true) } catch (eT) { contorno.push('sconti scritti nelle fatture non letti: le pagate con sconto risultano «in parte» (' + (eT.message || eT) + ')') }   // 104.4
     try { await loadImpostazioniConta() } catch (_) { /* i testi hanno un ripiego */ }
     try { await loadAllegati() } catch (eA) { contorno.push('allegati: ' + (eA.message || eA)) }
     renderFattureTable()
@@ -8071,6 +8079,10 @@ async function saveBozza() {
     if (ncChk.applicable && ncChk.exceeds) {
       showFattureBanner('fatture-edit-banner', 'warn',
         'Bozza salvata alle ' + oraAdesso() + ', ma lo storno (' + fmtNum2(ncChk.tot) + ') supera la fattura originale (' + fmtNum2(ncChk.max) + '): riducilo prima di emettere.')
+    } else if (mancaImportoSconto(fatturaRighe, getVal('f-fat-note'))) {
+      // 104.4 — il testo dello sconto c'è, la cifra no. Si salva lo stesso (è un avviso), all'emissione si ferma.
+      showFattureBanner('fatture-edit-banner', 'warn',
+        'Bozza salvata alle ' + oraAdesso() + ', ma manca l\'importo dello sconto: nel testo dello sconto scrivi la cifra dopo «CHF» (o togli il testo).')
     } else if (_avvisoAccontoBozza) {
       // FASE 58 — la bozza c'e', il legame con la rata no: va detto.
       showFattureBanner('fatture-edit-banner', 'warn',
@@ -8315,6 +8327,11 @@ async function emettiFatturaCorrente() {
     return
   }
   if (!el('f-cli-nome').value.trim()) { showFattureBanner('fatture-edit-banner', 'err', 'Il nome cliente è obbligatorio.'); return }
+  // 104.4 — il testo dello sconto senza la cifra non esce (RISPOSTE_1925).
+  if (mancaImportoSconto(fatturaRighe, el('f-fat-note') ? el('f-fat-note').value : '')) {
+    showFattureBanner('fatture-edit-banner', 'err', 'Manca l\'importo dello sconto: nel testo dello sconto scrivi la cifra dopo «CHF» (o togli il testo). La fattura non è emessa.')
+    return
+  }
   // 104.4 — senza NPA e località non si emette (il PDF stampa questo campo).
   if (!indirizzoCompletoCliente(el('f-cli-indirizzo') ? el('f-cli-indirizzo').value : '', el('f-cli-paese') ? el('f-cli-paese').value : '')) {
     html('fatture-edit-banner', avvisoIndirizzoClienteHtml('modulo'))
@@ -9427,6 +9444,9 @@ async function viewFattura(id) {
     // stampa quando si allega o si toglie la polizza, senza rileggere tutto.
     righeDetailCorrenti = righe || []
     rifInfoCorrente = rifInfo
+    // 104.4 — lo sconto scritto nel testo di QUESTA fattura (righe appena lette).
+    var stDet = scontoTestoFattura(righe || [], f.note)
+    if (stDet) scontiTestoCache[f.id] = stDet; else delete scontiTestoCache[f.id]
     // 62c — se il documento e' annullato, il perche' sta in cima: e' la prima
     // cosa da sapere guardandolo.
     html('fatture-annullata', boxAnnullamentoHtml(f))
@@ -10329,7 +10349,7 @@ function renderDetailActions(f) {
       // 103 — solo il titolare, dopo la password.
       a += tastiTitolareDocumento(f)
       // 91 — pagato in tempo, manca al massimo lo sconto: si chiude con lo sconto.
-      var sC91 = scontoCassaFattura(f)
+      var sC91 = scontoCassaConTesto(f)   // 104.4 — anche lo sconto scritto nel testo
       if (sC91 && cacheOk('pagamenti') &&
           !motivoNoScontoCassa(f, sC91, residuoDocumento('tm_conta_fatture', f.id, f.totale), ultimoPagamentoDi('tm_conta_fatture', f.id))) {
         a += '<button class="btn-primary" onclick="chiudiConScontoCassa(\'' + esc(f.id) + '\')" ' +
@@ -18057,6 +18077,8 @@ function calcolaScadenze(righe, oggi, preavviso) {
     var res = residuoRigaFlusso(r)
     if (r.tabella_origine === 'tm_conta_fatture') {
       if (res <= 0.005) continue
+      // 104.4 — pagata in tempo con lo scontato: non è un incasso che manca (resta da chiudere con ✂️).
+      if (pagataConSconto(fatturaDaFlusso(r))) continue
       // Una COPIA della riga, con la stessa cifra: la riga a schermo legge
       // r.residuo, e quella della vista non sa di note e stralci.
       r = Object.assign({}, r, { residuo: res })
@@ -18407,6 +18429,9 @@ async function caricaECalcolaScadenze(force) {
   await loadRate(force)
   var avvisi = []
   if (!cacheOk('rate')) avvisi.push('Rate non lette: le fatture a rate possono comparire con la scadenza della fattura. Ricarica la pagina.')
+  try { await loadScontiTesto(force) } catch (eT) {   // 104.4 — le pagate con sconto non sono incassi che mancano
+    avvisi.push('Sconti scritti nelle fatture non letti: una fattura pagata con lo sconto può comparire fra gli incassi non arrivati.')
+  }
   // 95 — i solleciti: se non si leggono si dice, e contano tutte come avvisi.
   try { await loadSolleciti(force) } catch (eS95) {
     avvisi.push('Solleciti non letti (' + (eS95.message || eS95) + '): le fatture sollecitate compaiono come se non lo fossero.')
@@ -23265,6 +23290,7 @@ function fattureScadute(oggi) {
     if (f.stato !== 'emessa' || f.tipo === 'nota_credito') return false
     var sc = scadenzaFattura(f)   // 104 — con le rate: quella della rata più vecchia non pagata
     if (!sc || sc >= oggi) return false
+    if (pagataConSconto(f)) return false   // 104.4
     return residuoDocumento('tm_conta_fatture', f.id, f.totale) > 0.005
   }).sort(function (a, b) {
     // 95 — prima la data che si aspetta da piu' tempo: il termine del
@@ -27614,6 +27640,85 @@ function scontoCassaFattura(f) {
   var t = trovaAccontoPerFattura(f.id)
   return t ? scontoCassaDi(f, t.a) : null
 }
+// ── 104.4 (Umberto, 27.11.2026, RISPOSTE_1925/1930) — lo sconto scritto nel TESTO della fattura ─────────
+// Umberto ha salvato lui il testo fra i «testi pronti» (righe di solo testo). Qui il testo si LEGGE e basta:
+// non si cambia e non se ne crea un altro. Si riconosce solo se dice tutte e tre le cose, in modo sicuro:
+// «sconto», «entro N giorni» e «CHF» subito dopo «sconto (di)». Altrimenti (per esempio uno sconto in %) niente.
+var scontiTestoCache = {}   // id fattura → { giorni, importo (null = scritto senza cifra) }
+function importoDaTestoCHF(x) {
+  var t = String(x || '').replace(/['’\s]/g, '').replace(/[.,]-$/, '').replace(/[.,]$/, '')
+  if (!/^\d+([.,]\d{1,2})?$/.test(t)) return null
+  var n = Number(t.replace(',', '.'))
+  return n > 0 ? round2(n) : null
+}
+function scontoDaTesto(testo) {
+  var t = String(testo || '').replace(/\s+/g, ' ')
+  if (!/sconto/i.test(t)) return null
+  var mG = t.match(/entro (\d{1,3}) giorni/i)
+  if (!mG) return null
+  var mS = t.match(/sconto(?: di cassa)?(?: di| pari a)? ?CHF ?([0-9][0-9'’.,]*-?)?/i)
+  if (!mS) return null
+  var g = Number(mG[1])
+  if (!(g >= 1 && g <= 365)) return null
+  return { giorni: g, importo: mS[1] ? importoDaTestoCHF(mS[1]) : null }
+}
+// Il primo testo dello sconto fra le righe di solo testo (e, se non c'è, nelle note).
+function scontoTestoFattura(righe, note) {
+  var trovato = null
+  ;(righe || []).forEach(function (r) {
+    if (trovato || !r || r.tipo_riga !== 'testo') return
+    trovato = scontoDaTesto(r.descrizione)
+  })
+  if (!trovato && note) trovato = scontoDaTesto(note)
+  return trovato
+}
+// Il testo dello sconto c'è ma la cifra no: «Manca l'importo dello sconto».
+function mancaImportoSconto(righe, note) {
+  var s = scontoTestoFattura(righe, note)
+  return !!s && !(s.importo > 0)
+}
+// Tutte le righe di solo testo, una lettura: per l'elenco, le Scadenze e gli incassi.
+async function loadScontiTesto(force) {
+  if (cacheOk('scontiTesto') && !force) return scontiTestoCache
+  const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_fatture_righe')
+    .select('fattura_id, descrizione, tipo_riga, ordine').eq('tipo_riga', 'testo').order('fattura_id').order('ordine') })
+  if (error) throw error
+  var per = {}
+  ;(data || []).forEach(function (r) { (per[r.fattura_id] = per[r.fattura_id] || []).push(r) })
+  var nuovo = {}
+  Object.keys(per).forEach(function (id) { var st = scontoTestoFattura(per[id]); if (st) nuovo[id] = st })
+  scontiTestoCache = nuovo
+  segnaCacheOk('scontiTesto')
+  return scontiTestoCache
+}
+// La condizione di una fattura: dalla rata (91) e, se non c'è, dal testo (104.4). La stampa resta della 91:
+// il testo dello sconto è già stampato da Umberto, non si ripete.
+function scontoCassaConTesto(f) {
+  var s = scontoCassaFattura(f)
+  if (s) return s
+  if (!f || f.tipo === 'nota_credito') return null
+  var st = scontiTestoCache[f.id]
+  if (!st || !(st.importo > 0)) return null
+  var x = scontoCassaDi(f, { sconto_cassa_giorni: st.giorni, sconto_cassa_importo: st.importo })
+  if (x) x.origine = 'testo'
+  return x
+}
+// «Pagata con sconto»: pagato entro il termine, manca al massimo lo sconto. Non ancora chiusa (il tasto ✂️ la chiude).
+function pagataConSconto(f) {
+  if (!f || f.tipo === 'nota_credito' || stralcioAttivo(f.id) || !residuoPronto()) return null
+  var s = scontoCassaConTesto(f)
+  if (!s) return null
+  var res = residuoDocumento('tm_conta_fatture', f.id, f.totale)
+  var ultimo = ultimoPagamentoDi('tm_conta_fatture', f.id)
+  return motivoNoScontoCassa(f, s, res, ultimo) ? null : { s: s, residuo: res, ultimo: ultimo }
+}
+// La fattura di una riga dei flussi, per pagataConSconto.
+function fatturaDaFlusso(r) {
+  var f = (fattureList || []).filter(function (x) { return x.id === r.id_origine })[0]
+  return f || { id: r.id_origine, tipo: r.tipo_documento === 'nota_credito' ? 'nota_credito' : 'fattura', stato: 'emessa',
+                totale: r.importo_totale, data_emissione: r.data_documento || null }
+}
+
 function testoCondizioneSconto(s) {
   return 'se pagato entro ' + s.giorni + ' giorni' + (s.entro ? ' (entro il ' + fmtDate(s.entro) + ')' : ' dalla data della fattura') +
     ', sconto ' + descrizioneScontoRata(s.pct != null ? { pct: s.pct } : { importo: s.importoFisso }) +
@@ -27652,9 +27757,9 @@ function motivoNoScontoCassa(f, s, residuo, ultimo) {
 // La riga sopra la fattura: la condizione e, se serve, cosa manca.
 function rigaScontoCassaHtml(f) {
   if (!f || f.tipo === 'nota_credito' || f.stato !== 'emessa') return ''
-  var s = scontoCassaFattura(f)
+  var s = scontoCassaConTesto(f)   // 104.4
   if (!s) return ''
-  var testo = '✂️ Sconto di cassa della rata: ' + testoCondizioneSconto(s) + '.'
+  var testo = (s.origine === 'testo' ? '✂️ Sconto scritto nella fattura: ' : '✂️ Sconto di cassa della rata: ') + testoCondizioneSconto(s) + '.'
   if (!stralcioAttivo(f.id) && cacheOk('pagamenti')) {
     var res = residuoDocumento('tm_conta_fatture', f.id, f.totale)
     var no = motivoNoScontoCassa(f, s, res, ultimoPagamentoDi('tm_conta_fatture', f.id))
@@ -27696,7 +27801,12 @@ async function preparaScontoCassa(d) {
     if (error) throw error
     if (!f || f.tipo === 'nota_credito') return null
     await loadContrattiCantiere()
-    var s = scontoCassaFattura(f)
+    // 104.4 — anche lo sconto scritto nel testo della fattura.
+    const { data: rT, error: eT } = await sb.from('tm_conta_fatture_righe').select('descrizione, tipo_riga').eq('fattura_id', f.id)
+    if (eT) throw eT
+    var stInc = scontoTestoFattura(rT || [])
+    if (stInc) scontiTestoCache[f.id] = stInc; else delete scontiTestoCache[f.id]
+    var s = scontoCassaConTesto(f)
     if (!s) return null
     await caricaPerResiduo(true)
     return { f: f, s: s, residuo: residuoDocumento('tm_conta_fatture', f.id, f.totale) }
@@ -27742,7 +27852,7 @@ async function chiudiConScontoCassa(id) {
     await richiediSessione('lo sconto NON è stato scritto')
     await caricaPerResiduo(true)
     await loadContrattiCantiere()
-    var s = scontoCassaFattura(f)
+    var s = scontoCassaConTesto(f)   // 104.4 — anche lo sconto scritto nel testo (letto aprendo la scheda)
     var residuo = residuoDocumento('tm_conta_fatture', f.id, f.totale)
     var ultimo = ultimoPagamentoDi('tm_conta_fatture', f.id)
     var no = motivoNoScontoCassa(f, s, residuo, ultimo)
