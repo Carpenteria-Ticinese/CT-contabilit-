@@ -8079,6 +8079,9 @@ async function saveBozza() {
     if (ncChk.applicable && ncChk.exceeds) {
       showFattureBanner('fatture-edit-banner', 'warn',
         'Bozza salvata alle ' + oraAdesso() + ', ma lo storno (' + fmtNum2(ncChk.tot) + ') supera la fattura originale (' + fmtNum2(ncChk.max) + '): riducilo prima di emettere.')
+    } else if (avvisoScontoAlto(fatturaRighe, getVal('f-fat-note'), recalcFatturaTotals().totale)) {
+      // 104.4 R3 — sconto più grande del 10 %: si salva, ma si dice.
+      showFattureBanner('fatture-edit-banner', 'warn', 'Bozza salvata alle ' + oraAdesso() + '. ' + avvisoScontoAlto(fatturaRighe, getVal('f-fat-note'), recalcFatturaTotals().totale))
     } else if (mancaImportoSconto(fatturaRighe, getVal('f-fat-note'))) {
       // 104.4 — il testo dello sconto c'è, la cifra no. Si salva lo stesso (è un avviso), all'emissione si ferma.
       showFattureBanner('fatture-edit-banner', 'warn',
@@ -8365,6 +8368,8 @@ async function emettiFatturaCorrente() {
     var ibanConf = resolveEditorIban() || (aziendaInfo && aziendaInfo.iban) || ''
     sumRows.push(['IBAN', ibanConf ? contoConIban(ibanConf) : '— predefinito —'])
     sumRows = sumRows.concat(righeAvvisoEmissione(ibanConf, valoreCantiere('v')))   // 104
+    var avvSc = avvisoScontoAlto(fatturaRighe, el('f-fat-note') ? el('f-fat-note').value : '', recalcFatturaTotals().totale)   // 104.4 R3
+    if (avvSc) sumRows.push(['⚠️ Sconto', avvSc])
   }
   sumRows.push(['Totale', fmtNum2(tot) + ' ' + valuta, true])
   openEmitConfirm(emitSummaryRows(sumRows), doEmitCorrente)
@@ -8420,6 +8425,11 @@ async function emettiFatturaById(id) {
     html('fatture-detail-banner', avvisoIndirizzoClienteHtml('scheda', f.contatto_id))
     return
   }
+  // 104.4 (controllo separato D1) — come dal modulo: il testo dello sconto senza la cifra non esce.
+  if (f && f.id === id && mancaImportoSconto(righeDetailCorrenti || [], f.note)) {
+    showFattureBanner('fatture-detail-banner', 'err', 'Manca l\'importo dello sconto: apri la bozza con «Modifica» e scrivi la cifra dopo «CHF» nel testo dello sconto (o togli il testo). La fattura non è emessa.')
+    return
+  }
   if (f && f.id === id) {
     var tLbl = f.tipo === 'nota_credito' ? 'Nota di credito' : 'Fattura'
     sumRows = [['Tipo', tLbl], ['Cliente', f.cliente_nome || '—'], ['Data', f.data_emissione ? fmtDate(f.data_emissione) : 'oggi (all\'emissione)']]
@@ -8428,6 +8438,8 @@ async function emettiFatturaById(id) {
       var ibanConfId = (f.iban && String(f.iban).trim()) ? f.iban : ((aziendaInfo && aziendaInfo.iban) || '')
       sumRows.push(['IBAN', ibanConfId ? contoConIban(ibanConfId) : '— predefinito —'])
       sumRows = sumRows.concat(righeAvvisoEmissione(ibanConfId, f.cantiere_id))   // 104
+      var avvScId = avvisoScontoAlto(righeDetailCorrenti || [], f.note, f.totale)   // 104.4 R3
+      if (avvScId) sumRows.push(['⚠️ Sconto', avvScId])
     }
     sumRows.push(['Totale', fmtNum2(safeNum(f.totale)) + ' ' + (f.valuta || 'CHF'), true])
   } else {
@@ -18433,6 +18445,10 @@ async function caricaECalcolaScadenze(force) {
   await loadRate(force)
   var avvisi = []
   if (!cacheOk('rate')) avvisi.push('Rate non lette: le fatture a rate possono comparire con la scadenza della fattura. Ricarica la pagina.')
+  // 104.4 (controllo separato R2) — i contratti: lo sconto della RATA (91) conta come quello scritto nel testo.
+  try { await loadContrattiCantiere(force) } catch (eC) {
+    avvisi.push('Contratti non letti: una fattura pagata con lo sconto della rata può comparire fra gli incassi non arrivati.')
+  }
   try { await loadScontiTesto(force) } catch (eT) {   // 104.4 — le pagate con sconto non sono incassi che mancano
     avvisi.push('Sconti scritti nelle fatture non letti: una fattura pagata con lo sconto può comparire fra gli incassi non arrivati.')
   }
@@ -27681,6 +27697,17 @@ function mancaImportoSconto(righe, note) {
   var s = scontoTestoFattura(righe, note)
   return !!s && !(s.importo > 0)
 }
+// 104.4 (controllo separato R3) — uno sconto scritto più grande del 10 % del totale è quasi sempre un errore di battitura
+// (1500 al posto di 150): si avvisa, non si blocca. Torna la frase, o '' se va bene.
+var SOGLIA_SCONTO_TESTO = 0.10
+function avvisoScontoAlto(righe, note, totale) {
+  var s = scontoTestoFattura(righe, note)
+  var tot = safeNum(totale) || 0
+  if (!s || !(s.importo > 0) || !(tot > 0)) return ''
+  if (s.importo <= round2(tot * SOGLIA_SCONTO_TESTO) + 0.005) return ''
+  return 'Lo sconto scritto (CHF ' + fmtNumIt(s.importo) + ') è più del 10 % del totale (CHF ' + fmtNumIt(tot) + '): controlla la cifra.'
+}
+
 // Tutte le righe di solo testo, una lettura: per l'elenco, le Scadenze e gli incassi.
 async function loadScontiTesto(force) {
   if (cacheOk('scontiTesto') && !force) return scontiTestoCache
