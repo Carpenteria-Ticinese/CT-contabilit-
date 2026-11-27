@@ -451,6 +451,7 @@ function apriPaginaIniziale() {
   caricaPagina(PAGINA_INIZIALE)
 }
 function showPage(pageId) {
+  if (pageId !== 'fatture') arrotondamentoVecchio = false   // 104.5 giro 4 — vale solo dentro la correzione di una fattura
   document.querySelectorAll('.page').forEach(function (p) { p.classList.remove('active') })
   document.querySelectorAll('.nav-item[data-page]').forEach(function (n) { n.classList.remove('active') })
   const page = el('page-' + pageId)
@@ -2587,7 +2588,20 @@ async function refreshDaClassificareCount() {
 // valida il commercialista.
 // ══════════════════════════════════════════════════════════════════════════════
 
-function round2(n) { return Math.round(n * 100) / 100 }
+// 104.5 giro 4 (Direttore, RISPOSTE_2120 punto 2) — arrotondamento ai centesimi come ROUND di Excel (e come Preventivi,
+// motore.js `round`): il mezzo centesimo va per ECCESSO, lontano da zero. Prima: Math.round(n*100)/100, che col binario
+// mandava giù 1.005 (1.00 invece di 1.01) e i negativi verso +∞. Le 15 cifre (toPrecision) tolgono il «rumore» del binario.
+// Vale per documenti nuovi e bozze. Una fattura EMESSA non si ricalcola mai: si stampa dai suoi importi salvati;
+// correggendola («Riapri e correggi») si usa il modo con cui è stata calcolata (arrotondamentoDellaFattura).
+var arrotondamentoVecchio = false
+function round2(n) {
+  if (typeof arrotondamentoVecchio !== 'undefined' && arrotondamentoVecchio) return Math.round(n * 100) / 100   // (typeof: round2 si usa anche da sola)
+  var v = Number(n)
+  if (!isFinite(v)) return v
+  if (v === 0) return 0
+  var r = Math.round(+(Math.abs(v) * 100).toPrecision(15)) / 100
+  return (v < 0 && r !== 0) ? -r : r
+}
 
 // Calcolo IVA — formula da istruzioni, NON inventata.
 //   inclusa: imponibile = importo/(1+aliq/100); iva = importo − imponibile
@@ -5345,6 +5359,7 @@ function onRilascioLettura(e, quale) {
 
 function showFattureView(which) {
   registraVista('fatture', which)
+  if (which !== 'edit') arrotondamentoVecchio = false   // 104.5 giro 4 — fuori dal modulo: sempre il modo nuovo
   if (which === 'edit') moduloPulito('fattura')   // 75·5
   var views = ['list', 'edit', 'detail']
   for (var i = 0; i < views.length; i++) {
@@ -6740,6 +6755,25 @@ function righePrezzoSenzaDescrizione(righe) {
   return n
 }
 
+// 104.5 giro 4 — una fattura EMESSA riaperta per correggerla: si guarda con quale arrotondamento torna il totale SALVATO.
+// Se torna solo col modo di prima (emessa prima della 104.5), si corregge col modo di prima: nessun centesimo cambia da solo.
+function arrotondamentoDellaFattura(f, righe) {
+  var r = (righe || []).map(function (x) {
+    return { descrizione: x.descrizione || '', quantita: x.quantita, prezzo_unitario: x.prezzo_unitario, codice_iva_id: x.codice_iva_id || '',
+             tipo_riga: x.tipo_riga || 'voce', sconto_pct: x.sconto_pct == null ? '' : x.sconto_pct }
+  })
+  var salvato = Math.round((safeNum(f && f.totale) || 0) * 100)
+  function conto(vecchio) {
+    var prima = arrotondamentoVecchio
+    arrotondamentoVecchio = vecchio
+    try {
+      var t = calcolaTotaliFattura(r, (f && f.sconto_doc_tipo) || 'pct', f && f.sconto_doc_valore)
+      return Math.round(round2(t.totale + (safeNum(f && f.arrotondamento) || 0)) * 100)
+    } finally { arrotondamentoVecchio = prima }
+  }
+  return conto(false) !== salvato && conto(true) === salvato
+}
+
 function calcolaTotaliFattura(righe, scontoTipo, scontoValore) {
   var ivaOn = isSoggettoIva()
   var perRiga = []
@@ -7344,6 +7378,7 @@ function messaggioStralcio(e) {
 }
 
 async function newFattura(tipo) {
+  arrotondamentoVecchio = false   // 104.5 giro 4 — un documento nuovo: ROUND di Excel
   impostaModoCorrezione(null)   // 83
   editorFatturaId = null
   editorTipo = tipo || 'fattura'
@@ -7394,6 +7429,7 @@ async function newFattura(tipo) {
 async function editFattura(id, correzione) {
   if (!currentAziendaId) return
   impostaModoCorrezione(null)   // 83 — si entra sempre da bozza; la correzione si accende sotto
+  arrotondamentoVecchio = false   // 104.5 giro 4 — di base il modo nuovo (ROUND di Excel)
   html('fatture-edit-banner', '')
   try {
     const { data: f, error } = await sb.from('tm_conta_fatture').select('*').eq('id', id).eq('azienda_id', currentAziendaId).single()
@@ -7435,6 +7471,8 @@ async function editFattura(id, correzione) {
                _ordineSalvato: r.ordine == null ? null : r.ordine }   // 104.5 giro 3 — per riconoscere le righe doppie
     })
     if (!fatturaRighe.length) fatturaRighe = [{ descrizione: '', quantita: 1, prezzo_unitario: '', codice_iva_id: '', unita: '', tipo_riga: 'voce', sconto_pct: '' }]
+    // 104.5 giro 4 — correggendo una emessa: lo stesso arrotondamento con cui è stata calcolata (gli importi non cambiano da soli).
+    if (inCorrezione) arrotondamentoVecchio = arrotondamentoDellaFattura(f, righe)
     // 104.5 giro 2 — righe doppie (salvataggio interrotto): si dice SUBITO, prima che un «Salva» le renda righe vere.
     var doppieMod = righeDoppie(righe || [])
     righeDoppieAllApertura = doppieMod.length > 0
