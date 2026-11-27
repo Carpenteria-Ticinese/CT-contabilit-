@@ -6728,12 +6728,24 @@ function scontoDocumentoImporto(subtotale, tipo, valore) {
 // Il calcolo completo, per tutte le righe. Torna i totali e, riga per riga,
 // gli importi da mostrare e da salvare. `righe` = array di righe editor o
 // di righe lette dal database (stessi nomi di campo).
+// 104.5 (prove di base, 27.11.2026) — una riga col prezzo ma SENZA descrizione non si salva (righeFatturaPayload la scarta):
+// quindi non conta nemmeno nel totale. Prima contava: totale salvato più alto della somma delle righe stampate.
+function rigaSenzaDescrizione(r) {
+  return !!r && !isRigaTitolo(r) && !isRigaTesto(r) && !String(r.descrizione || '').trim()
+}
+// I numeri (da 1) delle righe col prezzo e senza descrizione: per dirlo salvando e fermarsi emettendo.
+function righePrezzoSenzaDescrizione(righe) {
+  var n = []
+  ;(righe || []).forEach(function (r, i) { if (rigaSenzaDescrizione(r) && importiRiga(r)) n.push(i + 1) })
+  return n
+}
+
 function calcolaTotaliFattura(righe, scontoTipo, scontoValore) {
   var ivaOn = isSoggettoIva()
   var perRiga = []
   var subtotale = 0
   for (var i = 0; i < righe.length; i++) {
-    var im = importiRiga(righe[i])
+    var im = rigaSenzaDescrizione(righe[i]) ? null : importiRiga(righe[i])   // 104.5
     perRiga.push(im ? { lordo: im.lordo, scontoPct: im.scontoPct, scontoImporto: im.scontoImporto,
                         netto: im.netto, imponibile: null, iva: null } : null)
     if (im) subtotale += im.netto
@@ -8035,13 +8047,49 @@ function righeFatturaPayload(fatturaId) {
   return payload
 }
 
+// 104.5 — «i conti tornano» con le righe SALVATE: la somma di totale_riga (le voci) più l'arrotondamento = il totale.
+// Prima si confrontava la testata con sé stessa (tutte e due dal modulo) e una riga persa non si vedeva.
+function contiRigheTornano(righe, totale, arrotondamento) {
+  var somma = round2((righe || []).reduce(function (x, r) {
+    return x + ((r && (r.tipo_riga || 'voce') === 'voce') ? (safeNum(r.totale_riga) || 0) : 0)
+  }, 0) + (safeNum(arrotondamento) || 0))
+  var tot = round2(safeNum(totale) || 0)
+  return { torna: Math.abs(somma - tot) < 0.005, somma: somma, totale: tot }
+}
+// Prima del numero: le righe si rileggono dal database e si confrontano col totale. Lancia se non torna.
+async function controllaRigheSalvate(fatturaId, totale, arrotondamento) {
+  const { data, error } = await sb.from('tm_conta_fatture_righe').select('totale_riga, tipo_riga').eq('fattura_id', fatturaId)
+  if (error) throw new Error('righe salvate non rilette (' + (error.message || error) + '): emissione fermata, riprova')
+  if (!data || !data.length) throw new Error('la fattura non ha righe salvate: emissione fermata. Apri la bozza con «Modifica» e salvala di nuovo')
+  var c = contiRigheTornano(data, totale, arrotondamento)
+  if (!c.torna) {
+    throw new Error('i conti non tornano: righe salvate ' + fmtNumIt(c.somma) + ', totale ' + fmtNumIt(c.totale) +
+      '. Emissione fermata: apri la bozza con «Modifica», controlla le righe e salvala di nuovo')
+  }
+}
+
 async function replaceRighe(fatturaId) {
-  const del = await sb.from('tm_conta_fatture_righe').delete().eq('fattura_id', fatturaId).select()
-  if (del.error) throw del.error
+  // 104.5 (prove di base) — prima era DELETE di tutto e poi INSERT: se l'INSERT falliva, la bozza restava senza righe.
+  // Adesso: si leggono gli id di adesso, si scrivono le nuove, poi si tolgono SOLO le vecchie (per id). Se le vecchie non
+  // si tolgono, si tolgono le nuove: la bozza resta com'era. Nessun SQL nuovo.
+  const vec = await sb.from('tm_conta_fatture_righe').select('id').eq('fattura_id', fatturaId)
+  if (vec.error) throw new Error('righe di prima non lette (' + (vec.error.message || vec.error) + '): non salvo, riprova')
+  var vecchie = (vec.data || []).map(function (r) { return r.id })
   var payload = righeFatturaPayload(fatturaId)
+  var nuove = []
   if (payload.length) {
-    const ins = await sb.from('tm_conta_fatture_righe').insert(payload).select()
-    if (ins.error) throw ins.error
+    const ins = await sb.from('tm_conta_fatture_righe').insert(payload).select('id')
+    if (ins.error) throw new Error('righe non salvate (' + (ins.error.message || ins.error) + '): restano quelle di prima. Riprova a salvare')
+    nuove = (ins.data || []).map(function (r) { return r.id })
+  }
+  if (vecchie.length) {
+    const del = await sb.from('tm_conta_fatture_righe').delete().in('id', vecchie).eq('fattura_id', fatturaId).select('id')
+    if (del.error) {
+      if (nuove.length) {
+        try { await sb.from('tm_conta_fatture_righe').delete().in('id', nuove).eq('fattura_id', fatturaId).select('id') } catch (_) { /* lo dice il messaggio */ }
+      }
+      throw new Error('righe di prima non tolte (' + (del.error.message || del.error) + '): la bozza resta com\'era. Riprova a salvare')
+    }
   }
 }
 
@@ -8086,6 +8134,12 @@ async function saveBozza() {
       // 104.4 — il testo dello sconto c'è, la cifra no. Si salva lo stesso (è un avviso), all'emissione si ferma.
       showFattureBanner('fatture-edit-banner', 'warn',
         'Bozza salvata alle ' + oraAdesso() + ', ma manca l\'importo dello sconto: nel testo dello sconto scrivi la cifra dopo «CHF» (o togli il testo).')
+    } else if (righePrezzoSenzaDescrizione(fatturaRighe).length) {
+      // 104.5 — la riga col prezzo e senza descrizione non è salvata e non conta nel totale: si dice.
+      var nSd = righePrezzoSenzaDescrizione(fatturaRighe)
+      showFattureBanner('fatture-edit-banner', 'warn', 'Bozza salvata alle ' + oraAdesso() + ', ma manca la descrizione: ' +
+        (nSd.length === 1 ? 'la riga ' + nSd[0] + ' ha' : 'le righe ' + nSd.join(', ') + ' hanno') +
+        ' il prezzo e non la descrizione. Non è salvata e non conta nel totale: scrivi la descrizione (o togli il prezzo).')
     } else if (_avvisoAccontoBozza) {
       // FASE 58 — la bozza c'e', il legame con la rata no: va detto.
       showFattureBanner('fatture-edit-banner', 'warn',
@@ -8330,6 +8384,13 @@ async function emettiFatturaCorrente() {
     return
   }
   if (!el('f-cli-nome').value.trim()) { showFattureBanner('fatture-edit-banner', 'err', 'Il nome cliente è obbligatorio.'); return }
+  // 104.5 — una riga col prezzo e senza descrizione: all'uscita ci si ferma.
+  var senzaDesc = righePrezzoSenzaDescrizione(fatturaRighe)
+  if (senzaDesc.length) {
+    showFattureBanner('fatture-edit-banner', 'err', 'Manca la descrizione nella riga ' + senzaDesc.join(', ') +
+      ': scrivila (o togli il prezzo). La fattura non è emessa.')
+    return
+  }
   // 104.4 — il testo dello sconto senza la cifra non esce (RISPOSTE_1925).
   if (mancaImportoSconto(fatturaRighe, el('f-fat-note') ? el('f-fat-note').value : '')) {
     showFattureBanner('fatture-edit-banner', 'err', 'Manca l\'importo dello sconto: nel testo dello sconto scrivi la cifra dopo «CHF» (o togli il testo). La fattura non è emessa.')
@@ -8383,6 +8444,8 @@ async function doEmitCorrente() {
     // fattura d'acconto che il cantiere non vede. Si ferma prima del numero.
     if (_avvisoAccontoBozza) throw new Error('la bozza è salvata ma ' + _avvisoAccontoBozza + '. Emissione fermata: riprova.')
     await assicuraScadenzaBozza(editorFatturaId)   // 92 — la scadenza la decide il programma, non il ripiego del database
+    var hdrSalv = collectFatturaHeader()   // 104.5 — le righe appena salvate, rilette, contro il totale
+    await controllaRigheSalvate(editorFatturaId, hdrSalv.totale, hdrSalv.arrotondamento)
     const { data, error } = await sb.rpc('tm_conta_emetti_fattura', { p_fattura_id: editorFatturaId })
     if (error) throw error
     var emessa = Array.isArray(data) ? data[0] : data
@@ -8452,6 +8515,12 @@ async function doEmitById(id) {
   html('fatture-detail-banner', loadingRow('Emissione in corso…'))
   try {
     await assicuraScadenzaBozza(id)   // 92
+    // 104.5 — totale e righe salvate, riletti dal database, devono tornare prima del numero.
+    const { data: fSalv, error: eSalv } = await sb.from('tm_conta_fatture').select('totale, arrotondamento')
+      .eq('id', id).eq('azienda_id', currentAziendaId).maybeSingle()
+    if (eSalv) throw eSalv
+    if (!fSalv) throw new Error('fattura non trovata: ricarica l\'elenco')
+    await controllaRigheSalvate(id, fSalv.totale, fSalv.arrotondamento)
     const { error } = await sb.rpc('tm_conta_emetti_fattura', { p_fattura_id: id })
     if (error) throw error
     // 72·3 — su una fattura normale torna vuoto dopo una lettura.
@@ -26239,7 +26308,7 @@ function salvaAcquistoComunque() {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '104.4'
+var VERSIONE = '104.5'
 
 function controllaVersionePagina() {
   try {
