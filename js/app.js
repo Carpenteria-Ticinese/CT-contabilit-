@@ -6796,6 +6796,7 @@ function calcolaTotaliFattura(righe, scontoTipo, scontoValore) {
 // Lo sconto di documento come sta nel modulo. Le due variabili sono lo stato
 // dell'editor, come fatturaRighe.
 var editorScontoTipo = 'pct'
+var righeDoppieAllApertura = false   // 104.5 giro 2 — la bozza aperta aveva righe doppie
 var editorScontoValore = ''
 
 function scontoDocumentoDalForm() {
@@ -7433,6 +7434,10 @@ async function editFattura(id, correzione) {
                sconto_pct: r.sconto_pct == null ? '' : r.sconto_pct }   // FASE 29
     })
     if (!fatturaRighe.length) fatturaRighe = [{ descrizione: '', quantita: 1, prezzo_unitario: '', codice_iva_id: '', unita: '', tipo_riga: 'voce', sconto_pct: '' }]
+    // 104.5 giro 2 — righe doppie (salvataggio interrotto): si dice SUBITO, prima che un «Salva» le renda righe vere.
+    var doppieMod = righeDoppie(righe || [])
+    righeDoppieAllApertura = doppieMod.length > 0
+    html('fatture-edit-doppie', avvisoRigheDoppieHtml(doppieMod))
 
     el('fatture-edit-title').textContent = (f.tipo === 'nota_credito' ? 'Nota di credito' : 'Fattura') + ' (bozza)'
     // FASE 27 — su una bozza salvata il termine viene DAL DOCUMENTO: e' una
@@ -8068,10 +8073,41 @@ async function controllaRigheSalvate(fatturaId, totale, arrotondamento) {
   }
 }
 
+// Le righe doppie: due righe nella stessa posizione (ordine). Nascono solo da un salvataggio interrotto a metà.
+// Torna le posizioni (da 1) che compaiono più di una volta.
+function righeDoppie(righe) {
+  var conta = {}, fuori = []
+  ;(righe || []).forEach(function (r) { var k = String(r && r.ordine != null ? r.ordine : ''); conta[k] = (conta[k] || 0) + 1 })
+  Object.keys(conta).forEach(function (k) { if (k !== '' && conta[k] > 1) fuori.push(Number(k) + 1) })
+  return fuori.sort(function (a, b) { return a - b })
+}
+function avvisoRigheDoppieHtml(posizioni) {
+  if (!posizioni || !posizioni.length) return ''
+  return '<div class="fase-banner warn" role="alert"><span class="icon" aria-hidden="true">⚠️</span><div class="msg"><strong>Righe doppie</strong>: ' +
+    (posizioni.length === 1 ? 'la riga ' + posizioni[0] + ' c\'è' : 'le righe ' + posizioni.join(', ') + ' ci sono') +
+    ' più di una volta (un salvataggio interrotto a metà). Togli quelle in più, controlla il totale, poi salva. ' +
+    'Finché ci sono, «Emetti» si ferma.</div></div>'
+}
+
 async function replaceRighe(fatturaId) {
   // 104.5 (prove di base) — prima era DELETE di tutto e poi INSERT: se l'INSERT falliva, la bozza restava senza righe.
   // Adesso: si leggono gli id di adesso, si scrivono le nuove, poi si tolgono SOLO le vecchie (per id). Se le vecchie non
-  // si tolgono, si tolgono le nuove: la bozza resta com'era. Nessun SQL nuovo.
+  // si tolgono, si tolgono le nuove: la bozza resta com'era. Se nemmeno quello riesce: righe doppie, e lo si dice così.
+  // La soluzione vera (una transazione sola) è preparata in sql/da_preparare/CONT_1045_salva_righe_bozza.sql, mai eseguita.
+  // 104.5 giro 2 — si tolgono per id a blocchi di 100 (con centinaia di id l'indirizzo della richiesta diventerebbe troppo lungo).
+  // Supabase non lancia: l'errore torna nel risultato, e qui si guarda. Torna quante ne ha tolte e l'errore.
+  async function togli(ids) {
+    var tolte = 0
+    for (var i = 0; i < ids.length; i += 100) {
+      var pezzo = ids.slice(i, i + 100)
+      var r
+      try { r = await sb.from('tm_conta_fatture_righe').delete().in('id', pezzo).eq('fattura_id', fatturaId).select('id') }
+      catch (e) { return { tolte: tolte, errore: (e && e.message) || String(e) } }
+      if (!r || r.error) return { tolte: tolte, errore: r ? (r.error.message || String(r.error)) : 'nessuna risposta' }
+      tolte += pezzo.length
+    }
+    return { tolte: tolte, errore: null }
+  }
   const vec = await sb.from('tm_conta_fatture_righe').select('id').eq('fattura_id', fatturaId)
   if (vec.error) throw new Error('righe di prima non lette (' + (vec.error.message || vec.error) + '): non salvo, riprova')
   var vecchie = (vec.data || []).map(function (r) { return r.id })
@@ -8083,12 +8119,14 @@ async function replaceRighe(fatturaId) {
     nuove = (ins.data || []).map(function (r) { return r.id })
   }
   if (vecchie.length) {
-    const del = await sb.from('tm_conta_fatture_righe').delete().in('id', vecchie).eq('fattura_id', fatturaId).select('id')
-    if (del.error) {
-      if (nuove.length) {
-        try { await sb.from('tm_conta_fatture_righe').delete().in('id', nuove).eq('fattura_id', fatturaId).select('id') } catch (_) { /* lo dice il messaggio */ }
+    var tv = await togli(vecchie)
+    if (tv.errore) {
+      // Niente tolto delle vecchie: si tolgono le nuove e la bozza resta com'era — SOLO se il ritorno indietro riesce davvero.
+      if (tv.tolte === 0) {
+        var tn = nuove.length ? await togli(nuove) : { errore: null }
+        if (!tn.errore) throw new Error('righe di prima non tolte (' + tv.errore + '): la bozza resta com\'era. Riprova a salvare')
       }
-      throw new Error('righe di prima non tolte (' + (del.error.message || del.error) + '): la bozza resta com\'era. Riprova a salvare')
+      throw new Error('Righe doppie: apri la bozza con «Modifica» e togli quelle in più, poi salva. (Le righe di prima non si sono tolte: ' + tv.errore + '.)')
     }
   }
 }
@@ -8123,27 +8161,31 @@ async function saveBozza() {
   var btn = el('btn-salva-bozza'); if (btn) btn.disabled = true
   try {
     await persistBozza()
+    // 104.5 giro 2 — TUTTI gli avvisi, uno per riga (prima se ne vedeva uno solo).
+    var avvisiBozza = []
     var ncChk = ncStornoCheck()
     if (ncChk.applicable && ncChk.exceeds) {
-      showFattureBanner('fatture-edit-banner', 'warn',
-        'Bozza salvata alle ' + oraAdesso() + ', ma lo storno (' + fmtNum2(ncChk.tot) + ') supera la fattura originale (' + fmtNum2(ncChk.max) + '): riducilo prima di emettere.')
-    } else if (avvisoScontoAlto(fatturaRighe, getVal('f-fat-note'), recalcFatturaTotals().totale)) {
-      // 104.4 R3 — sconto più grande del 10 %: si salva, ma si dice.
-      showFattureBanner('fatture-edit-banner', 'warn', 'Bozza salvata alle ' + oraAdesso() + '. ' + avvisoScontoAlto(fatturaRighe, getVal('f-fat-note'), recalcFatturaTotals().totale))
-    } else if (mancaImportoSconto(fatturaRighe, getVal('f-fat-note'))) {
-      // 104.4 — il testo dello sconto c'è, la cifra no. Si salva lo stesso (è un avviso), all'emissione si ferma.
-      showFattureBanner('fatture-edit-banner', 'warn',
-        'Bozza salvata alle ' + oraAdesso() + ', ma manca l\'importo dello sconto: nel testo dello sconto scrivi la cifra dopo «CHF» (o togli il testo).')
-    } else if (righePrezzoSenzaDescrizione(fatturaRighe).length) {
-      // 104.5 — la riga col prezzo e senza descrizione non è salvata e non conta nel totale: si dice.
-      var nSd = righePrezzoSenzaDescrizione(fatturaRighe)
-      showFattureBanner('fatture-edit-banner', 'warn', 'Bozza salvata alle ' + oraAdesso() + ', ma manca la descrizione: ' +
-        (nSd.length === 1 ? 'la riga ' + nSd[0] + ' ha' : 'le righe ' + nSd.join(', ') + ' hanno') +
+      avvisiBozza.push('lo storno (' + fmtNum2(ncChk.tot) + ') supera la fattura originale (' + fmtNum2(ncChk.max) + '): riducilo prima di emettere.')
+    }
+    var nSd = righePrezzoSenzaDescrizione(fatturaRighe)   // 104.5
+    if (nSd.length) {
+      avvisiBozza.push('manca la descrizione: ' + (nSd.length === 1 ? 'la riga ' + nSd[0] + ' ha' : 'le righe ' + nSd.join(', ') + ' hanno') +
         ' il prezzo e non la descrizione. Non è salvata e non conta nel totale: scrivi la descrizione (o togli il prezzo).')
-    } else if (_avvisoAccontoBozza) {
-      // FASE 58 — la bozza c'e', il legame con la rata no: va detto.
-      showFattureBanner('fatture-edit-banner', 'warn',
-        'Bozza salvata alle ' + oraAdesso() + ', ma ' + _avvisoAccontoBozza + '. Risalva per riprovare.')
+    }
+    if (mancaImportoSconto(fatturaRighe, getVal('f-fat-note'))) {   // 104.4 — all'emissione si ferma
+      avvisiBozza.push('manca l\'importo dello sconto: nel testo dello sconto scrivi la cifra dopo «CHF» (o togli il testo).')
+    }
+    if (righeDoppieAllApertura) {   // 104.5 giro 2 — aperta con righe doppie: risalvandola sono diventate righe vere
+      avvisiBozza.push('all\'apertura c\'erano righe doppie: adesso sono salvate come righe vere. Controlla le righe e il totale.')
+      righeDoppieAllApertura = false
+    }
+    if (_avvisoAccontoBozza) avvisiBozza.push(_avvisoAccontoBozza + '. Risalva per riprovare.')   // FASE 58
+    // 104.4 R3 — lo sconto scritto oltre il 10 % del totale: avviso (non blocca).
+    var avvScB = avvisoScontoAlto(fatturaRighe, getVal('f-fat-note'), recalcFatturaTotals().totale)
+    if (avvScB) avvisiBozza.push(avvScB)
+    if (avvisiBozza.length) {
+      showFattureBanner('fatture-edit-banner', 'warn', 'Bozza salvata alle ' + oraAdesso() + ', ma:\n' +
+        avvisiBozza.map(function (a) { return '• ' + a }).join('\n'))
     } else {
       showFattureBanner('fatture-edit-banner', 'ok', 'Bozza salvata alle ' + oraAdesso() + '.')
     }
@@ -9526,6 +9568,7 @@ async function viewFattura(id) {
     // stampa quando si allega o si toglie la polizza, senza rileggere tutto.
     righeDetailCorrenti = righe || []
     rifInfoCorrente = rifInfo
+    html('fatture-detail-doppie', f.stato === 'bozza' ? avvisoRigheDoppieHtml(righeDoppie(righe || [])) : '')   // 104.5 giro 2
     // 104.4 — lo sconto scritto nel testo di QUESTA fattura (righe appena lette).
     var stDet = scontoTestoFattura(righe || [], f.note)
     if (stDet) scontiTestoCache[f.id] = stDet; else delete scontiTestoCache[f.id]
