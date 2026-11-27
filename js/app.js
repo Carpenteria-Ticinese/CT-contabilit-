@@ -7431,7 +7431,8 @@ async function editFattura(id, correzione) {
                // le due colonne: unita vuota e tipo 'voce', che e' quello che
                // sono sempre state.
                unita: r.unita || '', tipo_riga: r.tipo_riga || 'voce',
-               sconto_pct: r.sconto_pct == null ? '' : r.sconto_pct }   // FASE 29
+               sconto_pct: r.sconto_pct == null ? '' : r.sconto_pct,   // FASE 29
+               _ordineSalvato: r.ordine == null ? null : r.ordine }   // 104.5 giro 3 — per riconoscere le righe doppie
     })
     if (!fatturaRighe.length) fatturaRighe = [{ descrizione: '', quantita: 1, prezzo_unitario: '', codice_iva_id: '', unita: '', tipo_riga: 'voce', sconto_pct: '' }]
     // 104.5 giro 2 — righe doppie (salvataggio interrotto): si dice SUBITO, prima che un «Salva» le renda righe vere.
@@ -8075,11 +8076,33 @@ async function controllaRigheSalvate(fatturaId, totale, arrotondamento) {
 
 // Le righe doppie: due righe nella stessa posizione (ordine). Nascono solo da un salvataggio interrotto a metà.
 // Torna le posizioni (da 1) che compaiono più di una volta.
+// Giro 3 — se TUTTE le righe hanno la stessa posizione (righe vecchie scritte senza ordine, tutte a 0) la posizione non dice
+// niente: sono doppie solo se anche il contenuto è uguale (descrizione, quantità, prezzo, tipo). Oggi le due strade che
+// scrivono righe (modulo e nota di credito) danno sempre la posizione giusta.
 function righeDoppie(righe) {
   var conta = {}, fuori = []
-  ;(righe || []).forEach(function (r) { var k = String(r && r.ordine != null ? r.ordine : ''); conta[k] = (conta[k] || 0) + 1 })
-  Object.keys(conta).forEach(function (k) { if (k !== '' && conta[k] > 1) fuori.push(Number(k) + 1) })
+  var conOrdine = (righe || []).filter(function (r) { return r && r.ordine != null })
+  conOrdine.forEach(function (r) { var k = String(r.ordine); conta[k] = (conta[k] || 0) + 1 })
+  var posizioni = Object.keys(conta)
+  if (posizioni.length === 1 && conOrdine.length > 1) {
+    var visti = {}, doppia = false
+    conOrdine.forEach(function (r) {
+      var k = [String(r.descrizione || '').trim(), safeNum(r.quantita), safeNum(r.prezzo_unitario), r.tipo_riga || 'voce'].join('|')
+      if (visti[k]) doppia = true
+      visti[k] = true
+    })
+    return doppia ? [Number(posizioni[0]) + 1] : []
+  }
+  posizioni.forEach(function (k) { if (conta[k] > 1) fuori.push(Number(k) + 1) })
   return fuori.sort(function (a, b) { return a - b })
+}
+// Giro 3 — le righe doppie trovate all'apertura e ANCORA nel modulo (ogni riga ricorda la posizione con cui è stata letta;
+// le righe aggiunte dopo non ce l'hanno). Se le doppie si tolgono, la lista è vuota.
+function righeDoppieNelModulo() {
+  if (!righeDoppieAllApertura) return []
+  return righeDoppie((fatturaRighe || []).filter(function (r) { return r && r._ordineSalvato != null }).map(function (r) {
+    return { ordine: r._ordineSalvato, descrizione: r.descrizione, quantita: r.quantita, prezzo_unitario: r.prezzo_unitario, tipo_riga: r.tipo_riga }
+  }))
 }
 function avvisoRigheDoppieHtml(posizioni) {
   if (!posizioni || !posizioni.length) return ''
@@ -8175,9 +8198,13 @@ async function saveBozza() {
     if (mancaImportoSconto(fatturaRighe, getVal('f-fat-note'))) {   // 104.4 — all'emissione si ferma
       avvisiBozza.push('manca l\'importo dello sconto: nel testo dello sconto scrivi la cifra dopo «CHF» (o togli il testo).')
     }
-    if (righeDoppieAllApertura) {   // 104.5 giro 2 — aperta con righe doppie: risalvandola sono diventate righe vere
-      avvisiBozza.push('all\'apertura c\'erano righe doppie: adesso sono salvate come righe vere. Controlla le righe e il totale.')
-      righeDoppieAllApertura = false
+    var doppieSalvate = righeDoppieNelModulo()   // 104.5 giro 3 — solo se le doppie ci sono ancora
+    if (doppieSalvate.length) {
+      avvisiBozza.push('le righe doppie trovate all\'apertura (' + doppieSalvate.join(', ') + ') ci sono ancora: adesso sono salvate come righe vere. ' +
+        'Togli quelle in più: finché ci sono, «Emetti» si ferma.')
+    } else if (righeDoppieAllApertura) {
+      righeDoppieAllApertura = false   // tolte: l'avviso dell'apertura non vale più
+      html('fatture-edit-doppie', '')
     }
     if (_avvisoAccontoBozza) avvisiBozza.push(_avvisoAccontoBozza + '. Risalva per riprovare.')   // FASE 58
     // 104.4 R3 — lo sconto scritto oltre il 10 % del totale: avviso (non blocca).
@@ -8426,6 +8453,13 @@ async function emettiFatturaCorrente() {
     return
   }
   if (!el('f-cli-nome').value.trim()) { showFattureBanner('fatture-edit-banner', 'err', 'Il nome cliente è obbligatorio.'); return }
+  // 104.5 giro 3 — aperta con righe doppie ancora nel modulo: come dalla scheda, non si emette.
+  var doppieMod = righeDoppieNelModulo()
+  if (doppieMod.length) {
+    showFattureBanner('fatture-edit-banner', 'err', 'Righe doppie ancora nel modulo (' + (doppieMod.length === 1 ? 'riga ' : 'righe ') + doppieMod.join(', ') +
+      '): togli quelle in più, poi salva. La fattura non è emessa. Se sono giuste tutte e due: salva, chiudi e riapri la bozza.')
+    return
+  }
   // 104.5 — una riga col prezzo e senza descrizione: all'uscita ci si ferma.
   var senzaDesc = righePrezzoSenzaDescrizione(fatturaRighe)
   if (senzaDesc.length) {
