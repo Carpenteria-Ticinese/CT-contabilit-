@@ -2594,6 +2594,13 @@ async function refreshDaClassificareCount() {
 // Vale per documenti nuovi e bozze. Una fattura EMESSA non si ricalcola mai: si stampa dai suoi importi salvati;
 // correggendola («Riapri e correggi») si usa il modo con cui è stata calcolata (arrotondamentoDellaFattura).
 var arrotondamentoVecchio = false
+// 104.5 correzione C1 (Fable 28.11) — il modo di prima è DEL DOCUMENTO aperto nel modulo, non della vista: uscendo dal
+// modulo `arrotondamentoVecchio` si spegne, tornandoci (anche con Indietro/Avanti del browser) si riaccende se il documento
+// aperto è ancora quello. Lo scrivono solo editFattura (documento letto) e newFattura (documento nuovo: null).
+var modoArrotondaDoc = null   // { id: id del documento aperto, vecchio: true/false }
+function modoVecchioDelDocumentoAperto() {
+  return !!(modoArrotondaDoc && modoArrotondaDoc.vecchio === true && editorFatturaId && modoArrotondaDoc.id === editorFatturaId)
+}
 function round2(n) {
   if (typeof arrotondamentoVecchio !== 'undefined' && arrotondamentoVecchio) return Math.round(n * 100) / 100   // (typeof: round2 si usa anche da sola)
   var v = Number(n)
@@ -5360,6 +5367,7 @@ function onRilascioLettura(e, quale) {
 function showFattureView(which) {
   registraVista('fatture', which)
   if (which !== 'edit') arrotondamentoVecchio = false   // 104.5 giro 4 — fuori dal modulo: sempre il modo nuovo
+  else arrotondamentoVecchio = modoVecchioDelDocumentoAperto()   // C1 — nel modulo: il modo del documento aperto (anche con Indietro/Avanti)
   if (which === 'edit') moduloPulito('fattura')   // 75·5
   var views = ['list', 'edit', 'detail']
   for (var i = 0; i < views.length; i++) {
@@ -7400,6 +7408,7 @@ function messaggioStralcio(e) {
 
 async function newFattura(tipo) {
   arrotondamentoVecchio = false   // 104.5 giro 4 — un documento nuovo: ROUND di Excel
+  modoArrotondaDoc = null         // C1 — nessun documento salvato aperto
   impostaModoCorrezione(null)   // 83
   editorFatturaId = null
   editorTipo = tipo || 'fattura'
@@ -7451,6 +7460,8 @@ async function editFattura(id, correzione) {
   if (!currentAziendaId) return
   impostaModoCorrezione(null)   // 83 — si entra sempre da bozza; la correzione si accende sotto
   arrotondamentoVecchio = false   // 104.5 giro 4 — di base il modo nuovo (ROUND di Excel)
+  // C1 — modoArrotondaDoc NON si azzera qui: se l'apertura si ferma (per esempio «Solo le bozze sono modificabili»)
+  // nel modulo resta il documento di prima, col suo modo. Vale solo per l'id aperto (modoVecchioDelDocumentoAperto).
   html('fatture-edit-banner', '')
   try {
     const { data: f, error } = await sb.from('tm_conta_fatture').select('*').eq('id', id).eq('azienda_id', currentAziendaId).single()
@@ -7500,6 +7511,7 @@ async function editFattura(id, correzione) {
     if (!fatturaRighe.length) fatturaRighe = [{ descrizione: '', quantita: 1, prezzo_unitario: '', codice_iva_id: '', unita: '', tipo_riga: 'voce', sconto_pct: '' }]
     // 104.5 giro 4 — correggendo una emessa: lo stesso arrotondamento con cui è stata calcolata (gli importi non cambiano da soli).
     if (inCorrezione) arrotondamentoVecchio = arrotondamentoDellaFattura(f, righe)
+    modoArrotondaDoc = { id: f.id, vecchio: arrotondamentoVecchio === true }   // C1 — il modo resta legato a QUESTO documento
     // 104.5 giro 2 — righe doppie (salvataggio interrotto): si dice SUBITO, prima che un «Salva» le renda righe vere.
     var doppieMod = righeDoppie(righe || [])
     righeDoppieAllApertura = doppieMod.length > 0
@@ -8192,7 +8204,13 @@ async function replaceRighe(fatturaId) {
       try { r = await sb.from('tm_conta_fatture_righe').delete().in('id', pezzo).eq('fattura_id', fatturaId).select('id') }
       catch (e) { return { tolte: tolte, errore: (e && e.message) || String(e) } }
       if (!r || r.error) return { tolte: tolte, errore: r ? (r.error.message || String(r.error)) : 'nessuna risposta' }
-      tolte += pezzo.length
+      // 104.5 correzione C2 (Fable 28.11) — si contano le righe tolte DAVVERO (quelle che il database rimanda). Con l'accesso
+      // negato il database ne toglie zero SENZA errore (regola comune): non è «salvata», è un errore.
+      var tolteQui = Array.isArray(r.data) ? r.data.length : 0
+      tolte += tolteQui
+      if (tolteQui < pezzo.length) {
+        return { tolte: tolte, errore: 'il database ne ha tolte ' + tolte + ' su ' + ids.length + ' senza dare errore, forse l\'accesso è negato' }
+      }
     }
     return { tolte: tolte, errore: null }
   }
@@ -28276,8 +28294,16 @@ document.addEventListener('DOMContentLoaded', function () {
       // 103 — la riconferma della password rifà il login dello STESSO utente: il ruolo resta.
       if (!currentUser || currentUser.id !== session.user.id) titolareCache = null
       currentUser = session.user
-      loadAziendaId().then(function () {
+      loadAziendaId().then(async function () {
         updateSidebarAuth()
+        // 104.5 correzione C4 (Fable 28.11) — chi non è titolare vede SOLO il messaggio «solo del titolare»: nessuna pagina
+        // con dati dietro (sarebbero zeri), nessun conteggio. Il messaggio lo mette controllaSoloTitolare (login e riapertura);
+        // se non c'è ancora, lo si mette qui.
+        if (!(await leggiSeTitolare())) {
+          var ovT = el('solo-titolare')
+          if (ovT && ovT.style.display !== 'flex') controllaSoloTitolare()
+          return
+        }
         refreshDaClassificareCount()
         refreshDaConfermareCount()
         refreshScadenzeCount()
