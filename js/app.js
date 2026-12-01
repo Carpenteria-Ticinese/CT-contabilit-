@@ -12538,14 +12538,6 @@ function togglePeriodicita(checked) {
   }
 }
 
-function showBucketInfo(evt) {
-  if (evt) evt.preventDefault()
-  var card = el('bucket-info-card')
-  if (card) {
-    card.style.display = card.style.display === 'none' ? 'block' : 'none'
-  }
-}
-
 // Tutto quello che serve alla pagina «➕ Spese della ditta» quando si apre.
 // Prima non esisteva: la pagina si limitava a caricare gli ultimi movimenti,
 // e i menu che vanno riempiti da JavaScript restavano vuoti.
@@ -26468,7 +26460,7 @@ function salvaAcquistoComunque() {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '104.5'
+var VERSIONE = '104.6'
 
 function controllaVersionePagina() {
   try {
