@@ -12550,6 +12550,9 @@ async function initInserimentoPage() {
 function resetInserimentoForm() {
   var form = el('form-inserimento')
   if (form) form.reset()
+  // 104.6 — anche la coda dei file: un allegato NON caricato restava qui dopo il salvataggio e, al movimento
+  // successivo, sarebbe finito su quello (il movimento sbagliato). Si riprova solo da «Modifica» del suo movimento.
+  svuotaCodaFile('f-allegato')
   moduloPulito('movimento')   // 75·5
   togglePeriodicita(false)
   if (el('f-data')) el('f-data').value = oggiISO()
@@ -12665,7 +12668,7 @@ async function handleInserimentoSubmit(event) {
       var allegatiMod = riassuntoEsitiAllegati(esitiAllegati)
       exitEditMode()
       if (allegatiMod.ko) {
-        showInserimentoBanner('warn', 'Modifiche salvate alle ' + oraAdesso() + ', ma non tutti gli allegati', allegatiMod.testo + '. Riapri il movimento con «Modifica» e riprova con quelli.')
+        showInserimentoBanner('warn', 'Modifiche salvate alle ' + oraAdesso() + ', ma non tutti gli allegati', allegatiMod.testo + '. Il file non caricato NON è rimasto nel modulo: riapri il movimento con «Modifica» e scegli di nuovo quel file per riprovare.')
       } else {
         showInserimentoBanner('ok', 'Modifiche salvate alle ' + oraAdesso(), 'Il movimento è stato aggiornato.' + (allegatiMod.ok ? ' ' + allegatiMod.testo + '.' : ''))
       }
@@ -12701,7 +12704,7 @@ async function handleInserimentoSubmit(event) {
       }
       resetInserimentoForm()
       if (allegatiNuovo.ko) {
-        showInserimentoBanner('warn', 'Movimento salvato alle ' + oraAdesso() + ', ma non tutti gli allegati', allegatiNuovo.testo + ' — Il movimento è comunque in «Da classificare»: riaprilo con «Modifica» e riprova con quelli.')
+        showInserimentoBanner('warn', 'Movimento salvato alle ' + oraAdesso() + ', ma non tutti gli allegati', allegatiNuovo.testo + ' — Il movimento è comunque in «Da classificare». Il file non caricato NON è rimasto nel modulo: riapri il movimento con «Modifica» e scegli di nuovo quel file per riprovare.')
       } else {
         showInserimentoBanner('ok', 'Movimento salvato alle ' + oraAdesso(), 'Ora compare nella lista «Da classificare».' + (allegatiNuovo.ok ? ' ' + allegatiNuovo.testo + '.' : ''))
       }
