@@ -12076,7 +12076,7 @@ async function saveAcquisto() {
     if (pagamentoFallito) {
       tipoBanner = 'warn'
       msgBanner = 'Fattura salvata MA pagamento NON registrato: ' + pagamentoFallito +
-        '. Registralo dalla scheda con «+ Registra pagamento».'
+        '. Per segnarlo: apri la fattura nell\'elenco «Acquisti» e premi «➕ Registra pagamento» (o «💳 Paga» nella sua riga).'
     } else if (righeFallite) {
       tipoBanner = 'warn'
       msgBanner = 'Fattura salvata MA righe NON salvate: ' + righeFallite +
@@ -12712,9 +12712,9 @@ async function handleInserimentoSubmit(event) {
       var righeEsito = righeEsitoAllegati(allegatiNuovo.falliti)
       if (pagamentoNo) {
         righeEsito.unshift({ testo: 'Pagamento NON registrato: ' + pagamentoNo,
-          dettaglio: 'Il movimento è salvato, ma risulta da pagare. Aggiungi il pagamento dalla scheda del movimento.' })
+          dettaglio: 'Il movimento è salvato, ma risulta da pagare. ' + stradaPagamentoMovimento() })
         showInserimentoBanner('err', 'Movimento salvato alle ' + oraAdesso() + ', ma il pagamento NON è registrato',
-          'Motivo: ' + pagamentoNo + '. Aggiungi il pagamento dalla scheda del movimento.' +
+          'Motivo: ' + pagamentoNo + '. ' + stradaPagamentoMovimento() +
           (allegatiNuovo.ko ? ' Allegati: ' + consiglioAllegatiKo(allegatiNuovo.falliti) + ' (per Code: ' + allegatiNuovo.testo + ')' : ''))
         mostraEsitoSalvataggio(righeEsito)
       } else if (allegatiNuovo.ko) {
@@ -12829,18 +12829,35 @@ async function uploadAllegato(file) {
 function allegatoFallitoPerDeposito(motivo) {
   return /non raggiungibile|permesso negato|row-level security|policy|bucket/i.test(String(motivo || ''))
 }
+// R5 (ricontrollo) — oltre il limite di MB riprovare non serve: il file va rimpicciolito.
+function limiteSuperatoMB(motivo) {
+  var m = /oltre il limite di (\d+(?:[.,]\d+)?) MB/.exec(String(motivo || ''))
+  return m ? m[1] : null
+}
+function testoFileTroppoGrande(mb) {
+  return 'Il file è troppo grande (massimo ' + mb + ' MB): riducilo o fanne una foto più piccola.'
+}
 function consiglioAllegatiKo(falliti) {
-  var deposito = (falliti || []).some(function (x) { return allegatoFallitoPerDeposito(x.motivo) })
-  return deposito ? 'Il file non è stato salvato. Avvisa Code.'
-                  : 'Il file non è stato salvato. Per riprovare: riapri il movimento con «Modifica» e scegli di nuovo il file.'
+  falliti = falliti || []
+  if (falliti.some(function (x) { return allegatoFallitoPerDeposito(x.motivo) })) return 'Il file non è stato salvato. Avvisa Code.'
+  if (falliti.length && falliti.every(function (x) { return limiteSuperatoMB(x.motivo) })) return testoFileTroppoGrande(limiteSuperatoMB(falliti[0].motivo))
+  return 'Il file non è stato salvato. Per riprovare: riapri il movimento con «Modifica» e scegli di nuovo il file.'
 }
 function righeEsitoAllegati(falliti) {
   return (falliti || []).map(function (x) {
     var nome = '«' + ((x.file && x.file.name) || 'file') + '»: '
-    return allegatoFallitoPerDeposito(x.motivo)
-      ? { testo: nome + 'Il file non è stato salvato. Avvisa Code.', dettaglio: 'Il movimento è salvato. Per Code: ' + x.motivo }
-      : { testo: nome + 'il file non è stato salvato (' + x.motivo + ').', dettaglio: 'Il movimento è salvato. Per riprovare: riapri il movimento con «Modifica» e scegli di nuovo il file.' }
+    var mb = limiteSuperatoMB(x.motivo)
+    if (allegatoFallitoPerDeposito(x.motivo)) return { testo: nome + 'Il file non è stato salvato. Avvisa Code.', dettaglio: 'Il movimento è salvato. Per Code: ' + x.motivo }
+    if (mb) return { testo: nome + testoFileTroppoGrande(mb), dettaglio: 'Il movimento è salvato.' }
+    return { testo: nome + 'il file non è stato salvato (' + x.motivo + ').', dettaglio: 'Il movimento è salvato. Per riprovare: riapri il movimento con «Modifica» e scegli di nuovo il file.' }
   })
+}
+// R4 (ricontrollo) — una spesa della ditta NON ha una scheda con «Registra pagamento»: il suo pagamento si segna da
+// «⏰ Scadenze» (la spesa non pagata è lì) con il tasto della sua riga, che apre «💳 Registra pagamento».
+// Il nome del tasto viene dalla stessa funzione che lo scrive in rigaScadenza: se cambia lì, cambia anche qui.
+function stradaPagamentoMovimento() {
+  return 'Per segnarlo: menu «⏰ Scadenze», cerca la spesa e premi «✅ Salda ' +
+    etichettaPagamento('uscita', 'pagato').testo.toLowerCase() + '» (si apre «💳 Registra pagamento»).'
 }
 function mostraEsitoSalvataggio(righe) {
   var box = el('f-allegato-esito')
