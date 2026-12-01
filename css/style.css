@@ -3800,3 +3800,7 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 /* 104.4 — «Apri Anagrafiche» e «Aggiorna elenco» vicino alla scelta del cliente / fornitore. */
 .campo-anagrafiche { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .campo-anagrafiche .form-hint { flex: 1 1 220px; margin: 0; }
+
+/* 104.6 — esito del salvataggio di «Spese della ditta» sotto il campo dell'allegato, vicino al tasto */
+.esito-salvataggio { margin: 8px 0 16px; font-size: 15px; }
+.esito-salvataggio .esito-riga + .esito-riga { margin-top: 10px; }

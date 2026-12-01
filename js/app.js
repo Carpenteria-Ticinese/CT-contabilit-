@@ -3831,6 +3831,7 @@ function fillFormFromValues(vals) {
   togglePeriodicita(!!vals.ricorrente)
   if (el('f-periodicita')) el('f-periodicita').value = vals.periodicita || 'mensile'
   svuotaCodaFile('f-allegato')   // 59·A — coda e input
+  html('f-allegato-esito', '')   // 104.6 — l'esito di un altro movimento non resta qui
   // ── FASE 2: contatto collegato, gruppo, scadenza, stato pagamento
   if (el('f-scadenza'))    el('f-scadenza').value = vals.data_scadenza || ''
   if (el('f-contatto-id')) el('f-contatto-id').value = vals.contatto_id || ''
@@ -12553,6 +12554,7 @@ function resetInserimentoForm() {
   // 104.6 — anche la coda dei file: un allegato NON caricato restava qui dopo il salvataggio e, al movimento
   // successivo, sarebbe finito su quello (il movimento sbagliato). Si riprova solo da «Modifica» del suo movimento.
   svuotaCodaFile('f-allegato')
+  html('f-allegato-esito', '')   // 104.6 — chi salva lo rimette DOPO il reset
   moduloPulito('movimento')   // 75·5
   togglePeriodicita(false)
   if (el('f-data')) el('f-data').value = oggiISO()
@@ -12591,6 +12593,7 @@ async function handleInserimentoSubmit(event) {
   var btn = el('inserimento-submit-btn')
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Salvataggio…' }
   html('inserimento-banner', '')
+  html('f-allegato-esito', '')   // 104.6 — l'esito del salvataggio di prima resta fino al salvataggio dopo
 
   try {
     var dataVal    = el('f-data')       ? el('f-data').value              : ''
@@ -12617,6 +12620,7 @@ async function handleInserimentoSubmit(event) {
     // della FASE 2 resta come PROPOSTA: una spesa con data passata di norma
     // e' gia' uscita, e la spunta parte gia' attiva.
     var giaPagato = el('f-gia-pagata') ? el('f-gia-pagata').checked : false
+    var pagamentoNo = null   // 104.6 R3 — il motivo, se il pagamento della spunta non si scrive
     var dataPag   = el('f-data-pagamento') ? el('f-data-pagamento').value : ''
     var metodoPag = el('f-pag-metodo') ? el('f-pag-metodo').value : ''   // 94
     // 95 — il pagamento si crea solo su un movimento nuovo: lì data e metodo
@@ -12668,7 +12672,8 @@ async function handleInserimentoSubmit(event) {
       var allegatiMod = riassuntoEsitiAllegati(esitiAllegati)
       exitEditMode()
       if (allegatiMod.ko) {
-        showInserimentoBanner('warn', 'Modifiche salvate alle ' + oraAdesso() + ', ma non tutti gli allegati', allegatiMod.testo + '. Il file non caricato NON è rimasto nel modulo: riapri il movimento con «Modifica» e scegli di nuovo quel file per riprovare.')
+        showInserimentoBanner('warn', 'Modifiche salvate alle ' + oraAdesso() + '. ' + consiglioAllegatiKo(allegatiMod.falliti), 'Per Code: ' + allegatiMod.testo + '.')
+        mostraEsitoSalvataggio(righeEsitoAllegati(allegatiMod.falliti))   // 104.6 R1 — a schermo, vicino al tasto
       } else {
         showInserimentoBanner('ok', 'Modifiche salvate alle ' + oraAdesso(), 'Il movimento è stato aggiornato.' + (allegatiMod.ok ? ' ' + allegatiMod.testo + '.' : ''))
       }
@@ -12697,14 +12702,24 @@ async function handleInserimentoSubmit(event) {
             null, { confermaEccedenza: true })
           invalidaCachePagamenti()
         } catch (ePg) {
-          showInserimentoBanner('warn', 'Movimento salvato alle ' + oraAdesso() + ', pagamento NO',
-            'Il movimento c e, ma il pagamento non e stato registrato: ' + (ePg.message || ePg) +
-            ' — puoi aggiungerlo dalla scheda del documento.')
+          // 104.6 R3 — prima l'avviso si scriveva qui e resetInserimentoForm (sotto) lo cancellava: restava il verde.
+          // Ora si ricorda e si mostra DOPO il reset, in rosso, in cima e vicino al tasto.
+          pagamentoNo = ePg.message || String(ePg)
+          console.error('Pagamento «già pagata» del movimento non creato:', ePg)
         }
       }
       resetInserimentoForm()
-      if (allegatiNuovo.ko) {
-        showInserimentoBanner('warn', 'Movimento salvato alle ' + oraAdesso() + ', ma non tutti gli allegati', allegatiNuovo.testo + ' — Il movimento è comunque in «Da classificare». Il file non caricato NON è rimasto nel modulo: riapri il movimento con «Modifica» e scegli di nuovo quel file per riprovare.')
+      var righeEsito = righeEsitoAllegati(allegatiNuovo.falliti)
+      if (pagamentoNo) {
+        righeEsito.unshift({ testo: 'Pagamento NON registrato: ' + pagamentoNo,
+          dettaglio: 'Il movimento è salvato, ma risulta da pagare. Aggiungi il pagamento dalla scheda del movimento.' })
+        showInserimentoBanner('err', 'Movimento salvato alle ' + oraAdesso() + ', ma il pagamento NON è registrato',
+          'Motivo: ' + pagamentoNo + '. Aggiungi il pagamento dalla scheda del movimento.' +
+          (allegatiNuovo.ko ? ' Allegati: ' + consiglioAllegatiKo(allegatiNuovo.falliti) + ' (per Code: ' + allegatiNuovo.testo + ')' : ''))
+        mostraEsitoSalvataggio(righeEsito)
+      } else if (allegatiNuovo.ko) {
+        showInserimentoBanner('warn', 'Movimento salvato alle ' + oraAdesso() + '. ' + consiglioAllegatiKo(allegatiNuovo.falliti), 'Il movimento è in «Da classificare». Per Code: ' + allegatiNuovo.testo + '.')
+        mostraEsitoSalvataggio(righeEsito)   // 104.6 R1 — a schermo, vicino al tasto
       } else {
         showInserimentoBanner('ok', 'Movimento salvato alle ' + oraAdesso(), 'Ora compare nella lista «Da classificare».' + (allegatiNuovo.ok ? ' ' + allegatiNuovo.testo + '.' : ''))
       }
@@ -12803,6 +12818,39 @@ async function uploadAllegato(file) {
     throw new Error('Upload allegato: ' + (full || 'errore sconosciuto'))
   }
   return data ? data.path : path
+}
+
+// ── 104.6 — l'esito del salvataggio di «Spese della ditta» A SCHERMO (controllo separato, R1–R3) ──────────
+// Il riquadro in cima (#inserimento-banner) dopo «Salva movimento» è fuori schermo: il campo e il tasto sono in
+// fondo al modulo. Quello che NON è andato (file non salvato, pagamento non registrato) si scrive anche qui,
+// sotto il campo dell'allegato, sopra il tasto, con ❌. Non sparisce da solo: si toglie al salvataggio dopo,
+// con «Annulla» o aprendo un altro movimento.
+// Bucket che manca o permesso negato: riprovare non serve → «Avvisa Code» (R2). Altri motivi: si riprova.
+function allegatoFallitoPerDeposito(motivo) {
+  return /non raggiungibile|permesso negato|row-level security|policy|bucket/i.test(String(motivo || ''))
+}
+function consiglioAllegatiKo(falliti) {
+  var deposito = (falliti || []).some(function (x) { return allegatoFallitoPerDeposito(x.motivo) })
+  return deposito ? 'Il file non è stato salvato. Avvisa Code.'
+                  : 'Il file non è stato salvato. Per riprovare: riapri il movimento con «Modifica» e scegli di nuovo il file.'
+}
+function righeEsitoAllegati(falliti) {
+  return (falliti || []).map(function (x) {
+    var nome = '«' + ((x.file && x.file.name) || 'file') + '»: '
+    return allegatoFallitoPerDeposito(x.motivo)
+      ? { testo: nome + 'Il file non è stato salvato. Avvisa Code.', dettaglio: 'Il movimento è salvato. Per Code: ' + x.motivo }
+      : { testo: nome + 'il file non è stato salvato (' + x.motivo + ').', dettaglio: 'Il movimento è salvato. Per riprovare: riapri il movimento con «Modifica» e scegli di nuovo il file.' }
+  })
+}
+function mostraEsitoSalvataggio(righe) {
+  var box = el('f-allegato-esito')
+  if (!box) return
+  if (!righe || !righe.length) { box.innerHTML = ''; return }
+  box.innerHTML = '<div class="fase-banner err esito-salvataggio" role="alert">' +
+    '<div class="msg">' + righe.map(function (r) {
+      return '<div class="esito-riga"><strong>❌ ' + esc(r.testo) + '</strong>' + (r.dettaglio ? '<small>' + esc(r.dettaglio) + '</small>' : '') + '</div>'
+    }).join('') + '</div></div>'
+  try { box.scrollIntoView({ block: 'nearest' }) } catch (_) {}
 }
 
 // ─── Ultimi inseriti Canale B ─────────────────────────────────────────────────
