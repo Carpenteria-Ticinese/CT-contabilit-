@@ -4446,6 +4446,10 @@ function perditeDelPeriodo(ds, da, a) {
 
 function docsPeriodo(ds, da, a) {
   var vendite = [], note = [], acquisti = [], spese = [], classificatiTutti = []
+  // 104.6 — CPV-04: la REGIA è un ricavo, ed è già dentro la fattura di vendita della regia. Prima finiva fra le
+  // «spese» e il saldo la toglieva (e la Situazione «per conto» la metteva fra i costi). Adesso va in un elenco a
+  // parte, solo per informazione: né costo, né una seconda volta ricavo. Resta fra i documenti del periodo.
+  var regia = []
   // FASE 5C — quello che una persona non ha ancora guardato non va al
   // commercialista. Vale per l'export come per il Cruscotto e le Scadenze.
   // Se la colonna non c'e' (SQL_FASE5.sql non ancora applicato) il valore e'
@@ -4474,6 +4478,11 @@ function docsPeriodo(ds, da, a) {
     // documenti, e trasformarlo in un conteggio di righe farebbe dire
     // all'anteprima che ce ne sono piu' di quanti sono.
     classificatiTutti.push({ mov: mov, cls: c })
+    if (mov.origine_tipo === 'regia') {   // 104.6 — CPV-04: mai fra le spese
+      var righeRegia = righeExportDi(ds, mov.origine_tipo, mov.origine_id)
+      for (var rg = 0; rg < righeRegia.length; rg++) regia.push({ mov: mov, cls: righeRegia[rg] || c })
+      continue
+    }
     // il foglio "Spese e movimenti" esclude fatture e acquisti (hanno fogli propri)
     if (mov.origine_tipo !== 'fattura' && mov.origine_tipo !== 'acquisto') {
       // FASE 26 — una riga di export per ogni classificazione. Qui gli importi
@@ -4495,6 +4504,7 @@ function docsPeriodo(ds, da, a) {
   var righeClassificate = []
   for (var q = 0; q < classificatiTutti.length; q++) {
     var mv = classificatiTutti[q].mov
+    if (mv.origine_tipo === 'regia') continue   // 104.6 — CPV-04: il 3100 della regia non si conta (è già nella fattura)
     var lr = righeExportDi(ds, mv.origine_tipo, mv.origine_id)
     for (var rq = 0; rq < lr.length; rq++) {
       righeClassificate.push(lr[rq] || classificatiTutti[q].cls)
@@ -4507,7 +4517,7 @@ function docsPeriodo(ds, da, a) {
   var tutteChiusure = perditeDelPeriodo(ds, da, a)
   var perdite = tutteChiusure.filter(function (p) { return p.tipo !== 'sconto_cassa' })
   var sconti = tutteChiusure.filter(function (p) { return p.tipo === 'sconto_cassa' })
-  return { vendite: vendite, note: note, acquisti: acquisti, spese: spese, perdite: perdite, sconti: sconti,
+  return { vendite: vendite, note: note, acquisti: acquisti, spese: spese, perdite: perdite, sconti: sconti, regia: regia,
            classificatiTutti: classificatiTutti, righeClassificate: righeClassificate,
            scartatiDaConfermare: scartatiDaConfermare }
 }
@@ -4735,6 +4745,13 @@ function buildSheetSpese(pairs, mappaAllegati) {
 }
 
 // Totali di sezione (usati da anteprima e foglio Riepilogo)
+// 104.6 — CPV-04: totale (imponibile + IVA) delle righe di regia del periodo: solo per informazione.
+function totaleRegia(lista) {
+  var s = 0
+  for (var i = 0; i < (lista || []).length; i++) s += (safeNum(lista[i].cls.imponibile) || 0) + (safeNum(lista[i].cls.iva_importo) || 0)
+  return round2(s)
+}
+
 function totaliSezioni(d) {
   function sumF(list, campo) { var s = 0; for (var i = 0; i < list.length; i++) s += safeNum(list[i][campo]) || 0; return round2(s) }
   var totVendite  = sumF(d.vendite, 'totale')
@@ -4812,6 +4829,8 @@ function buildSheetRiepilogo(d, sez, da, a) {
   aoa.push(['', '', ''])
   aoa.push(['SALDO (vendite − note − acquisti − spese' + ((d.perdite && d.perdite.length) ? ' − perdite' : '') +
             ((d.sconti && d.sconti.length) ? ' − sconti di cassa' : '') + ')', '', t.saldo])
+  // 104.6 — CPV-04: la regia si dice, ma non conta (è già nelle fatture di vendita).
+  if (d.regia && d.regia.length) aoa.push(['Regia classificata (già nelle fatture di vendita, non conta nel saldo)', docsDistinti(d.regia), totaleRegia(d.regia)])
 
   // Riepiloghi per conto e per codice IVA (su tutto il classificato del periodo)
   var perConto = {}, perIva = {}
@@ -5044,6 +5063,9 @@ async function updateExportPreview() {
       ((d.sconti || []).length ? riga(true, '✂️ Sconti di cassa concessi', d.sconti.length, -t.sconti) + elencoScontiHtml(d.sconti) : '') +
       '<div class="exp-riga" style="border-top:1px solid var(--border);margin-top:6px;padding-top:8px">' +
         '<span><strong>Saldo del periodo</strong></span><span class="exp-amount">' + fmtNum2(t.saldo) + ' CHF</span></div>' +
+      // 104.6 — CPV-04: la regia classificata si vede, ma non conta nel saldo (è già nelle fatture di vendita).
+      ((d.regia || []).length ? '<div class="exp-riga exp-vuoto"><span>🧾 Regia classificata: ' + docsDistinti(d.regia) +
+        ' — già nelle fatture di vendita, non conta nel saldo</span><span>' + fmtNum2(totaleRegia(d.regia)) + ' CHF</span></div>' : '') +
       (nBlocc ? '<div class="exp-riga exp-vuoto"><span>' + nBlocc + ' movimenti già consegnati 🔒</span><span></span></div>' : '') +
       // FASE 5C — i documenti da confermare NON entrano nel file, ma il loro
       // numero si vede: un documento che sparisce senza dirlo e' peggio di un
