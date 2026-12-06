@@ -629,8 +629,8 @@ async function doLogin() {
     apriPaginaIniziale()      // 104.4 — «Situazione», non più «Controllo collegamento»
     await refreshDaClassificareCount()
     // FASE 4 — badge delle scadenze e, se serve, la finestrella di riepilogo
-    await refreshScadenzeCount()
-    forseMostraFinestraScadenze()
+    // 104.7 — un calcolo solo (letto da capo): numero rosso e finestrella dicono la stessa cosa della pagina.
+    await forseMostraFinestraScadenze()
   } catch (e) {
     if (errDiv) { errDiv.style.display = 'flex' }
     if (errMsg) { errMsg.textContent = e.message || 'Errore di accesso.' }
@@ -2836,11 +2836,17 @@ function buildIvaOptions(selectedId) {
 // probabile sono i permessi di lettura, non un errore di questo programma.
 // 104.4 (RISPOSTE_2010) — la frase decisa, uguale nella tendina e sotto.
 var TESTO_NESSUN_CANTIERE = 'Nessun cantiere trovato — premi «Aggiorna l\'elenco» o crea la commessa in Anagrafiche'
+// 104.7 (RISPOSTE_DIRETTORE_02-12_1105 p.1) — una frase sola, uguale dappertutto, su dove va un documento senza cantiere.
+// Prima: «Vuoto vale Nessun cantiere (da assegnare)…» nei moduli e «Vuoto = Ditta (generale)» in «Classifica movimento»
+// (una «Ditta (generale)» non esiste). In index.html la stessa frase sta in <span class="testo-cantiere-vuoto">.
+var TESTO_CANTIERE_VUOTO = 'Vuoto vale Nessun cantiere (da assegnare): il documento conta lo stesso nei conti della ditta, ' +
+  'ma non va su nessun cantiere (in «Costi e ricavi per cantiere» sta nella riga «Fuori cantiere»). ' +
+  'Le spese generali vanno sul cantiere «Spese ditta», il magazzino sul cantiere «Magazzino».'
 function notaCantieriVuoti() {
   if (cantieriCache && cantieriCache.length) return ''
   return '<div class="form-hint" role="status">' +
            '⚠️ <strong>' + esc(TESTO_NESSUN_CANTIERE) + '.</strong> ' +
-           'La classificazione funziona lo stesso: il documento resta «Ditta (generale)».' +
+           'La classificazione funziona lo stesso. ' + esc(TESTO_CANTIERE_VUOTO) +   // 104.7 — la stessa frase dei moduli
          '</div>'
 }
 
@@ -8049,8 +8055,8 @@ function proponiTermineAbituale() {
     var gCli = safeNum(c.giorni_pagamento)
     if (gCli != null && Math.round(gCli) === g) return          // gia' uguale
     var comeSta = (gCli == null)
-      ? 'in rubrica non ha un termine suo'
-      : 'in rubrica ha ' + testoTerminePagamento(gCli).toLowerCase()
+      ? 'in Anagrafiche non ha un termine suo'
+      : 'in Anagrafiche ha ' + testoTerminePagamento(gCli).toLowerCase()
     var box = el('fatture-edit-banner')
     if (!box) return
     box.insertAdjacentHTML('beforeend',
@@ -8982,7 +8988,7 @@ function righeAvvisoEmissione(iban, cantiereId) {
   var conto = cantiereId ? contoAssegnatoA(cantiereId) : null
   if (conto && ibanNudo(iban) !== ibanNudo(conto.iban)) fuori.push(['⚠️ Conto', 'Questa commessa incassa su «' + conto.nome + '» — ' + ibanLeggibile(conto.iban) + ', la fattura va su un altro IBAN.'])
   var scelto = contoPerIban(iban)
-  if (scelto && !scelto.banca) fuori.push(['⚠️ Banca', 'Il conto «' + scelto.nome + '» non ha la banca: al cliente escono solo IBAN e intestatario. Scrivila nella Rubrica dei conti.'])
+  if (scelto && !scelto.banca) fuori.push(['⚠️ Banca', 'Il conto «' + scelto.nome + '» non ha la banca: al cliente escono solo IBAN e intestatario. Scrivila in «Conti della ditta».'])
   return fuori
 }
 
@@ -9014,7 +9020,7 @@ function contoSchermoHtml(f) {
   return '<div class="pag-nota conto-avviso">🏦 Si paga su: ' +
     (c ? '<strong>' + esc(c.nome) + '</strong> — ' : '') + esc(ibanLeggibile(iban)) + ((c && c.banca) ? ' · ' + esc(c.banca) : '') +
     (c ? '<div class="dim">Il nome del conto lo vedi solo tu: sulla stampa escono IBAN, banca e intestatario.</div>'
-       : '<div class="dim">Questo IBAN non è nella Rubrica dei conti.</div>') + '</div>'
+       : '<div class="dim">Questo IBAN non è fra i «Conti della ditta».</div>') + '</div>'
 }
 function riempiTendinaConti(idSelect, valore) {
   var sel = el(idSelect)
@@ -9203,7 +9209,7 @@ async function renderIbanRubrica() {
   if (!box) return
   await loadIbanRubrica()
   if (ibanRubricaErrore) {
-    box.innerHTML = '<div class="fase-banner err"><span class="icon" aria-hidden="true">❌</span><div class="msg">Non riesco a leggere la Rubrica dei conti: ' + esc(ibanRubricaErrore) + '</div></div>'
+    box.innerHTML = '<div class="fase-banner err"><span class="icon" aria-hidden="true">❌</span><div class="msg">Non riesco a leggere i «Conti della ditta»: ' + esc(ibanRubricaErrore) + '</div></div>'
     return
   }
   try { await loadCantieri() } catch (_) { /* i nomi delle commesse restano l'id: la rubrica si vede lo stesso */ }
@@ -9215,7 +9221,7 @@ async function renderIbanRubrica() {
   box.innerHTML =
     riquadroPreferitoHtml(ibanRubrica) +
     avvisi.map(function (t) { return '<div class="pag-nota conto-avviso">⚠️ ' + esc(t) + '</div>' }).join('') +
-    (list.length ? list.map(rigaContoHtml).join('') : '<div class="dim" style="padding:6px 0">Nessun conto in rubrica.</div>')
+    (list.length ? list.map(rigaContoHtml).join('') : '<div class="dim" style="padding:6px 0">Nessun conto registrato.</div>')
 }
 
 function controllaIbanForm() {
@@ -9383,7 +9389,7 @@ function cambiaContoPreferito() {
 // Ogni riga: da quando un conto è diventato preferito. Il cambio lo scrive il registro della rubrica, non l'app.
 function storicoPreferitoHtml(righe, nomeDi) {
   var entrati = (righe || []).filter(function (x) { return x.campo === 'tipo' && x.dopo === 'principale' })
-  if (!entrati.length) return '<div class="conto-storico dim">Nessun cambio: è il conto che si stampava già prima della Rubrica.</div>'
+  if (!entrati.length) return '<div class="conto-storico dim">Nessun cambio: è il conto che si stampava già prima della pagina «Conti della ditta».</div>'
   return '<div class="conto-storico">' + entrati.map(function (x) {
     return '<div class="conto-storico-riga">⭐ ' + esc(fmtDateTime(x.quando)) + ' · diventa preferito <strong>' + esc(nomeDi(x.conto_id)) + '</strong></div>'
   }).join('') + '</div>'
@@ -12386,7 +12392,7 @@ function fillImpostazioniForm(a) {
   setVal('imp-termini',  a.termini_pagamento_giorni == null ? '' : a.termini_pagamento_giorni)
   // 92 — vuoto vale la base del programma: lo dice il campo, col numero di GIORNI_PAGAMENTO_BASE.
   if (el('imp-termini')) el('imp-termini').placeholder = String(GIORNI_PAGAMENTO_BASE)
-  html('imp-termini-base', 'Vuoto = ' + GIORNI_PAGAMENTO_BASE + ' giorni, la base del programma. Il termine del cliente in rubrica vince, se c\'è; ' +
+  html('imp-termini-base', 'Vuoto = ' + GIORNI_PAGAMENTO_BASE + ' giorni, la base del programma. Il termine del cliente in Anagrafiche vince, se c\'è; ' +
     'su ogni fattura resta modificabile.')
   setVal('imp-email',    a.email)
   setVal('imp-telefono', a.telefono)
@@ -15150,7 +15156,7 @@ async function leggiConfermaDaFile(input) {
     var esito = applicaLetturaConferma(risposta.testo)
     if (esito.ok) {
       mostraCostoLettura(risposta.input_tokens, risposta.output_tokens, 'conf-lettura-costo')
-      showBannerLetturaConferma('ok', 'Conferma letta. Controlla i campi, scegli il fornitore dalla rubrica e scrivi le righe: poi salva.')
+      showBannerLetturaConferma('ok', 'Conferma letta. Controlla i campi, scegli il fornitore da Anagrafiche e scrivi le righe: poi salva.')
     }
   } catch (e) {
     showBannerLetturaConferma('err', e.message || String(e))
@@ -16480,14 +16486,14 @@ async function initRubricaPage() {
     return
   }
   mostraRubricaVista('lista')
-  html('rubrica-table', loadingRow('Caricamento rubrica…'))
+  html('rubrica-table', loadingRow('Caricamento contatti…'))
   try {
     await loadGruppi()
     await loadContatti(true)
     renderContattiList()
   } catch (e) {
     html('rubrica-table', '')
-    showRubricaBanner('err', 'Rubrica non caricata: ' + (e.message || e))
+    showRubricaBanner('err', 'Contatti non caricati: ' + (e.message || e))
   }
 }
 
@@ -16564,7 +16570,7 @@ function renderContattiList() {
     var vuotoMsg = q
       ? 'Nessun contatto trovato per «' + esc(q) + '». Prova a cercare un pezzo di parola.'
       : (rubricaTab === 'tutti'
-          ? 'La rubrica è vuota. Premi «🗂️ Nuovo contatto in Anagrafiche» per aggiungere il primo.'
+          ? 'Nessun contatto in Anagrafiche. Premi «🗂️ Nuovo contatto in Anagrafiche» per aggiungere il primo.'
           : 'Nessun contatto in questa scheda. Premi «🗂️ Nuovo contatto in Anagrafiche» per aggiungerne uno.')
     html('rubrica-table', '<div class="dim" style="padding:14px 2px">' + vuotoMsg + '</div>')
     return
@@ -16715,7 +16721,7 @@ function azioniRapideHtml(tel, email, nome, cell) {
 // ══════════════════════════════════════════════════════════════════════════════
 
 var AVVISO_FATTURE_STORICHE =
-  'ℹ️ Compaiono solo le fatture collegate a questo contatto in rubrica: ' +
+  'ℹ️ Compaiono solo le fatture collegate a questo contatto in Anagrafiche: ' +
   'quelle emesse prima di questo collegamento non ce l\'hanno e non si vedono qui.'
 
 // Dalla rubrica alla fattura: viewFattura() da sola cambia solo la vista dentro
@@ -16954,7 +16960,7 @@ function mostraSuggerimenti(prefix, trovati, sfoglia) {
   var out = ''
 
   if (sfoglia && !trovati.length) {
-    out += '<div class="suggest-vuoto dim">La rubrica non ha ancora nessun contatto attivo.</div>'
+    out += '<div class="suggest-vuoto dim">In Anagrafiche non c\'è ancora nessun contatto attivo.</div>'
   }
 
   out += trovati.map(function (x) {
@@ -17131,7 +17137,7 @@ function renderContattoLegato(prefix, x, compilati) {
   html(c.legato,
     '<div class="contatto-legato">' +
       '<span aria-hidden="true">🔗</span>' +
-      '<span>Collegato in rubrica: <strong>' + esc(contattoNome(x)) + '</strong></span>' +
+      '<span>Collegato in Anagrafiche: <strong>' + esc(contattoNome(x)) + '</strong></span>' +
       extra +
       '<button type="button" class="cl-x" onclick="scollegaContatto(\'' + prefix + '\')">Scollega</button>' +
     '</div>')
@@ -18594,7 +18600,17 @@ function bloccoScadenze(blocco, colore, spiegazione) {
   if (blocco.attesa) conta += ' · ' + blocco.attesa + ' in attesa del termine'
 
   var corpo = n
-    ? blocco.righe.map(function (r) { return rigaScadenza(r, blocco.chiave) }).join('')
+    ? blocco.righe.map(function (r) {
+        // 104.7 — una riga che non si disegna non deve portarsi via tutto l'elenco (prima: elenco vuoto e numero rosso
+        // che diceva il contrario). Si mostra lo stesso, con quello che si sa, e si dice cosa non va.
+        try { return rigaScadenza(r, blocco.chiave) } catch (eR) {
+          return '<div class="scad-riga"><span class="scad-riga-icona" aria-hidden="true">⚠️</span><div class="scad-riga-main">' +
+            '<div class="scad-nome">' + esc(r.controparte_nome || '—') + '</div>' +
+            '<div class="scad-doc">' + esc(r.descrizione || 'Documento') + (r.data_scadenza ? ' · scadenza ' + esc(fmtDate(r.data_scadenza)) : '') + '</div>' +
+            '<div class="scad-quando">Riga non disegnata del tutto (' + esc(eR && eR.message || eR) + '): aprila dal suo elenco.</div></div>' +
+            '<div class="scad-riga-imp">' + esc(fmtNumIt(safeNum(r.residuo) != null ? safeNum(r.residuo) : (safeNum(r.importo_totale) || 0))) + ' CHF</div></div>'
+        }
+      }).join('')
     : '<div class="scad-vuoto">Nessuna scadenza in questo blocco. ' + esc(spiegazione) + '</div>'
 
   return '<div class="scad-blocco ' + colore + '">' +
@@ -18777,6 +18793,12 @@ async function caricaECalcolaScadenze(force) {
 function scriviBadgeScadenze(n) {
   var badge = el('nav-badge-scadenze')
   if (!badge) return
+  if (n === '!') {   // 104.7 — una lettura non è riuscita: niente numero
+    badge.style.display = ''
+    badge.textContent = '!'
+    badge.setAttribute('aria-label', 'Scadenze da ricontrollare: una lettura non è riuscita, apri la pagina')
+    return
+  }
   if (n > 0) {
     badge.style.display = ''
     badge.textContent = String(n)
@@ -18792,14 +18814,24 @@ function scriviBadgeScadenze(n) {
 // ── FASE 4B — il badge nel menu ──────────────────────────────────────────────
 // Stessa classe .nav-badge di «Da classificare», stesso posto nella voce.
 // Unica differenza: a zero non c'e' nessun pallino.
-async function refreshScadenzeCount() {
-  if (!currentUser || !currentAziendaId) return 0
+// 104.7 (errore del 20.11, ancora sulla 104.6: «2 scadenze» all'apertura, nessuna nell'elenco) — il numero rosso e la
+// finestrella si calcolavano con le letture GIÀ IN MEMORIA (force=false); la pagina «Scadenze» rilegge tutto (force=true).
+// Bastava una lettura vecchia o non riuscita all'apertura (rate, contratti, sconti scritti nella fattura, solleciti: errori
+// che lì non si vedevano) per contare righe che la pagina, rilette, non mostra. Adesso si rilegge sempre da capo, come la
+// pagina; se una lettura non riesce si riprova una volta, e se non riesce ancora la finestrella lo DICE invece di dare un numero.
+async function scadenzeLetteDaCapo() {
+  if (!currentUser || !currentAziendaId) return null
   try {
-    var b = await caricaECalcolaScadenze(false)   // 104.4 — la stessa funzione della pagina (rate comprese)
-    var n = contaScadenzeUrgenti(b)
-    scriviBadgeScadenze(n)
-    return n
-  } catch (_) { return 0 }   // non bloccante: il badge non deve fermare l'app
+    var b = await caricaECalcolaScadenze(true)
+    if (b.avvisi.length) b = await caricaECalcolaScadenze(true)   // una lettura non riuscita: si riprova una volta
+    // ancora una lettura mancante: nessun numero (sarebbe quello che poi nell'elenco non si ritrova), un «!» che dice di guardare
+    scriviBadgeScadenze(b.avvisi.length ? '!' : contaScadenzeUrgenti(b))
+    return b
+  } catch (_) { return null }   // non bloccante: il badge non deve fermare l'app
+}
+async function refreshScadenzeCount() {
+  var b = await scadenzeLetteDaCapo()
+  return b ? contaScadenzeUrgenti(b) : 0
 }
 
 // ── FASE 4C — la finestrella all'apertura ────────────────────────────────────
@@ -18820,17 +18852,17 @@ function segnaScadenzeViste() {
 async function forseMostraFinestraScadenze() {
   // 3. solo a utente autenticato, mai sulla pagina di accesso
   if (!currentUser || !currentAziendaId || currentPage === 'login') return
+  // 104.7 — prima il calcolo (letto da capo): scrive anche il numero rosso, che serve anche se la finestra non compare.
+  var b = await scadenzeLetteDaCapo()
+  if (!b) return
   // 2. non e' gia' comparsa oggi
   if (scadenzeGiaVisteOggi()) return
-  await loadImpostazioniConta()
   if (!finestraScadenzeAttiva()) return
-
-  var n = await refreshScadenzeCount()
   // 1. c'e' almeno una riga nei tre blocchi. Se non c'e' niente in sospeso,
   //    la finestra non compare: nessuno vuole un avviso che dice «tutto bene».
-  if (!n) return
-
-  mostraFinestraScadenze(scadenzeCache)
+  if (!contaScadenzeUrgenti(b)) return
+  // 104.7 — il SUO calcolo, non scadenzeCache (che un altro calcolo in corso può aver cambiato).
+  mostraFinestraScadenze(b)
 }
 
 function mostraFinestraScadenze(b) {
@@ -18839,22 +18871,33 @@ function mostraFinestraScadenze(b) {
   // nella schermata. Le righe a zero non si mostrano.
   // 95 — gli incassi senza quelli che aspettano il termine di un sollecito.
   var nInc = b.incasso.righe.length - (b.incasso.attesa || 0)
+  // 104.7 — le righe portano il NOME del blocco della pagina («Scaduto da pagare», «In scadenza», «Incasso non arrivato»):
+  // prima diceva «fatture scadute» anche per una spesa della ditta, e nella pagina non si trovava una «fattura».
   var righe = [
-    { icona: '🔴', n: b.scaduto.righe.length, somma: b.scaduto.somma,
-      testo: etichettaBlocco(b.scaduto.righe.length, 'fattura scaduta', 'fatture scadute') },
-    { icona: '🟠', n: b.inScadenza.righe.length, somma: b.inScadenza.somma,
-      testo: etichettaBlocco(b.inScadenza.righe.length, 'in scadenza', 'in scadenza') },
-    { icona: '🔵', n: nInc, somma: round2(b.incasso.somma - (b.incasso.sommaAttesa || 0)),
-      testo: etichettaBlocco(nInc, 'incasso non arrivato', 'incassi non arrivati') }
+    { icona: '🔴', n: b.scaduto.righe.length, somma: b.scaduto.somma, testo: testoRigaFinestra(b.scaduto.titolo, b.scaduto.righe.length) },
+    { icona: '🟠', n: b.inScadenza.righe.length, somma: b.inScadenza.somma, testo: testoRigaFinestra(b.inScadenza.titolo, b.inScadenza.righe.length) },
+    { icona: '🔵', n: nInc, somma: round2(b.incasso.somma - (b.incasso.sommaAttesa || 0)), testo: testoRigaFinestra(b.incasso.titolo, nInc) }
   ].filter(function (x) { return x.n > 0 })
 
-  html('scad-modal-body', righe.map(function (x) {
-    return '<div class="scad-sommario-riga">' +
-      '<span aria-hidden="true">' + x.icona + '</span>' +
-      '<span class="scad-sommario-testo">' + esc(x.testo) + '</span>' +
-      '<span class="scad-sommario-imp">' + esc(fmtNumIt(x.somma)) + ' CHF</span>' +
-    '</div>'
-  }).join(''))
+  // 104.7 — una lettura non riuscita (anche dopo il secondo tentativo): nessun numero, si dice cosa manca.
+  // Un numero calcolato con un pezzo in meno è proprio quello che poi nell'elenco non si ritrova.
+  if (b.avvisi && b.avvisi.length) {
+    // «Rate non lette», «Solleciti non letti»…: la parte prima dei due punti di ogni avviso della lettura.
+    var mancano = b.avvisi.map(function (a) { return String(a).split(/[:(]/)[0].trim() }).join(', ')
+    html('scad-modal-body', '<div class="scad-sommario-riga scad-sommario-avviso" role="alert">' +
+      '<span aria-hidden="true">⚠️</span>' +
+      '<span class="scad-sommario-testo">Non tutto è stato letto (' + esc(mancano) + '): qui nessun numero, potrebbe essere sbagliato. ' +
+        'Premi «Vedi le scadenze»: la pagina rilegge tutto.</span>' +
+    '</div>')
+  } else {
+    html('scad-modal-body', righe.map(function (x) {
+      return '<div class="scad-sommario-riga">' +
+        '<span aria-hidden="true">' + x.icona + '</span>' +
+        '<span class="scad-sommario-testo">' + esc(x.testo) + '</span>' +
+        '<span class="scad-sommario-imp">' + esc(fmtNumIt(x.somma)) + ' CHF</span>' +
+      '</div>'
+    }).join(''))
+  }
 
   var ov = el('scadenze-overlay')
   if (ov) ov.style.display = 'flex'
@@ -18863,6 +18906,10 @@ function mostraFinestraScadenze(b) {
 
 function etichettaBlocco(n, singolare, plurale) {
   return n + ' ' + (n === 1 ? singolare : plurale)
+}
+// 104.7 — «Scaduto da pagare: 2 documenti», con le stesse parole della testata del blocco nella pagina.
+function testoRigaFinestra(titolo, n) {
+  return titolo + ': ' + (n === 1 ? '1 documento' : n + ' documenti')
 }
 
 function chiudiFinestraScadenze() {
@@ -18873,6 +18920,8 @@ function chiudiFinestraScadenze() {
 function vaiAlleScadenze() {
   chiudiFinestraScadenze()
   showPage('scadenze')
+  // 104.7 — come dal menu: la ricerca «importo e data» rimasta da prima nasconderebbe righe che la finestrella ha contato.
+  azzeraFiltriElenco('scadenze')
   initScadenzePage()
 }
 
@@ -18930,6 +18979,10 @@ function testoPromptFattura() {
     '  sulla fattura. NON ricalcolarli.\n' +
     // 102 — le tasse legali delle assicurazioni non sono IVA.
     '- iva_importo e\' SOLO la voce chiamata IVA, MWST, TVA o VAT.\n' +
+    // 104.7 — fatture dall'estero: niente IVA inventata.
+    '- iva_importo e aliquota_iva SOLO se l\'IVA e\' stampata sulla fattura.\n' +
+    '  Se non c\'e\' (fatture dall\'estero, «reverse charge», «VAT 0 %»): null.\n' +
+    '  L\'8.1 qui sopra e\' solo un esempio: non copiarlo.\n' +
     '- ASSICURAZIONI: «tasse legali», «tassa di bollo», «Stempelabgabe»,\n' +
     '  «gesetzliche Abgaben» e simili NON sono IVA: l\'importo va in tasse_legali.\n' +
     '  In quel caso iva_importo e aliquota_iva sono null, salvo una voce IVA vera\n' +
@@ -19189,7 +19242,7 @@ async function applicaTestoLettura(testo) {
     }
   } else if (!v.scadenza) {
     notaScadenza = 'Sulla fattura non c\'è né una scadenza né una condizione di pagamento: ' +
-      'scegli il fornitore dalla rubrica (propone i suoi giorni) oppure scrivi la data.'
+      'scegli il fornitore da Anagrafiche (propone i suoi giorni) oppure scrivi la data.'
   }
 
   v.importo = validaImporto(dati.importo)
@@ -19202,7 +19255,18 @@ async function applicaTestoLettura(testo) {
   if (dati.iva_importo != null && v.iva == null) scartati.push('l\'IVA «' + dati.iva_importo + '» non è un numero valido')
 
   v.valuta = validaValuta(dati.valuta)
-  if (dati.valuta && !v.valuta) scartati.push('la valuta «' + dati.valuta + '» non è ammessa (solo CHF o EUR)')
+  // 104.7 (Umberto, 3.12) — prima: riquadro giallo «la valuta USD non è ammessa (solo CHF o EUR)» e il campo Valuta che
+  // mostrava USD lo stesso (restava com'era). Adesso, con una valuta che la lettura non registra: valuta su CHF, importi
+  // NON scritti (sono dollari, non franchi) e una frase sola che dice cosa fare. L'importo letto va nelle note.
+  var notaValuta = null, valutaFuori = null
+  if (dati.valuta && !v.valuta) {
+    valutaFuori = String(dati.valuta).trim().toUpperCase()
+    var impFuori = validaImporto(dati.importo)
+    notaValuta = 'La fattura è in ' + valutaFuori + ': la lettura automatica registra solo CHF o EUR, perché non conosce il cambio. ' +
+      'Ho messo la valuta su CHF e lasciato vuoti gli importi: scrivi in «Importo» i franchi addebitati davvero ' +
+      '(li trovi sull\'estratto della carta o della banca).' +
+      (impFuori != null ? ' Sulla fattura: ' + fmtNumIt(impFuori) + ' ' + valutaFuori + ' (scritto anche nelle note).' : '')
+  }
 
   // 102 — le tasse legali. Zero vuol dire nessuna: il campo resta vuoto.
   v.tasse = validaImporto(dati.tasse_legali) || null
@@ -19222,7 +19286,12 @@ async function applicaTestoLettura(testo) {
     scartati.push('il conto «' + dati.conto_suggerito + '» non esiste nel piano dei conti')
   }
 
-  var codIva = codiceIvaPerAliquota(dati.aliquota_iva)
+  // 104.7 (Umberto, 3.12: fatture dall'estero, es. Anthropic Ireland) — il codice IVA si propone SOLO se l'IVA è scritta
+  // sulla fattura (una voce IVA con il suo importo). Senza, il codice resta vuoto: prima bastava un'aliquota «letta»
+  // (spesso l'8.1 dell'esempio nella domanda all'AI) e si proponeva l'IVA svizzera su una fattura che non ne ha.
+  var ivaScritta = v.iva != null && v.iva > 0
+  var codIva = ivaScritta ? codiceIvaPerAliquota(dati.aliquota_iva) : null
+  if (!ivaScritta && !valutaFuori) noteIva.push('Sulla fattura non c\'è l\'IVA: il codice IVA resta vuoto.')
 
   // 89·6 — conto, gruppo e cantiere sono PROPOSTE: niente si scrive da solo.
   var cantProp = cantiereDaNome(dati.cantiere_suggerito)
@@ -19253,14 +19322,25 @@ async function applicaTestoLettura(testo) {
   if (v.numero)    setVal('a-numero', v.numero)
   if (v.data)      setVal('a-data', v.data)
   if (v.scadenza)  setVal('a-scadenza', v.scadenza)
-  if (v.importo != null)    setVal('a-importo', v.importo)
-  if (v.valuta)             setVal('a-valuta', v.valuta)
-  if (v.imponibile != null) setVal('a-imponibile', v.imponibile)
-  if (v.iva != null)        setVal('a-iva', v.iva)
-  setVal('a-tasse-legali', v.tasse == null ? '' : v.tasse)   // 102 — sempre: una lettura di prima non deve restare
-  if (dati.descrizione)     setVal('a-note', String(dati.descrizione).trim())
+  if (valutaFuori) {
+    // 104.7 — valuta che non si registra: CHF nel campo, importi vuoti (anche quelli di una lettura di prima).
+    setVal('a-valuta', 'CHF')
+    setVal('a-importo', ''); setVal('a-imponibile', ''); setVal('a-iva', ''); setVal('a-tasse-legali', '')
+  } else {
+    if (v.importo != null)    setVal('a-importo', v.importo)
+    if (v.valuta)             setVal('a-valuta', v.valuta)
+    if (v.imponibile != null) setVal('a-imponibile', v.imponibile)
+    if (v.iva != null)        setVal('a-iva', v.iva)
+    setVal('a-tasse-legali', v.tasse == null ? '' : v.tasse)   // 102 — sempre: una lettura di prima non deve restare
+  }
+  var noteDescr = dati.descrizione ? String(dati.descrizione).trim() : ''
+  if (valutaFuori && validaImporto(dati.importo) != null) {
+    noteDescr = (noteDescr ? noteDescr + ' · ' : '') + 'Importo sulla fattura: ' + fmtNumIt(validaImporto(dati.importo)) + ' ' + valutaFuori
+  }
+  if (noteDescr)            setVal('a-note', noteDescr)
 
-  if (codIva && el('a-codice-iva')) el('a-codice-iva').innerHTML = buildIvaOptions(codIva.id)
+  // 104.7 — sempre: con l'IVA scritta il suo codice, senza IVA il codice vuoto (anche se prima ce n'era uno scelto).
+  if (el('a-codice-iva')) el('a-codice-iva').innerHTML = buildIvaOptions(codIva ? codIva.id : null)
 
   // 89·6 — il gruppo NON si scrive più da solo: è una proposta, con il suo
   // bottone, come il cantiere (propostaLetturaHtml). Il conto si salva come
@@ -19273,15 +19353,24 @@ async function applicaTestoLettura(testo) {
   html('a-contatto-legato', '')
 
   updateAcquistoIvaSummary()   // 102 — la somma qui sotto dice quello che è stato letto
-  renderNoteLettura(dati.note_lettura, scartati, avvisoScarto, conto, notaScadenza, noteIva)
+  // 104.7 — con una valuta che non si registra gli importi non sono scritti: niente frasi sui loro conti «in CHF».
+  renderNoteLettura(dati.note_lettura, scartati, valutaFuori ? null : avvisoScarto, conto, notaScadenza,
+    valutaFuori ? [] : noteIva, notaValuta)
   moduloModificato('acquisto')   // 75·5 — i campi li ha scritti la lettura
   return { ok: true }
 }
 
 // Riquadro sopra il modulo: cosa ha segnalato la lettura, cosa e' stato scartato
 // e cosa non torna. Tutto in parole, con l'icona sempre accompagnata dal testo.
-function renderNoteLettura(noteLettura, scartati, avvisoScarto, conto, notaScadenza, noteIva) {
+function renderNoteLettura(noteLettura, scartati, avvisoScarto, conto, notaScadenza, noteIva, notaValuta) {
   var pezzi = ''
+
+  // 104.7 — la valuta che non si registra: per prima, perché dice cosa scrivere nell'importo.
+  if (notaValuta) {
+    pezzi += '<div class="lettura-nota avviso" id="lettura-nota-valuta">' +
+      '<span aria-hidden="true">💱</span><span><strong>Valuta:</strong> ' + esc(notaValuta) + '</span>' +
+    '</div>'
+  }
 
   // 102 — come è stata divisa l'IVA, o perché è sospetta.
   ;(noteIva || []).forEach(function (n) {
@@ -22412,7 +22501,7 @@ async function apriRegistraPagamento(tabella, id, importoDoc, verso, nome, opzio
   if (tabella === 'tm_conta_fatture') { try { fattConto = await trovaDocumento(tabella, id) } catch (_) { /* resta il principale */ } }
   riempiTendinaConti('pag-conto', verso === 'entrata' ? contoPropostoEntrata(fattConto) : contoPropostoUscita())
   if (el('pag-conto-label')) el('pag-conto-label').textContent = verso === 'entrata' ? 'Su quale conto entra' : 'Da quale conto esce'
-  html('pag-conto-avviso', ibanRubricaErrore ? '<div class="pag-nota conto-avviso">⚠️ Rubrica dei conti non leggibile: il conto resta vuoto.</div>' : '')
+  html('pag-conto-avviso', ibanRubricaErrore ? '<div class="pag-nota conto-avviso">⚠️ «Conti della ditta» non leggibili: il conto resta vuoto.</div>' : '')
   setVal('pag-riferimento', (opzioni && opzioni.riferimento) || '')
   html('pag-banner', '')
   html('pag-avviso', '')
@@ -26550,7 +26639,7 @@ function salvaAcquistoComunque() {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '104.6'
+var VERSIONE = '104.7'
 
 function controllaVersionePagina() {
   try {
@@ -28424,7 +28513,8 @@ document.addEventListener('DOMContentLoaded', function () {
         refreshDaClassificareCount()
         refreshDaConfermareCount()
         // FASE 4 — all'avvio: badge, e la finestrella se c'e' qualcosa in sospeso
-        refreshScadenzeCount().then(function () { forseMostraFinestraScadenze() })
+        // 104.7 — un calcolo solo (letto da capo), lo stesso della pagina «Scadenze».
+        forseMostraFinestraScadenze()
       })
     } else {
       showPage('login')
