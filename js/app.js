@@ -7444,11 +7444,16 @@ function chiVersione(v) {
   return nomiVersioni[v.corretta_da] || ('utente ' + String(v.corretta_da).slice(0, 8))
 }
 // Il totale prima e dopo: il dopo è la versione seguente, o la fattura di oggi. Il documento intero si apre con «Vedi».
+// 104.8 (controllo b, Rb3) — con la valuta del documento (prima diceva sempre CHF): quella della versione (dati) e quella
+// dopo (la versione dopo, o la fattura di adesso). Se la correzione ha cambiato la valuta, le due si scrivono tutte e due.
 function totalePrimaDopo(f, versioni, i) {
   var v = versioni[i], prima = safeNum(v.totale_prima) || 0
-  if (v.azione && v.azione !== 'correzione') return fmtNumIt(prima) + ' CHF'
+  var val = function (o) { return String((o && o.valuta) || '').toUpperCase() }
+  var vP = val(v.dati) || val(f) || 'CHF'
+  if (v.azione && v.azione !== 'correzione') return fmtNumIt(prima) + ' ' + vP
   var dopo = versioni[i + 1] ? safeNum(versioni[i + 1].totale_prima) : safeNum(f && f.totale)
-  return fmtNumIt(prima) + ' → ' + fmtNumIt(dopo || 0) + ' CHF'
+  var vD = (versioni[i + 1] ? val(versioni[i + 1].dati) : val(f)) || vP
+  return vP === vD ? fmtNumIt(prima) + ' → ' + fmtNumIt(dopo || 0) + ' ' + vP : fmtNumIt(prima) + ' ' + vP + ' → ' + fmtNumIt(dopo || 0) + ' ' + vD
 }
 
 // 104.8 (Fable F5) — cambio e sconto salvato non sono fra i campi della correzione (si scrivono a parte): lo storico dice
@@ -10233,7 +10238,7 @@ async function viewFattura(id) {
           '</div></div>')
       } else {
         html('fatture-pagamenti', f.stato === 'bozza' ? ''
-          : boxPagamentiHtml('tm_conta_fatture', f.id, f.totale, 'entrata', f.cliente_nome))
+          : boxPagamentiHtml('tm_conta_fatture', f.id, f.totale, 'entrata', f.cliente_nome, f.valuta))
       }
     } catch (ePag) {
       // 52·B — un riquadro vuoto sembra «nessun pagamento»: si dice cosa manca.
@@ -10339,6 +10344,22 @@ function contiStampaTornano(f, ivaOn) {
 }
 
 // 104.8 — il QR dell'app andra' in stampa? (controlli senza la rilettura: se poi la rilettura dice no, la riga si cambia)
+// 104.8 (controllo b, Rb1) — la fattura SENZA QR (né quello dell'app, né la polizza della banca: fattura in USD, controlli
+// rossi, «stampa senza QR»): prima diceva «Polizza QR allegata a parte.», che con la 104.8 non è vero (la polizza non si fa più).
+// Adesso le coordinate per pagare, in chiaro: IBAN e intestatario ci sono già sopra (righeContoStampaHtml); qui il
+// riferimento RF (lo stesso del QR, se l'IBAN non è un QR-IBAN) e la comunicazione «Fattura n. …». Con la polizza della banca
+// caricata si stampa lei e vale la sua riga («La polizza QR è nella pagina seguente.»).
+function coordinateSenzaQrHtml(f) {
+  var riga = function (et, v) { return '<div class="inv-pay-row"><span class="inv-pay-lbl">' + et + '</span><span>' + esc(v) + '</span></div>' }
+  var rf = null
+  if (typeof QRF !== 'undefined' && f && f.numero) {
+    try { rf = QRF.rfDaNumero(f.numero) } catch (_) { rf = null }
+    var ib = (f.iban && String(f.iban).trim()) ? f.iban : (aziendaInfo && aziendaInfo.iban)
+    if (rf && ib && QRF.eQrIban(ib)) rf = null   // con un QR-IBAN il riferimento RF non vale: resta la comunicazione
+  }
+  var h = (rf ? riga('Riferimento', QRF.aGruppi(rf)) : '') + ((f && f.numero) ? riga('Comunicazione', 'Fattura n. ' + f.numero) : '')
+  return h ? '<div class="inv-senzaqr">' + h + '</div>' : ''
+}
 function qrAppPrevistoInStampa(f, righe) {
   if (typeof QRF === 'undefined' || !f || !f.id) return false
   try { var st = statoQrFattura(f, righe); return st.previsto && !st.rossi.length } catch (_) { return false }
@@ -10558,7 +10579,7 @@ function renderFatturaPrint(f, righe, rifInfo) {
           ? '<div class="inv-qrnota-pagina">La polizza QR è nella pagina seguente.</div>'
           : qrAppPrevistoInStampa(f, righe)
             ? '<div class="inv-qrnota-pagina inv-qrapp-nota">La sezione pagamento con il QR è nella pagina seguente.</div>'
-            : '<div class="inv-qrnote">Polizza QR allegata a parte.</div>') +
+            : coordinateSenzaQrHtml(f)) +   // 104.8 (controllo b, Rb1) — prima «Polizza QR allegata a parte.», non più vero
       '</div>'
   }
 
@@ -11335,7 +11356,7 @@ function renderAcquistoDetail(a, righe, erroreRighe) {
   // FASE 8 — pagamenti e rate sotto il dettaglio dell'acquisto.
   loadPagamenti().then(function () { return loadRate() }).then(function () {
     html('acquisti-pagamenti',
-      boxPagamentiHtml('tm_conta_fatture_acquisto', a.id, a.importo, 'uscita', a.fornitore))
+      boxPagamentiHtml('tm_conta_fatture_acquisto', a.id, a.importo, 'uscita', a.fornitore, a.valuta))
   }).catch(function (ePag) {
     // 52·B — un riquadro vuoto sembra «nessun pagamento»: si dice cosa manca.
     html('acquisti-pagamenti', '<div class="card"><div class="card-title">💳 Pagamenti</div>' +
@@ -19453,6 +19474,8 @@ function onValutaCambiata(k) {
       ' scritti prima erano per l\'altra valuta e sono stati tolti. Scrivi quelli per ' + val + '.')
   }
   aggiornaCampoCambio(k)
+  // 104.8 (controllo b, Rb2) — in Acquisti la riga «Totale … EUR» sotto il modulo segue la valuta nuova.
+  if (k === 'a' && typeof updateAcquistoIvaSummary === 'function') updateAcquistoIvaSummary()
 }
 function valutaModulo(k) { return String(getVal(CAMBIO_VALUTA[k]) || 'CHF').trim().toUpperCase() || 'CHF' }
 function importoPerCambio(k) {
@@ -20311,7 +20334,9 @@ async function applicaTestoLettura(testo) {
   var valDopoL = valutaModulo('a'), impDopoL = safeNum(getVal('a-importo')), notaCambioL = null
   if (cambioPrimaL && (valDopoL !== valPrimaL || (impPrimaL != null && impDopoL != null && Math.round(impPrimaL * 100) !== Math.round(impDopoL * 100)))) {
     var cosaL = valDopoL !== valPrimaL ? 'la valuta (' + valPrimaL + ' → ' + valDopoL + ')' : 'l\'importo (' + fmtNumIt(impPrimaL) + ' → ' + fmtNumIt(impDopoL) + ' ' + valDopoL + ')'
-    notaCambioL = 'Questa lettura ha cambiato ' + cosaL + ': «Franchi addebitati» e «Cambio in CHF» scritti prima erano di un\'altra fattura e sono stati svuotati.' +
+    // 104.8 (controllo b, Rb4) — non «erano di un'altra fattura»: può essere la stessa, con la valuta o l'importo corretti.
+    notaCambioL = '«Franchi addebitati» e «Cambio in CHF» tolti: questa lettura ha cambiato ' + cosaL + ', e quelli scritti prima valevano per ' +
+      (valDopoL !== valPrimaL ? valPrimaL : 'l\'importo di prima') + '.' +
       (valDopoL !== 'CHF' ? ' Scrivi i franchi addebitati per questa fattura.' : '')
     svuotaCambio('a', valDopoL !== 'CHF' ? notaCambioL : '')
     notaValuta = notaValuta ? notaValuta + ' ' + notaCambioL : notaCambioL
@@ -23631,10 +23656,10 @@ function mancaDatoPagamento(data, metodo) {
     '. Senza, il pagamento non si registra.'
 }
 
-function rigaPag(etichetta, importo, forte) {
+function rigaPag(etichetta, importo, forte, valuta) {   // 104.8 (Rb3) — valuta del documento, se data (se no CHF come prima)
   return '<div class="pag-riga' + (forte ? ' forte' : '') + '">' +
     '<span>' + esc(etichetta) + '</span>' +
-    '<span>' + esc(fmtNumIt(importo)) + ' CHF</span></div>'
+    '<span>' + esc(fmtNumIt(importo)) + ' ' + esc(String(valuta || 'CHF').toUpperCase()) + '</span></div>'
 }
 
 function chiudiRegistraPagamento() {
@@ -24048,7 +24073,7 @@ async function ricaricaDopoPagamento(d) {
 // ── Elenco dei pagamenti nella scheda del documento ─────────────────────────
 
 // 84 — `fermo`: fattura stralciata, i pagamenti si leggono ma non si toccano.
-function elencoPagamentiHtml(tabella, id, verso, fermo) {
+function elencoPagamentiHtml(tabella, id, verso, fermo, valuta) {
   var lista = pagamentiDi(tabella, id)
   var rate = rateDi(tabella, id)
   if (!lista.length) {
@@ -24059,7 +24084,7 @@ function elencoPagamentiHtml(tabella, id, verso, fermo) {
     var r = rate.filter(function (x) { return x.pagamento_id === p.id })[0]
     return '<div class="pag-elenco-riga">' +
       '<span class="pag-data">' + esc(fmtDate(p.data)) + '</span>' +
-      '<span class="pag-imp">' + esc(fmtNumIt(p.importo)) + ' CHF</span>' +
+      '<span class="pag-imp">' + esc(fmtNumIt(p.importo)) + ' ' + esc(String(valuta || 'CHF').toUpperCase()) + '</span>' +
       '<span class="pag-meta">' +
         esc([p.metodo, p.riferimento].filter(Boolean).join(' · ') || '—') +
         (r ? ' <span class="pag-rata-tag">salda la rata ' + r.numero_rata + '</span>' : '') +
@@ -25312,17 +25337,18 @@ function ripristinaTestiSolleciti() {
 // 72·1 — una riga col segno scritto. Nel riquadro Pagamenti la colonna si
 // legge dall'alto e si somma fino al residuo: ogni riga dice cosa fa al totale.
 // `fisso` = '=' per il risultato; un residuo negativo si scrive «= − 94,00».
-function rigaPagSegno(etichetta, importo, forte, fisso) {
+function rigaPagSegno(etichetta, importo, forte, fisso, valuta) {
   var n = safeNum(importo) || 0
   var testo = fisso === '='
     ? '= ' + (n < 0 ? '− ' : '') + fmtNumIt(Math.abs(n))
     : (n < 0 ? '− ' : '+ ') + fmtNumIt(Math.abs(n))
   return '<div class="pag-riga' + (forte ? ' forte' : '') + '">' +
     '<span>' + esc(etichetta) + '</span>' +
-    '<span>' + esc(testo) + ' CHF</span></div>'
+    '<span>' + esc(testo) + ' ' + esc(String(valuta || 'CHF').toUpperCase()) + '</span></div>'
 }
 
-function boxPagamentiHtml(tabella, id, importoDoc, verso, nome) {
+function boxPagamentiHtml(tabella, id, importoDoc, verso, nome, valuta) {
+  var vb = String(valuta || 'CHF').toUpperCase()   // 104.8 (controllo b, Rb3) — una fattura in EUR dice EUR, non CHF
   var gia = totalePagatoDi(tabella, id)
   // 61b — lo storno delle note di credito emesse entra nel residuo, qui come
   // nell'elenco e nelle scadenze: una sola regola, residuoDocumento().
@@ -25347,20 +25373,20 @@ function boxPagamentiHtml(tabella, id, importoDoc, verso, nome) {
     '<div class="pag-sommario">' +
       // 72·1 — la prima riga è il punto di partenza e resta senza segno; tutte
       // le altre dicono cosa fanno al totale, e il residuo è il risultato «=».
-      rigaPag('Importo del documento', safeNum(importoDoc) || 0) +
-      rigaPagSegno(etichettaPagamento(verso, 'pagato').testo, -gia) +
+      rigaPag('Importo del documento', safeNum(importoDoc) || 0, false, vb) +
+      rigaPagSegno(etichettaPagamento(verso, 'pagato').testo, -gia, false, '', vb) +
       // 61b — la riga compare solo se c'e' davvero uno storno: su una fattura
       // senza note di credito uno «− 0,00» sarebbe solo una domanda in piu'.
-      (storno > 0.005 ? rigaPagSegno('Note di credito', -storno) : '') +
-      (rimborsato > 0.005 ? rigaPagSegno('Rimborsato al cliente', rimborsato) : '') +
-      (stralcio > 0.005 ? rigaPagSegno(sconto91 ? 'Sconto di cassa concesso' : 'Stralciato come perdita', -stralcio) : '') +   // 84 · 91
-      rigaPagSegno('Residuo', residuo, true, '=') +
+      (storno > 0.005 ? rigaPagSegno('Note di credito', -storno, false, '', vb) : '') +
+      (rimborsato > 0.005 ? rigaPagSegno('Rimborsato al cliente', rimborsato, false, '', vb) : '') +
+      (stralcio > 0.005 ? rigaPagSegno(sconto91 ? 'Sconto di cassa concesso' : 'Stralciato come perdita', -stralcio, false, '', vb) : '') +   // 84 · 91
+      rigaPagSegno('Residuo', residuo, true, '=', vb) +
       ((tabella === 'tm_conta_fatture' && residuo < -0.005)
-        ? '<div class="pag-nota conto-avviso">⚠️ Pagato in eccesso CHF ' + esc(fmtNumIt(-residuo)) + '. I pagamenti restano come sono: se serve, si restituisce al cliente.</div>' : '') +   // 104
+        ? '<div class="pag-nota conto-avviso">⚠️ Pagato in eccesso ' + esc(vb) + ' ' + esc(fmtNumIt(-residuo)) + '. I pagamenti restano come sono: se serve, si restituisce al cliente.</div>' : '') +   // 104
       // 103 — una vendita chiusa si dice «Incassata».
       '<div class="pag-stato-riga">' + badge(e.cls, e.icona + ' ' + ((tabella === 'tm_conta_fatture' && e.testo === 'Incassato') ? 'Incassata' : e.testo)) + '</div>' +
     '</div>' +
-    elencoPagamentiHtml(tabella, id, verso, stralcio > 0.005) +
+    elencoPagamentiHtml(tabella, id, verso, stralcio > 0.005, vb) +
     '<div class="form-actions" style="margin-top:12px">' +
       // 84 — stralciata: pagamenti e rate fermi finché c'è lo stralcio.
       (stralcio > 0.005
@@ -27278,7 +27304,7 @@ async function preparaQrAppPerStampa(posto, idFattura) {
     posto.innerHTML = ''
     // La riga «è nella pagina seguente» non deve restare se il QR non c'e'.
     var nota = el('fatture-print') && el('fatture-print').querySelector('.inv-qrnota-pagina.inv-qrapp-nota')
-    if (nota) nota.outerHTML = '<div class="inv-qrnote">Polizza QR allegata a parte.</div>'
+    if (nota) nota.outerHTML = coordinateSenzaQrHtml(f)   // 104.8 (controllo b, Rb1) — le coordinate in chiaro, niente frase falsa
     return false
   }
   posto.innerHTML = '<div class="inv-qrpage inv-qrapp">' + st.svg + '</div>'
@@ -27627,7 +27653,7 @@ async function togliPolizzaSilenziosa(idFattura) {
 async function togliPolizza(idFattura, numero) {
   if (!window.confirm('Togliere la polizza QR da questa fattura?\n\n' +
       'I file vengono cancellati dallo storage: non si può annullare. ' +
-      'La fattura si stamperà come prima, con la nota «Polizza QR allegata a parte».')) return
+      'La fattura si stamperà con il QR dell\'app (se i suoi controlli sono verdi); se no, con IBAN e riferimento scritti in chiaro.')) return
   var btn = el('polizza-togli-btn')
   if (btn) btn.disabled = true
   try {
