@@ -7489,7 +7489,7 @@ function totalePrimaDopo(f, versioni, i) {
 // lo stesso prima → dopo. prima = la fotografia della versione (dati), dopo = la versione dopo o la fattura di adesso.
 // Si confronta solo se tutte e due hanno la colonna (una versione di prima della 104.8 non ce l'ha: non è un cambio).
 // Pura. Torna le frasi, [] se niente è cambiato.
-function cambiCambioScontoVersione(prima, dopo) {
+function cambiCambioScontoVersione(prima, dopo, valutaFattura) {   // (Fable d, F8) valutaFattura: la valuta della fattura, se la versione non la dice
   var out = []
   if (!prima || !dopo) return out
   var ha = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k) }
@@ -7502,8 +7502,10 @@ function cambiCambioScontoVersione(prima, dopo) {
   }
   if (ha(prima, 'sconto_cassa_importo') && ha(dopo, 'sconto_cassa_importo')) {
     var s1 = scontoCampoDi(prima), s2 = scontoCampoDi(dopo)
-    var dice = function (x) { return x ? 'CHF ' + fmtNumIt(x.importo) + ' entro ' + x.giorni + ' giorni' : 'nessuno' }
-    if (dice(s1) !== dice(s2)) out.push('✂️ Sconto per pagamento rapido: ' + dice(s1) + ' → ' + dice(s2))
+    // 104.8 (Fable d, F8) — lo sconto è nella valuta della fattura (prima diceva sempre CHF): quella della versione, se no quella della fattura
+    var valDi = function (o) { return String((o && o.valuta) || valutaFattura || 'CHF').toUpperCase() }
+    var dice = function (x, o) { return x ? valDi(o) + ' ' + fmtNumIt(x.importo) + ' entro ' + x.giorni + ' giorni' : 'nessuno' }
+    if (dice(s1, prima) !== dice(s2, dopo)) out.push('✂️ Sconto per pagamento rapido: ' + dice(s1, prima) + ' → ' + dice(s2, dopo))
   }
   return out
 }
@@ -7511,7 +7513,7 @@ function cambiCambioScontoVersione(prima, dopo) {
 function boxVersioniHtml(f, versioni) {
   if (!versioni || !versioni.length) return ''
   var righe = versioni.map(function (v, i) {
-    var cambi = (!v.azione || v.azione === 'correzione') ? cambiCambioScontoVersione(v.dati, versioni[i + 1] ? versioni[i + 1].dati : f) : []
+    var cambi = (!v.azione || v.azione === 'correzione') ? cambiCambioScontoVersione(v.dati, versioni[i + 1] ? versioni[i + 1].dati : f, f && f.valuta) : []
     return '<tr>' +
       '<td>Versione ' + esc(String(v.versione)) + '</td>' +
       '<td>' + esc(({ annullamento: 'annullata il ', cancellazione: 'messa nell\'archivio nascosto il ', riuso_numero: 'numero riusato il ' })[v.azione] || 'sostituita il ') + esc(fmtDateTime(v.corretta_il)) + '</td>' +
@@ -9578,7 +9580,9 @@ function buildEditorIbanOptions(currentIban) {
   var pref = contoPrincipale()
   var defMask = pref ? ': ' + pref.nome + ' — ' + ibanLeggibile(pref.iban) : (a.iban ? ' (' + ibanLeggibile(a.iban) + ')' : ' (non impostato)')
   var out = '<option value="">Conto preferito' + esc(defMask) + '</option>'
-  var attive = (ibanRubrica || []).filter(function (x) { return x.attivo && !eCarta(x) })   // 104.8 — una carta non va mai sulla fattura
+  // 104.8 — una carta non va mai sulla fattura. (Fable d, F6) Nemmeno un conto vecchio con un IBAN non valido (es. le 4 cifre di una
+  // carta salvate come IBAN): resta solo in «Conti della ditta», con il suo «💳 Trasforma in Carta».
+  var attive = (ibanRubrica || []).filter(function (x) { return x.attivo && !eCarta(x) && ibanCifraGiusta(x.iban) })
   for (var i = 0; i < attive.length; i++) {
     var e = attive[i]
     var sel = (currentIban && ibanNudo(e.iban) === ibanNudo(currentIban)) ? ' selected' : ''
@@ -9650,7 +9654,8 @@ async function maybeSaveNewIbanToRubrica() {
   if (!sel || sel.value !== '__new__') return
   if (!(el('f-fat-iban-save') && el('f-fat-iban-save').checked)) return
   var iban = el('f-fat-iban-manual') ? el('f-fat-iban-manual').value.trim() : ''
-  var etichetta = el('f-fat-iban-label') ? el('f-fat-iban-label').value.trim() : ''
+  // (Fable d, F5) l'etichetta diventa il NOME del conto: passa dalla stessa regola dei «Conti della ditta» (mai un numero di carta intero)
+  var etichetta = mascheraNumeroCarta(el('f-fat-iban-label') ? el('f-fat-iban-label').value.trim() : '')
   if (!iban || !etichetta) return   // servono entrambi; altrimenti si salta
   try {
     const { error } = await sb
@@ -9974,6 +9979,16 @@ async function saveIbanEntry() {
   var prima = editingIbanId ? contoDaId(editingIbanId) : null
   if (carta && prima && commesseApertePerConto(prima.id).length) {
     showFattureBanner('iban-banner', 'err', '«' + prima.nome + '» incassa per una commessa: una carta non incassa. Prima premi «↩️ Torna al preferito».'); return
+  }
+  // 104.8 (Fable d, F2) — un conto con un IBAN VERO non diventa una carta: l'IBAN si perderebbe (anche nella storia) e le fatture già
+  // fatte con quell'IBAN non ritroverebbero il conto. Si ferma, sempre, e lo dice accanto al tasto: una carta è un conto nuovo.
+  // (Il «💳 Trasforma in Carta» c'è solo per i conti vecchi con le cifre di una carta nel campo IBAN, che non è un IBAN valido.)
+  if (carta && prima && !eCarta(prima) && ibanCifraGiusta(prima.iban)) {
+    showFattureBanner('iban-form-salva-avviso', 'err', '⛔ Questo conto ha un IBAN vero (' + ibanLeggibile(prima.iban) + '): non diventa una carta, ' +
+      'l\'IBAN si perderebbe. Una carta è un conto nuovo: premi «Annulla», poi «➕ Nuovo conto» con il tipo «💳 Carta». ' +
+      'Se serve, disattiva questo conto con «🔒 Disattiva». Il conto è rimasto com\'era.')
+    var avF2 = el('iban-form-salva-avviso'); if (avF2 && typeof avF2.scrollIntoView === 'function') { try { avF2.scrollIntoView({ block: 'center' }) } catch (_) { avF2.scrollIntoView() } }
+    return
   }
   var altro = contoPrincipale()
   var diventaPrincipale = tipo === 'principale' && !(prima && prima.tipo === 'principale' && prima.attivo)
@@ -12902,6 +12917,9 @@ async function saveAcquisto() {
     // 75·5 — l'ora, sempre: un «salvata» senza ora non si distingue da uno vecchio.
     bannerAcquistiInVista(tipoBanner, 'Salvata alle ' + oraAdesso() + '. ' + msgBanner)   // 104.8 (Rc1) — in vista
   } catch (e) {
+    // 104.8 (Fable d, F4) — «💾 Sono due fatture diverse: salva» vale per QUEL salvataggio. Se non è andato, il prossimo «💾 Salva»
+    // rifà il controllo doppioni (e, se serve, mostra di nuovo l'avviso): mai un controllo saltato senza dirlo.
+    doppioneAccettato = false
     showFattureBanner('acquisti-edit-banner', 'err', 'Salvataggio: ' + (eErroreSql89(e) ? MSG_SQL89 : (e.message || e)))
     copiaAvvisoVicinoSalva()   // 104.8 — anche accanto a «Salva»
   } finally {
@@ -28447,9 +28465,11 @@ function copiaAvvisoVicinoSalva() {
 // controllo una volta sola, non per sempre.
 var doppioneAccettato = false
 
-function salvaAcquistoComunque() {
+async function salvaAcquistoComunque() {
   doppioneAccettato = true
-  saveAcquisto()
+  // 104.8 (Fable d, F4) — vale per QUESTO salvataggio e basta: riuscito, fallito o fermato da un controllo, dopo si azzera
+  // (anche nel catch di saveAcquisto). Il «💾 Salva» dopo rifà sempre il controllo doppioni.
+  try { await saveAcquisto() } finally { doppioneAccettato = false }
 }
 
 
