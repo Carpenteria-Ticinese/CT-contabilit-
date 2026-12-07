@@ -7283,6 +7283,8 @@ async function salvaCorrezione() {
     var header = collectFatturaHeader()
     var cambioCorr = cambioDalModulo('v')   // 104.8 — sbagliato (≤ 0) = non si salva niente
     if (cambioCorr.errore) throw new Error(cambioCorr.errore)
+    var scCorr = scontoPerSalvare()   // 104.8 — lo sconto salvato (e la frase giusta nelle righe, prima delle righe)
+    if (scCorr.frase) renderRigheEditor()
     var righe = righeFatturaPayload(c.id)
     if (!righe.length) throw new Error('Una fattura senza righe non si salva.')
     var dopo = safeNum(header.totale) || 0
@@ -7314,6 +7316,19 @@ async function salvaCorrezione() {
     if (!avvisoCambioCorr && cambioCorr.cambio != null && colonnaCambioAssente.tm_conta_fatture) {
       avvisoCambioCorr = 'Salvata SENZA il cambio (' + testoCambio(cambioCorr.cambio) + '): nel database manca ancora la colonna del cambio.'
     }
+    // 104.8 — lo sconto salvato: non è fra i campi fermi di una emessa, si scrive qui a parte (come il cambio).
+    var avvisoScontoCorr = scCorr.avviso ? 'Correzione salvata, ma lo ' + scCorr.avviso : ''
+    if (!colonnaScontoAssente) {
+      var plSc = {}; metteScontoNelPayload(plSc, scCorr.campo)
+      const { error: eSc } = await sb.from('tm_conta_fatture').update(plSc).eq('id', c.id).eq('azienda_id', currentAziendaId).select('id')
+      if (eSc && erroreColonnaSconto(eSc)) colonnaScontoAssente = true
+      else if (eSc) avvisoScontoCorr = 'Lo sconto per pagamento rapido NON è stato salvato (' + (eSc.message || eSc) + '): riaprila e risalva.'
+      else { if (scCorr.campo) scontiCampoCache[c.id] = scCorr.campo; else delete scontiCampoCache[c.id]; scadeCache('scontiTesto') }
+    }
+    if (!avvisoScontoCorr && scCorr.campo && colonnaScontoAssente) {
+      avvisoScontoCorr = 'Lo sconto è salvato SOLO come frase: nel database mancano ancora le colonne dello sconto (SQL della 104.8 non applicato).'
+    }
+    if (avvisoFraseScontoSalvata(scCorr)) avvisoScontoCorr = (avvisoScontoCorr ? avvisoScontoCorr + ' ' : '') + 'Nella correzione ' + avvisoFraseScontoSalvata(scCorr)
     impostaModoCorrezione(null)
     // 93 — la rata può essere cambiata nel database: i contratti si rileggono,
     // così «Contratto e acconti» (qui e nella scheda del cantiere) rifà le cifre.
@@ -7324,6 +7339,7 @@ async function salvaCorrezione() {
     try { await loadContrattiCantiere(); var tr93 = trovaAccontoPerFattura(c.id); if (tr93) rataOra = tr93.a } catch (_) { /* lo dice la scheda */ }
     var avvisi = avvisiDopoCorrezione(currentDetailFattura, versioniDetail)
     if (avvisoCambioCorr) avvisi.push('💱 ' + avvisoCambioCorr)   // 104.8
+    if (avvisoScontoCorr) avvisi.push('✂️ ' + avvisoScontoCorr)   // 104.8
     if (eccessoConTotale(c.id, dopo) > 0.005) avvisi.unshift('Pagato in eccesso CHF ' + fmtNumIt(eccessoConTotale(c.id, dopo)) + ': i pagamenti restano come sono. Se serve, si restituisce al cliente.')   // 104
     showFattureBanner('fatture-detail-banner', avvisi.length ? 'warn' : 'ok',
       'Fattura n. ' + c.numero + ' corretta: totale ' + fmtNumIt(c.totalePrima) + ' → ' + fmtNumIt(dopo) + ' ' +
@@ -7810,7 +7826,7 @@ async function editFattura(id, correzione) {
     populateEditorIban(f.iban || null)
     applyIvaModeEditor()
     renderRigheEditor()
-    riempiScontoFrase()   // 104.8 C
+    riempiScontoFrase(f)   // 104.8 C — prima lo sconto salvato nella fattura
   } catch (e) {
     showFattureBanner('fatture-list-banner', 'err', 'Apertura bozza: ' + friendlyFatturaError(e))
   }
@@ -7982,7 +7998,9 @@ async function addRigaTesto() {
 // Due caselle, «Sconto» e «Importo scontato»: se ne scrive una, l'altra si calcola (importo scontato = saldo − sconto).
 // Il saldo è il totale della fattura nell'editor (non si scrive). I giorni si cambiano (di base 3).
 // «➕ Metti la frase nella fattura» scrive la frase in una riga di solo testo (la cambia se c'è già una frase dello sconto).
-// Dalla frase vengono: il tasto «✂️ Chiudi con lo sconto di cassa» (104.4) e il secondo QR della fattura emessa (104.8).
+// 104.8 (7.12.2026, tardi) — lo sconto delle caselle si SALVA nella fattura (scontoPerSalvare, colonne sconto_cassa_*), e al
+// salvataggio la frase si mette o si rifà da sola. Dallo sconto salvato vengono la conferma del tasto «✂️ Chiudi con lo sconto
+// di cassa» e il secondo QR della fattura emessa; la frase si legge solo nelle fatture di prima, senza lo sconto salvato.
 var scontoFraseFonte = 'sconto'   // la casella scritta per ultima: quando il totale cambia, resta lei e l'altra si rifà
 function fraseProntaSconto(giorni, sconto, scontato, saldo) {
   return 'In caso di pagamento entro ' + giorni + ' giorni dalla data di emissione della fattura è previsto uno sconto di CHF ' + fmtNumIt(sconto) +
@@ -8054,30 +8072,66 @@ function aggiornaFraseSconto() {
   }
   html('f-sc-anteprima', h)
 }
+// La frase nelle righe: cambia la prima riga di testo che dice uno sconto, o ne aggiunge una in fondo. Torna l'indice cambiato (−1 = aggiunta).
+function scriviFraseScontoNelleRighe(frase) {
+  var i = -1
+  fatturaRighe.forEach(function (r, k) { if (i === -1 && r && r.tipo_riga === 'testo' && scontoDaTesto(r.descrizione)) i = k })
+  if (i >= 0) fatturaRighe[i].descrizione = frase
+  else fatturaRighe.push({ descrizione: frase, quantita: '', prezzo_unitario: '', codice_iva_id: '', unita: '', tipo_riga: 'testo', sconto_pct: '' })
+  return i
+}
 function mettiFraseSconto() {
   var d = datiFraseSconto()
   if (d.vuoto) { html('f-sc-anteprima', '<div class="cambio-nota err">❌ Scrivi lo sconto oppure l\'importo scontato: l\'altro si calcola.</div>'); return }
   if (d.errore) { aggiornaFraseSconto(); return }
-  var i = -1
-  fatturaRighe.forEach(function (r, k) { if (i === -1 && r && r.tipo_riga === 'testo' && scontoDaTesto(r.descrizione)) i = k })
-  if (i >= 0) fatturaRighe[i].descrizione = d.frase
-  else fatturaRighe.push({ descrizione: d.frase, quantita: '', prezzo_unitario: '', codice_iva_id: '', unita: '', tipo_riga: 'testo', sconto_pct: '' })
+  var i = scriviFraseScontoNelleRighe(d.frase)
   renderRigheEditor()
   aggiornaFraseSconto()
   html('f-sc-anteprima', '<div class="cambio-nota ok">✅ Frase ' + (i >= 0 ? 'cambiata nella riga di testo che c\'era' : 'messa nella fattura, come riga di testo in fondo alle righe') +
     '. Si salva con «💾 Salva bozza». Sulla fattura emessa: QR del saldo intero (CHF ' + esc(fmtNumIt(d.saldo)) + ') in fondo, QR dell\'importo scontato (CHF ' +
     esc(fmtNumIt(d.scontato)) + ') sulla pagina dopo.</div>' + el('f-sc-anteprima').innerHTML)
 }
-// All'apertura della modifica: le caselle si riempiono dalla frase che c'è (o si svuotano).
-function riempiScontoFrase() {
+// All'apertura della modifica: le caselle si riempiono dallo sconto SALVATO nella fattura (104.8, colonne
+// sconto_cassa_*); se non c'è (fattura di prima), dalla frase che c'è; se no si svuotano.
+function riempiScontoFrase(f) {
   if (!el('f-sc-sconto')) return
-  var c = fraseScontoNellEditor()
+  var salvato = f ? scontoCampoDi(f) : null
+  var c = salvato ? { giorni: salvato.giorni, sconto: salvato.importo } : fraseScontoNellEditor()
   scontoFraseFonte = 'sconto'
   setVal('f-sc-giorni', c ? c.giorni : 3)
   setVal('f-sc-sconto', c && c.sconto > 0 ? fmtNumIt(c.sconto) : '')
   setVal('f-sc-scontato', '')
   if (c && c.sconto > 0) onScontoFraseInput('sconto')
   else aggiornaFraseSconto()
+}
+// 104.8 (Umberto, 7.12.2026: «Lo sconto deve essere un campo salvato nella fattura») — quello che si salva.
+// Caselle piene e giuste → lo sconto delle caselle; e la frase nella fattura deve dire la stessa cosa: se manca, dice
+// un altro sconto, o importi che non tornano più con il totale, la frase si mette (o si rifà) da sola, così il cliente legge
+// quello che è salvato. Caselle vuote → lo sconto della frase che c'è (per esempio un «testo pronto»), o nessuno.
+// Caselle sbagliate → nessuno sconto salvato e l'avviso (non blocca la bozza).
+// Torna { campo: { giorni, importo } | null, avviso: '', frase: '' | 'messa' | 'cambiata' }. Può cambiare fatturaRighe.
+function scontoPerSalvare() {
+  var out = { campo: null, avviso: '', frase: '' }
+  if (!el('f-sc-sconto')) return out
+  var d = datiFraseSconto()
+  var c = frasePerQrSconto({ note: getVal('f-fat-note') }, fatturaRighe)
+  if (d.vuoto) {
+    if (c && c.sconto > 0) out.campo = { giorni: c.giorni, importo: round2(c.sconto) }
+    return out
+  }
+  if (d.errore) { out.avviso = 'sconto per pagamento rapido NON salvato: ' + d.errore; return out }
+  out.campo = { giorni: d.giorni, importo: d.sconto }
+  var cent = function (v) { return Math.round((safeNum(v) || 0) * 100) }
+  var nell = fraseScontoNellEditor()
+  var uguale = !!c && c.giorni === d.giorni && cent(c.sconto) === cent(d.sconto) && !(nell && nell.vecchia)
+  if (!uguale) out.frase = scriviFraseScontoNelleRighe(d.frase) >= 0 ? 'cambiata' : 'messa'
+  return out
+}
+function avvisoFraseScontoSalvata(sc) {
+  if (!sc || !sc.frase || !sc.campo) return ''
+  return 'la frase dello sconto (CHF ' + fmtNumIt(sc.campo.importo) + ' entro ' + sc.campo.giorni + ' giorni) è stata ' +
+    (sc.frase === 'messa' ? 'messa nella fattura, come riga di testo in fondo alle righe' : 'rifatta nella riga di testo che c\'era') +
+    ': così dice lo stesso sconto che è salvato.'
 }
 function spostaRiga(i, d) {
   var j = i + d
@@ -8583,31 +8637,44 @@ async function replaceRighe(fatturaId) {
 }
 
 var _avvisoCambioBozza = ''   // 104.8 — «salvata senza il cambio» (colonna mancante), detto da saveBozza
+var _scontoBozza = null       // 104.8 — lo sconto salvato con la bozza (scontoPerSalvare + avvisi), detto da saveBozza
 async function persistBozza() {
   // 83 — una correzione non passa mai di qui: salverebbe come bozza.
   if (editorCorrezione) throw new Error('Questa è la correzione di una fattura emessa: si salva con «💾 Salva la correzione».')
   await maybeSaveNewIbanToRubrica()   // se "nuovo IBAN" + "salva in rubrica"
+  // 104.8 — lo sconto per pagamento rapido, salvato nella fattura (può mettere o rifare la frase nelle righe: prima delle righe).
+  var sc = scontoPerSalvare()
+  if (sc.frase) renderRigheEditor()
   var header = collectFatturaHeader()
   header.stato = 'bozza'
+  metteScontoNelPayload(header, sc.campo)
   // 104.8 — il cambio (EUR/USD) solo qui, nella bozza: la correzione di una emessa lo scrive a parte (salvaCorrezione).
   var cambioBozza = metteCambioNelPayload('v', header).cambio
   _avvisoCambioBozza = ''
   var fatturaId = editorFatturaId
   if (fatturaId) {
-    const { error, avvisoCambio } = await scriviConCambio('v', header, cambioBozza, function (pl) {
-      return sb.from('tm_conta_fatture').update(pl).eq('id', fatturaId).eq('azienda_id', currentAziendaId).select() })
+    const { error, avvisoCambio } = await scriviConCambio('v', header, cambioBozza, conRipiegoSconto(function (pl) {
+      return sb.from('tm_conta_fatture').update(pl).eq('id', fatturaId).eq('azienda_id', currentAziendaId).select() }))
     if (error) throw error
     _avvisoCambioBozza = avvisoCambio || ''
   } else {
     header.created_by = currentUser ? currentUser.id : null
-    const { data, error, avvisoCambio } = await scriviConCambio('v', header, cambioBozza, function (pl) {
-      return sb.from('tm_conta_fatture').insert(pl).select() })
+    const { data, error, avvisoCambio } = await scriviConCambio('v', header, cambioBozza, conRipiegoSconto(function (pl) {
+      return sb.from('tm_conta_fatture').insert(pl).select() }))
     if (error) throw error
     _avvisoCambioBozza = avvisoCambio || ''
     fatturaId = data && data[0] ? data[0].id : null
     editorFatturaId = fatturaId
   }
   if (!fatturaId) throw new Error('ID fattura non disponibile dopo il salvataggio.')
+  _scontoBozza = sc
+  if (sc.campo && colonnaScontoAssente) {
+    sc.avviso = 'lo sconto (CHF ' + fmtNumIt(sc.campo.importo) + ' entro ' + sc.campo.giorni + ' giorni) è salvato SOLO come frase: nel database ' +
+      'mancano ancora le colonne dello sconto (SQL della 104.8 non ancora applicato). Il tasto «✂️ Chiudi con lo sconto di cassa» lo legge dalla frase.'
+  }
+  scontiCampoCache[fatturaId] = sc.campo && !colonnaScontoAssente ? sc.campo : null
+  if (!scontiCampoCache[fatturaId]) delete scontiCampoCache[fatturaId]
+  scadeCache('scontiTesto')
   await replaceRighe(fatturaId)
   // FASE 58 — la rata d'acconto punta alla bozza. Non lancia: un legame
   // mancato finisce in _avvisoAccontoBozza, letto da saveBozza e doEmitCorrente.
@@ -8644,14 +8711,20 @@ async function saveBozza() {
     }
     if (_avvisoAccontoBozza) avvisiBozza.push(_avvisoAccontoBozza + '. Risalva per riprovare.')   // FASE 58
     if (_avvisoCambioBozza) avvisiBozza.push(_avvisoCambioBozza)   // 104.8
+    if (_scontoBozza && _scontoBozza.avviso) avvisiBozza.push(_scontoBozza.avviso)   // 104.8 — sconto non salvato, o solo come frase
     // 104.4 R3 — lo sconto scritto oltre il 10 % del totale: avviso (non blocca).
     var avvScB = avvisoScontoAlto(fatturaRighe, getVal('f-fat-note'), recalcFatturaTotals().totale)
     if (avvScB) avvisiBozza.push(avvScB)
+    // 104.8 — cosa è salvato dello sconto, e se la frase è stata messa da sola.
+    var infoSc = _scontoBozza && _scontoBozza.campo && !colonnaScontoAssente
+      ? ' Sconto per pagamento rapido salvato: CHF ' + fmtNumIt(_scontoBozza.campo.importo) + ' entro ' + _scontoBozza.campo.giorni + ' giorni.' : ''
+    var fraseSc = avvisoFraseScontoSalvata(_scontoBozza)
+    if (fraseSc) infoSc += ' ' + fraseSc.charAt(0).toUpperCase() + fraseSc.slice(1)
     if (avvisiBozza.length) {
-      showFattureBanner('fatture-edit-banner', 'warn', 'Bozza salvata alle ' + oraAdesso() + ', ma:\n' +
+      showFattureBanner('fatture-edit-banner', 'warn', 'Bozza salvata alle ' + oraAdesso() + '.' + infoSc + '\nMa:\n' +
         avvisiBozza.map(function (a) { return '• ' + a }).join('\n'))
     } else {
-      showFattureBanner('fatture-edit-banner', 'ok', 'Bozza salvata alle ' + oraAdesso() + '.')
+      showFattureBanner('fatture-edit-banner', 'ok', 'Bozza salvata alle ' + oraAdesso() + '.' + infoSc)
     }
     moduloPulito('fattura')   // 75·5
     // FASE 27 — il termine di QUESTA fattura non tocca la rubrica. Se pero'
@@ -8977,12 +9050,15 @@ async function doEmitCorrente() {
       // stesso banner dell'emissione: è il momento in cui lo si può ancora
       // sistemare prima di dimenticarlo.
       var eccEm = emessa.tipo === 'nota_credito' ? testoEccedenzaNota(emessa.id) : ''
-      showFattureBanner('fatture-detail-banner', (eccEm || cls.avviso) ? 'warn' : 'ok',
+      var scEm = _scontoBozza && _scontoBozza.avviso ? _scontoBozza.avviso : ''   // 104.8 — sconto non salvato, o solo come frase
+      showFattureBanner('fatture-detail-banner', (eccEm || cls.avviso || scEm) ? 'warn' : 'ok',
         (emessa.tipo === 'nota_credito' ? 'Nota di credito' : 'Fattura') +
         (emessa.numero ? ' n. ' + emessa.numero : '') +
         ' emessa alle ' + oraAdesso() + '. Il numero è assegnato e non cambia più.' +
         (cls.testo ? '\n' + (cls.avviso ? '⚠️ ' : '') + cls.testo : '') +
-        (eccEm ? '\n⚠️ ' + eccEm + ' Il bottone è nel riquadro «Rimborsi al cliente» qui sotto.' : ''))
+        (eccEm ? '\n⚠️ ' + eccEm + ' Il bottone è nel riquadro «Rimborsi al cliente» qui sotto.' : '') +
+        (scEm ? '\n⚠️ ' + scEm.charAt(0).toUpperCase() + scEm.slice(1) : '') +
+        (avvisoFraseScontoSalvata(_scontoBozza) ? '\n✂️ Nella fattura ' + avvisoFraseScontoSalvata(_scontoBozza) : ''))
     } else {
       fattureBackToList()
     }
@@ -10972,8 +11048,9 @@ function renderDetailActions(f) {
       // 104.4 — anche lo sconto scritto nel testo. 104.8 — se il tasto non c'è, al suo posto la frase del perché.
       var tastoSc1048 = statoTastoScontoCassa(f)
       if (tastoSc1048.tasto) {
-        a += '<button class="btn-primary" onclick="chiudiConScontoCassa(\'' + esc(f.id) + '\')" ' +
-             'title="Il cliente ha pagato lo scontato entro il termine: la differenza va sul 3090 Sconti di cassa concessi">✂️ Chiudi con lo sconto di cassa</button>'
+        // 104.8 (Direttore, 7.12.2026) — c'è sempre con un residuo; in evidenza (blu) quando è pagata in tempo e manca lo sconto.
+        a += '<button class="' + (pagataConSconto(f) ? 'btn-primary' : 'btn-secondary') + '" onclick="chiudiConScontoCassa(\'' + esc(f.id) + '\')" ' +
+             'title="Chiude quello che manca come sconto di cassa sul conto 3090 «Sconti di cassa concessi», dopo una conferma con i numeri">✂️ Chiudi con lo sconto di cassa</button>'
       }
       var notaSc1048 = tastoSc1048.frase
       // 84 — scaduta e con qualcosa da incassare: si può stralciare.
@@ -19231,6 +19308,7 @@ var colonnaCambioAssente = {}      // tabella → true quando la colonna non c'�
 // Se la colonna che manca fosse un'altra (es. «valuta»), la seconda lettura senza cambio_chf sbaglia di nuovo e si dice.
 function erroreColonnaCambio(err) {
   if (!err) return false
+  if (/sconto_cassa_(giorni|importo)/.test(String(err.message || ''))) return false   // 104.8 — è una colonna dello sconto
   return String(err.code || '') === '42703' || /cambio_chf/.test(String(err.message || ''))
 }
 async function loadValuteScadenze(force) {
@@ -26890,10 +26968,22 @@ function frasePerQrSconto(f, righe) {
 }
 function statoQrSconto(f, righe, st) {
   var x = frasePerQrSconto(f, righe)
-  if (!x || !st || !st.previsto) return { previsto: false, rossi: [] }
+  var campo = scontoCampoDi(f)   // 104.8 — lo sconto salvato nella fattura: la frase deve dire lo stesso
+  if ((!x && !campo) || !st || !st.previsto) return { previsto: false, rossi: [] }
   var tot = round2(safeNum(f.totale) || 0)
-  var q2 = { previsto: true, secondo: true, giorni: x.giorni, nota: notaQrSconto(x.giorni), saldo: tot, rossi: [],
-             entro: f.data_emissione ? addDays(f.data_emissione, x.giorni) : null }
+  var gQ2 = campo ? campo.giorni : x.giorni
+  var q2 = { previsto: true, secondo: true, giorni: gQ2, nota: notaQrSconto(gQ2), saldo: tot, rossi: [],
+             entro: f.data_emissione ? addDays(f.data_emissione, gQ2) : null }
+  if (campo && !x) {
+    q2.rossi.push('lo sconto salvato è CHF ' + fmtNumIt(campo.importo) + ' entro ' + campo.giorni + ' giorni, ma nella fattura manca la frase dello sconto: ' +
+      'il cliente non lo leggerebbe. Salvando la fattura la frase si mette da sola.')
+    return q2
+  }
+  if (campo && (x.giorni !== campo.giorni || Math.round((safeNum(x.sconto) || 0) * 100) !== Math.round(campo.importo * 100))) {
+    q2.rossi.push('la frase della fattura dice ' + (x.sconto > 0 ? 'CHF ' + fmtNumIt(x.sconto) : 'uno sconto senza cifra') + ' entro ' + x.giorni +
+      ' giorni, lo sconto salvato è CHF ' + fmtNumIt(campo.importo) + ' entro ' + campo.giorni + ' giorni. Salvando la fattura la frase si rifà da sola.')
+    return q2
+  }
   var valuta = String(f.valuta || 'CHF').toUpperCase()
   if (valuta !== 'CHF') { q2.rossi.push('la fattura è in ' + valuta + ' e lo sconto è scritto in CHF: il secondo QR si fa solo per le fatture in CHF.'); return q2 }
   if (!(x.sconto > 0)) { q2.rossi.push('nella frase dello sconto manca la cifra («sconto di CHF …»).'); return q2 }
@@ -29307,6 +29397,46 @@ function scontoDaTesto(testo) {
   if (!(g >= 1 && g <= 365)) return null
   return { giorni: g, importo: mS[1] ? importoDaTestoCHF(mS[1]) : null }
 }
+// ── 104.8 (Umberto, 7.12.2026) — LO SCONTO SALVATO NELLA FATTURA ─────────────────────────────────────────
+// «Non basta leggere meglio la frase. Lo sconto deve essere un campo salvato nella fattura.» Colonne
+// tm_conta_fatture.sconto_cassa_giorni e sconto_cassa_importo (sql/da_applicare/CONT_1048_sconto_cassa.sql).
+// Le caselle «Sconto» / «Importo scontato» della modifica si salvano lì (scontoPerSalvare). La frase si legge
+// SOLO per le fatture di prima, senza lo sconto salvato. Se il database non ha ancora le colonne (42703, o il nome
+// della colonna nel messaggio), la fattura si salva senza e lo si dice: lo sconto resta nella frase, come nella 104.4.
+var scontiCampoCache = {}           // id fattura → { giorni, importo }: lo sconto salvato (letto da loadScontiTesto)
+var colonnaScontoAssente = false    // true quando il database non ha ancora le colonne dello sconto
+function erroreColonnaSconto(err) {
+  return !!err && /sconto_cassa_(giorni|importo)/.test(String(err.message || ''))
+}
+// Lo sconto salvato di una fattura: { giorni, importo } o null. Una fattura letta con select('*') porta le colonne
+// (se ci sono); una dell'elenco no: allora vale quello letto da loadScontiTesto.
+function scontoCampoDi(f) {
+  if (!f) return null
+  var x = Object.prototype.hasOwnProperty.call(f, 'sconto_cassa_importo')
+    ? { giorni: f.sconto_cassa_giorni, importo: f.sconto_cassa_importo } : scontiCampoCache[f.id]
+  if (!x) return null
+  var g = safeNum(x.giorni), i = safeNum(x.importo)
+  return (g != null && g >= 1 && g <= 365 && i != null && i > 0) ? { giorni: g, importo: round2(i) } : null
+}
+// Lo sconto nel payload di una scrittura di tm_conta_fatture (null = nessuno). Se si sa già che le colonne non ci sono, niente.
+function metteScontoNelPayload(payload, campo) {
+  if (colonnaScontoAssente) return payload
+  payload.sconto_cassa_giorni = campo ? campo.giorni : null
+  payload.sconto_cassa_importo = campo ? campo.importo : null
+  return payload
+}
+// `fare(payload)` scrive e torna { data, error }. Se il database non ha le colonne dello sconto, riscrive SENZA (una volta).
+function conRipiegoSconto(fare) {
+  return async function (pl) {
+    var res = await fare(pl)
+    if (res && res.error && pl && Object.prototype.hasOwnProperty.call(pl, 'sconto_cassa_importo') && erroreColonnaSconto(res.error)) {
+      colonnaScontoAssente = true
+      var senza = Object.assign({}, pl); delete senza.sconto_cassa_giorni; delete senza.sconto_cassa_importo
+      res = await fare(senza)
+    }
+    return res
+  }
+}
 // Il primo testo dello sconto fra le righe di solo testo (e, se non c'è, nelle note).
 function scontoTestoFattura(righe, note) {
   var trovato = null
@@ -29343,16 +29473,33 @@ async function loadScontiTesto(force) {
   ;(data || []).forEach(function (r) { (per[r.fattura_id] = per[r.fattura_id] || []).push(r) })
   var nuovo = {}
   Object.keys(per).forEach(function (id) { var st = scontoTestoFattura(per[id]); if (st) nuovo[id] = st })
+  // 104.8 — e gli sconti salvati nelle fatture (se il database ha già le colonne).
+  var campi = {}
+  if (!colonnaScontoAssente) {
+    const rc = await leggiTutto(function () { return sb.from('tm_conta_fatture')
+      .select('id, sconto_cassa_giorni, sconto_cassa_importo').eq('azienda_id', currentAziendaId).order('id') })
+    if (rc.error && (erroreColonnaSconto(rc.error) || String(rc.error.code || '') === '42703')) colonnaScontoAssente = true
+    else if (rc.error) throw rc.error
+    else (rc.data || []).forEach(function (x) { var c = scontoCampoDi({ id: x.id, sconto_cassa_giorni: x.sconto_cassa_giorni, sconto_cassa_importo: x.sconto_cassa_importo }); if (c) campi[x.id] = c })
+  }
   scontiTestoCache = nuovo
+  scontiCampoCache = campi
   segnaCacheOk('scontiTesto')
   return scontiTestoCache
 }
-// La condizione di una fattura: dalla rata (91) e, se non c'è, dal testo (104.4). La stampa resta della 91:
-// il testo dello sconto è già stampato da Umberto, non si ripete.
+// La condizione di una fattura: dalla rata (91); se non c'è, dallo sconto SALVATO nella fattura (104.8);
+// se non c'è nemmeno quello (fattura di prima), dalla frase (104.4). La stampa resta della 91:
+// il testo dello sconto è già stampato nella fattura, non si ripete.
 function scontoCassaConTesto(f) {
   var s = scontoCassaFattura(f)
   if (s) return s
   if (!f || f.tipo === 'nota_credito') return null
+  var sc = scontoCampoDi(f)
+  if (sc) {
+    var xc = scontoCassaDi(f, { sconto_cassa_giorni: sc.giorni, sconto_cassa_importo: sc.importo })
+    if (xc) xc.origine = 'campo'
+    return xc
+  }
   var st = scontiTestoCache[f.id]
   if (!st || !(st.importo > 0)) return null
   var x = scontoCassaDi(f, { sconto_cassa_giorni: st.giorni, sconto_cassa_importo: st.importo })
@@ -29397,8 +29544,7 @@ function valutaScontoCassa(s, residuoPrima, pag) {
 function motivoNoScontoCassa(f, s, residuo, ultimo) {
   if (!f || f.tipo === 'nota_credito' || f.stato !== 'emessa') return 'Lo sconto di cassa si scrive solo su una fattura emessa.'
   // 104.8 (Umberto, 07.12) — vale anche per lo sconto scritto nel testo: la frase dice dove si cerca.
-  if (!s) return 'L\'app non trova uno sconto di cassa per questa fattura: né nella rata del contratto, ' +
-    'né in una riga di testo della fattura che dica «entro N giorni» e «sconto di CHF …» (o «sconto di … CHF»).'
+  if (!s) return TESTO_NESSUNO_SCONTO
   if (stralcioAttivo(f.id)) return testoFermaFattura(f.id)
   if (residuo <= 0.005) return 'Su questa fattura non resta niente da incassare.'
   if (residuo > s.sconto + 0.005) {
@@ -29412,32 +29558,48 @@ function motivoNoScontoCassa(f, s, residuo, ultimo) {
   return null
 }
 
-// 104.8 (Umberto, 07.12: «il tasto ✂️ non c'è») — il tasto e la frase al suo posto, una regola sola.
-// Torna { tasto: true } se il tasto c'è; { tasto: false, frase } se manca e c'è qualcosa da dire;
-// { tasto: false, frase: '' } se non c'è niente da dire (niente residuo; oppure né sconto né incassi).
-// Così un avviso che manda a «✂️ Chiudi con lo sconto di cassa» trova sempre il tasto o, al suo
-// posto, fra i tasti della scheda, la frase che dice perché non c'è.
+// 104.8 (Direttore, 7.12.2026, al posto della regola di prima) — il tasto «✂️ Chiudi con lo sconto di cassa» c'è SEMPRE
+// quando la fattura emessa ha un residuo > 0 (non una nota di credito, nessuno stralcio o sconto attivo). Chi decide è
+// la conferma, con i numeri (domandaScontoCassa): mai chiusa senza. Così un avviso che manda al tasto lo trova sempre.
+// Torna { tasto, frase }: la frase va sotto i tasti quando c'è un incasso ma nessuno sconto trovato.
 var NOME_TASTO_SCONTO = '«✂️ Chiudi con lo sconto di cassa»'
+var TESTO_NESSUNO_SCONTO = 'Nessuno sconto salvato in questa fattura: non trovo lo sconto nella frase della fattura.'
 function statoTastoScontoCassa(f) {
   var vuoto = { tasto: false, frase: '' }
   if (!f || f.tipo === 'nota_credito' || f.stato !== 'emessa') return vuoto
   if (stralcioAttivo(f.id)) return vuoto   // ferma: la scheda lo dice già con il suo lucchetto
-  var s = scontoCassaConTesto(f)
   if (!cacheOk('pagamenti') || pagamentiCache == null) {
-    return s ? { tasto: false, frase: 'Pagamenti non ancora letti: senza, il tasto ' + NOME_TASTO_SCONTO + ' non si può mostrare.' } : vuoto
+    return { tasto: false, frase: 'Pagamenti non ancora letti: senza, il tasto ' + NOME_TASTO_SCONTO + ' non si può mostrare.' }
   }
   var res = residuoDocumento('tm_conta_fatture', f.id, f.totale)
-  var ultimo = ultimoPagamentoDi('tm_conta_fatture', f.id)
-  var no = motivoNoScontoCassa(f, s, res, ultimo)
-  if (!no) return { tasto: true, frase: '' }
   if (res <= 0.005) return vuoto
-  if (!s && !ultimo) return vuoto   // non incassata e senza sconto: niente da dire
-  var frase = 'Il tasto ' + NOME_TASTO_SCONTO + ' non c\'è. ' + no
-  if (!s) {
-    frase += ' Se il cliente non pagherà i CHF ' + fmtNumIt(res) + ' che mancano: «↩️ Crea nota di credito»' +
+  var ultimo = ultimoPagamentoDi('tm_conta_fatture', f.id)
+  var frase = (ultimo && !scontoCassaConTesto(f))
+    ? TESTO_NESSUNO_SCONTO + ' Il tasto ' + NOME_TASTO_SCONTO + ' chiude lo stesso i CHF ' + fmtNumIt(res) + ' che mancano, dopo una conferma. ' +
+      'Se non è uno sconto: «↩️ Crea nota di credito»' +
       (f.data_scadenza ? ', oppure, dopo la scadenza (' + fmtDate(f.data_scadenza) + '), «📉 Stralcia come perdita».' : '.')
+    : ''
+  return { tasto: true, frase: frase }
+}
+// La domanda prima di chiudere, con i numeri. Pura. s = lo sconto (rata, salvato o frase) o null; ultimo = l'ultimo incasso.
+function domandaScontoCassa(f, s, residuo, ultimo) {
+  var cent = function (v) { return Math.round((safeNum(v) || 0) * 100) }
+  var q = 'Chiudo il residuo di CHF ' + fmtNumIt(residuo) + ' come sconto di cassa (conto ' + CONTO_SCONTO_CASSA + ')?\n\n' +
+    'Fattura n. ' + (f.numero || '—') + (f.cliente_nome ? ' · ' + f.cliente_nome : '') + ', totale CHF ' + fmtNumIt(safeNum(f.totale) || 0) + '.' +
+    (ultimo ? ' Ultimo incasso: CHF ' + fmtNumIt(safeNum(ultimo.importo) || 0) + ' il ' + fmtDate(ultimo.data) + '.' : '')
+  var avvisi = []
+  if (!s) avvisi.push(TESTO_NESSUNO_SCONTO)
+  else {
+    var chi = s.origine === 'campo' ? 'Lo sconto salvato' : s.origine === 'testo' ? 'Lo sconto scritto nella frase della fattura' : 'Lo sconto della rata del contratto'
+    if (cent(s.sconto) !== cent(residuo)) avvisi.push(chi + ' è CHF ' + fmtNumIt(s.sconto) + ', il residuo è CHF ' + fmtNumIt(residuo) + '.')
+    if (ultimo && (!s.entro || ultimo.data > s.entro)) {
+      avvisi.push('L\'ultimo incasso è del ' + fmtDate(ultimo.data) + ', ' +
+        (s.entro ? 'dopo il termine dello sconto (' + fmtDate(s.entro) + ').' : 'e la fattura non ha la data: il termine dello sconto non si conta.'))
+    }
   }
-  return { tasto: false, frase: frase }
+  if (avvisi.length) q += '\n\n' + avvisi.map(function (a) { return '⚠️ ' + a }).join('\n')
+  return q + '\n\nOK = fattura chiusa come saldata, CHF ' + fmtNumIt(residuo) + ' sul conto ' + CONTO_SCONTO_CASSA +
+    ' «Sconti di cassa concessi» · Annulla = resta aperta.'
 }
 
 // La riga sopra la fattura: la condizione e, se serve, cosa manca.
@@ -29445,26 +29607,26 @@ function rigaScontoCassaHtml(f) {
   if (!f || f.tipo === 'nota_credito' || f.stato !== 'emessa') return ''
   var s = scontoCassaConTesto(f)   // 104.4
   if (!s) return ''
-  var testo = (s.origine === 'testo' ? '✂️ Sconto scritto nella fattura: ' : '✂️ Sconto di cassa della rata: ') + testoCondizioneSconto(s) + '.'
+  var testo = (s.origine === 'campo' ? '✂️ Sconto salvato nella fattura: ' : s.origine === 'testo' ? '✂️ Sconto scritto nella frase della fattura: ' : '✂️ Sconto di cassa della rata: ') +
+    testoCondizioneSconto(s) + '.'
   if (!stralcioAttivo(f.id) && cacheOk('pagamenti') && pagamentiCache != null) {
     var res = residuoDocumento('tm_conta_fatture', f.id, f.totale)
     var no = motivoNoScontoCassa(f, s, res, ultimoPagamentoDi('tm_conta_fatture', f.id))
     // 104.8 — si dice anche DOVE è il tasto.
     if (!no) testo += ' Pagato in tempo, mancano CHF ' + fmtNumIt(res) + ': ' + NOME_TASTO_SCONTO + ', in alto fra i tasti della scheda.'
-    else if (/oltre il termine/.test(no)) testo += ' ' + no
+    else if (/oltre il termine/.test(no)) testo += ' ' + no + ' Il tasto ' + NOME_TASTO_SCONTO + ' chiude lo stesso, dopo una conferma che lo dice.'
   }
   return '<div class="sol-stato-riga">' + esc(testo) + '</div>'
 }
 
 // 104.8 (Umberto, 07.12: l'avviso mandava a un tasto che non c'era) — dove si chiude la fattura.
-// Il tasto c'è quando l'ultimo incasso è entro il termine e manca al massimo lo sconto; se non c'è,
-// al suo posto la scheda dice perché (statoTastoScontoCassa). La frase non promette altro.
+// Il tasto c'è sempre quando resta qualcosa da incassare (statoTastoScontoCassa): la frase non promette altro.
 function doveTastoSconto(f) {
   var chi = []
   if (f && f.numero) chi.push('n. ' + f.numero)
   if (f && f.cliente_nome) chi.push(f.cliente_nome)
   return 'apri la fattura' + (chi.length ? ' ' + chi.join(' · ') : '') + ' da «📃 Fatture di vendita» e premi ' + NOME_TASTO_SCONTO +
-    ', in alto fra i tasti della scheda. Se il tasto non c\'è, al suo posto la scheda dice perché'
+    ', in alto fra i tasti della scheda (c\'è sempre quando resta qualcosa da incassare)'
 }
 
 // Lo sconto concesso, scritto. Il conto 3090 deve esserci, ed essere un ricavo.
@@ -29480,8 +29642,14 @@ async function scriviScontoCassa(f, s, pag, differenza) {
     throw new Error('il conto ' + CONTO_SCONTO_CASSA + ' è di tipo «' + conto.tipo + '»: dev\'essere di tipo ricavo ' +
       '(uno sconto è un ricavo in meno). Correggilo da «📖 Codici dei conti». Poi ' + doveTastoSconto(f))
   }
-  var motivo = 'Sconto di cassa ' + descrizioneScontoRata(s.pct != null ? { pct: s.pct } : { importo: s.importoFisso }) +
-    ': pagato CHF ' + fmtNumIt(pag.importo) + ' il ' + fmtDate(pag.data) + ', entro il ' + fmtDate(s.entro)
+  // 104.8 — lo sconto può mancare, o non essere uguale al residuo, o il pagamento essere tardi: chiuso dopo la conferma, e il motivo lo dice.
+  var motivo = s
+    ? 'Sconto di cassa ' + descrizioneScontoRata(s.pct != null ? { pct: s.pct } : { importo: s.importoFisso }) +
+      ': pagato CHF ' + fmtNumIt(pag.importo) + ' il ' + fmtDate(pag.data) + (s.entro ? ', termine ' + fmtDate(s.entro) : '') +
+      (Math.round(s.sconto * 100) !== Math.round(differenza * 100) ? '; chiusi CHF ' + fmtNumIt(differenza) + ' (sconto CHF ' + fmtNumIt(s.sconto) + '), confermato a mano' : '') +
+      ((!s.entro || pag.data > s.entro) ? '; pagato oltre il termine, confermato a mano' : '')
+    : 'Sconto di cassa senza sconto salvato nella fattura: pagato CHF ' + fmtNumIt(pag.importo) + ' il ' + fmtDate(pag.data) +
+      ', chiusi CHF ' + fmtNumIt(differenza) + ', confermato a mano'
   const { error } = await sb.from('tm_conta_stralci').insert({
     azienda_id: currentAziendaId, fattura_id: f.id, data: pag.data, importo: round2(differenza), motivo: motivo,
     conto_codice: CONTO_SCONTO_CASSA, tipo: 'sconto_cassa', pagamento_id: pag.id
@@ -29495,7 +29663,7 @@ async function scriviScontoCassa(f, s, pag, differenza) {
 async function preparaScontoCassa(d) {
   try {
     const { data: f, error } = await sb.from('tm_conta_fatture')
-      .select('id, numero, tipo, stato, totale, data_emissione, cliente_nome, note')   // 104.8 — cliente e note: come la scheda
+      .select('*')   // 104.8 — come la scheda: cliente, note e lo sconto salvato (se il database ha le colonne)
       .eq('id', d.id).eq('azienda_id', currentAziendaId).maybeSingle()
     if (error) throw error
     if (!f || f.tipo === 'nota_credito') return null
@@ -29551,14 +29719,19 @@ async function chiudiConScontoCassa(id) {
     await richiediSessione('lo sconto NON è stato scritto')
     await caricaPerResiduo(true)
     await loadContrattiCantiere()
-    var s = scontoCassaConTesto(f)   // 104.4 — anche lo sconto scritto nel testo (letto aprendo la scheda)
+    try { await loadScontiTesto(true) } catch (_) { /* resta quello letto aprendo la scheda */ }
+    var s = scontoCassaConTesto(f)   // rata, sconto salvato (104.8) o frase (104.4)
     var residuo = residuoDocumento('tm_conta_fatture', f.id, f.totale)
     var ultimo = ultimoPagamentoDi('tm_conta_fatture', f.id)
-    var no = motivoNoScontoCassa(f, s, residuo, ultimo)
+    // 104.8 (Direttore, 7.12.2026) — il tasto c'è sempre con un residuo; si ferma solo dove il database direbbe di no.
+    var no = (f.tipo === 'nota_credito' || f.stato !== 'emessa') ? 'Lo sconto di cassa si scrive solo su una fattura emessa.'
+      : stralcioAttivo(f.id) ? testoFermaFattura(f.id)
+      : residuo <= 0.005 ? 'Su questa fattura non resta niente da incassare.'
+      : !ultimo ? 'Nessun incasso registrato su questa fattura: lo sconto di cassa chiude quello che manca DOPO un incasso. ' +
+                  'Prima «➕ Registra incasso» (in alto fra i tasti) con l\'importo pagato dal cliente, poi ' + NOME_TASTO_SCONTO + '.'
+      : null
     if (no) { window.alert('Sconto non scritto.\n\n' + no); return }
-    if (!window.confirm('Chiudere la fattura n. ' + f.numero + ' come saldata?\n\n' +
-        'Ultimo incasso: CHF ' + fmtNumIt(ultimo.importo) + ' il ' + fmtDate(ultimo.data) + ', entro il termine dello sconto (' + fmtDate(s.entro) + ').\n' +
-        'Mancano CHF ' + fmtNumIt(residuo) + ': vanno come sconto concesso sul conto ' + CONTO_SCONTO_CASSA + ' «Sconti di cassa concessi».')) return
+    if (!window.confirm(domandaScontoCassa(f, s, residuo, ultimo))) return
     html('fatture-detail-banner', loadingRow('Scrivo lo sconto…'))
     await scriviScontoCassa(f, s, ultimo, residuo)
     await loadFattureList()

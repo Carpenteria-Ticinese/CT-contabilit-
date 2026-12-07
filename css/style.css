@@ -3838,8 +3838,11 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 
 /* 104.8 (Umberto, 07.12) — un tasto solo per registrare un incasso o un pagamento: nel riquadro si dice dov'è. */
 .pag-dove-registra { align-self: center; font-size: 15px; color: var(--text); margin-right: 8px; }
-/* 104.8 — al posto del tasto «✂️ Chiudi con lo sconto di cassa», il perché non c'è. */
+/* 104.8 — sotto il tasto «✂️ Chiudi con lo sconto di cassa»: quando non c'è uno sconto salvato o scritto, lo si dice. */
 .sconto-tasto-nota { margin-top: 10px; font-size: 15px; }
+/* 104.8 (prova d'uso a 1366 px, 7.12.2026) — nella scheda della fattura i tasti sono tanti: andavano oltre il bordo destro
+   e «✂️ Chiudi con lo sconto di cassa» restava fuori dallo schermo (si vedeva solo scorrendo di lato). Ora vanno a capo. */
+#fatture-detail-actions .form-actions { flex-wrap: wrap; }
 
 /* 104.8 — il cambio (EUR/USD) nei moduli: la riga sotto i due campi. Icona e parole, mai solo il colore. */
 .cambio-avviso:empty { display: none; }
