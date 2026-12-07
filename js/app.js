@@ -7305,12 +7305,19 @@ async function salvaCorrezione() {
       p_testata: header, p_righe: righe })
     if (error) throw error
     // 104.8 — il cambio non è fra i campi fermi di una emessa: si scrive qui, a parte. Se non riesce lo si dice.
-    var avvisoCambioCorr = ''
+    // 104.8 (Fable F5) — e deve toccare UNA riga: con zero righe (permessi, RLS) il database non dà errore, ma niente è
+    // salvato → errore a schermo, mai «salvato». La storia: la versione di prima (con il cambio e lo sconto di prima) la
+    // fotografa la correzione qui sopra; lo storico della scheda mostra prima → dopo (cambiCambioScontoVersione).
+    var avvisoCambioCorr = '', erroreCorrParte = false
     if (!colonnaCambioAssente.tm_conta_fatture) {
-      const { error: eCamb } = await sb.from('tm_conta_fatture').update({ cambio_chf: cambioCorr.cambio })
+      const { data: dCamb, error: eCamb } = await sb.from('tm_conta_fatture').update({ cambio_chf: cambioCorr.cambio })
         .eq('id', c.id).eq('azienda_id', currentAziendaId).select('id')
       if (eCamb && erroreColonnaCambio(eCamb)) colonnaCambioAssente.tm_conta_fatture = true
-      else if (eCamb) avvisoCambioCorr = 'Il cambio NON è stato salvato (' + (eCamb.message || eCamb) + '): riaprila e risalva.'
+      else if (eCamb) { avvisoCambioCorr = 'Il cambio NON è stato salvato (' + (eCamb.message || eCamb) + '): riaprila e risalva.'; erroreCorrParte = true }
+      else if (!dCamb || dCamb.length !== 1) {
+        avvisoCambioCorr = 'Il cambio NON è stato salvato: il database non ha cambiato nessuna riga (permessi?). Il resto della correzione è salvato: riaprila e risalva.'
+        erroreCorrParte = true
+      }
       else scadeCache('valuteScadenze')
     }
     if (!avvisoCambioCorr && cambioCorr.cambio != null && colonnaCambioAssente.tm_conta_fatture) {
@@ -7320,9 +7327,13 @@ async function salvaCorrezione() {
     var avvisoScontoCorr = scCorr.avviso ? 'Correzione salvata, ma lo ' + scCorr.avviso : ''
     if (!colonnaScontoAssente) {
       var plSc = {}; metteScontoNelPayload(plSc, scCorr.campo)
-      const { error: eSc } = await sb.from('tm_conta_fatture').update(plSc).eq('id', c.id).eq('azienda_id', currentAziendaId).select('id')
+      const { data: dSc, error: eSc } = await sb.from('tm_conta_fatture').update(plSc).eq('id', c.id).eq('azienda_id', currentAziendaId).select('id')
       if (eSc && erroreColonnaSconto(eSc)) colonnaScontoAssente = true
-      else if (eSc) avvisoScontoCorr = 'Lo sconto per pagamento rapido NON è stato salvato (' + (eSc.message || eSc) + '): riaprila e risalva.'
+      else if (eSc) { avvisoScontoCorr = 'Lo sconto per pagamento rapido NON è stato salvato (' + (eSc.message || eSc) + '): riaprila e risalva.'; erroreCorrParte = true }
+      else if (!dSc || dSc.length !== 1) {   // 104.8 (Fable F5)
+        avvisoScontoCorr = 'Lo sconto per pagamento rapido NON è stato salvato: il database non ha cambiato nessuna riga (permessi?). Il resto della correzione è salvato: riaprila e risalva.'
+        erroreCorrParte = true
+      }
       else { if (scCorr.campo) scontiCampoCache[c.id] = scCorr.campo; else delete scontiCampoCache[c.id]; scadeCache('scontiTesto') }
     }
     if (!avvisoScontoCorr && scCorr.campo && colonnaScontoAssente) {
@@ -7338,10 +7349,11 @@ async function salvaCorrezione() {
     var rataOra = null
     try { await loadContrattiCantiere(); var tr93 = trovaAccontoPerFattura(c.id); if (tr93) rataOra = tr93.a } catch (_) { /* lo dice la scheda */ }
     var avvisi = avvisiDopoCorrezione(currentDetailFattura, versioniDetail)
-    if (avvisoCambioCorr) avvisi.push('💱 ' + avvisoCambioCorr)   // 104.8
-    if (avvisoScontoCorr) avvisi.push('✂️ ' + avvisoScontoCorr)   // 104.8
+    if (avvisoCambioCorr) avvisi.push((/NON è stato salvato/.test(avvisoCambioCorr) ? '❌ 💱 ' : '💱 ') + avvisoCambioCorr)   // 104.8
+    if (avvisoScontoCorr) avvisi.push((/NON è stato salvato/.test(avvisoScontoCorr) ? '❌ ✂️ ' : '✂️ ') + avvisoScontoCorr)   // 104.8
     if (eccessoConTotale(c.id, dopo) > 0.005) avvisi.unshift('Pagato in eccesso CHF ' + fmtNumIt(eccessoConTotale(c.id, dopo)) + ': i pagamenti restano come sono. Se serve, si restituisce al cliente.')   // 104
-    showFattureBanner('fatture-detail-banner', avvisi.length ? 'warn' : 'ok',
+    // 104.8 (Fable F5) — cambio o sconto non scritti: la scheda è ROSSA (errore), non verde né gialla.
+    showFattureBanner('fatture-detail-banner', erroreCorrParte ? 'err' : avvisi.length ? 'warn' : 'ok',
       'Fattura n. ' + c.numero + ' corretta: totale ' + fmtNumIt(c.totalePrima) + ' → ' + fmtNumIt(dopo) + ' ' +
       (header.valuta || 'CHF') + '. La versione di prima è nello storico, qui sotto.' +
       (rataCambia && rataOra ? ' La rata «' + rataOra.descrizione + '» ora è ' + fmtNumIt(safeNum(rataOra.importo) || 0) +
@@ -7400,7 +7412,7 @@ async function caricaVersioniDetail(f) {
   if (titolareCache !== true) return
   try {
     const { data, error } = await sb.from('tm_conta_fatture_versioni')
-      .select('id, versione, motivo, totale_prima, corretta_il, corretta_da, azione')
+      .select('id, versione, motivo, totale_prima, corretta_il, corretta_da, azione, dati')   // 104.8 F5 — dati: cambio e sconto di prima
       .eq('fattura_id', f.id).eq('azienda_id', currentAziendaId)
       .order('versione')
     if (error) throw error
@@ -7439,9 +7451,33 @@ function totalePrimaDopo(f, versioni, i) {
   return fmtNumIt(prima) + ' → ' + fmtNumIt(dopo || 0) + ' CHF'
 }
 
+// 104.8 (Fable F5) — cambio e sconto salvato non sono fra i campi della correzione (si scrivono a parte): lo storico dice
+// lo stesso prima → dopo. prima = la fotografia della versione (dati), dopo = la versione dopo o la fattura di adesso.
+// Si confronta solo se tutte e due hanno la colonna (una versione di prima della 104.8 non ce l'ha: non è un cambio).
+// Pura. Torna le frasi, [] se niente è cambiato.
+function cambiCambioScontoVersione(prima, dopo) {
+  var out = []
+  if (!prima || !dopo) return out
+  var ha = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k) }
+  var num = function (x) { var n = safeNum(x); return (n != null && n > 0) ? n : null }
+  if (ha(prima, 'cambio_chf') && ha(dopo, 'cambio_chf')) {
+    var c1 = num(prima.cambio_chf), c2 = num(dopo.cambio_chf)
+    if ((c1 == null) !== (c2 == null) || (c1 != null && Math.abs(c1 - c2) > 1e-10)) {
+      out.push('💱 Cambio in CHF: ' + (c1 == null ? 'nessuno' : testoCambio(c1)) + ' → ' + (c2 == null ? 'nessuno' : testoCambio(c2)))
+    }
+  }
+  if (ha(prima, 'sconto_cassa_importo') && ha(dopo, 'sconto_cassa_importo')) {
+    var s1 = scontoCampoDi(prima), s2 = scontoCampoDi(dopo)
+    var dice = function (x) { return x ? 'CHF ' + fmtNumIt(x.importo) + ' entro ' + x.giorni + ' giorni' : 'nessuno' }
+    if (dice(s1) !== dice(s2)) out.push('✂️ Sconto per pagamento rapido: ' + dice(s1) + ' → ' + dice(s2))
+  }
+  return out
+}
+
 function boxVersioniHtml(f, versioni) {
   if (!versioni || !versioni.length) return ''
   var righe = versioni.map(function (v, i) {
+    var cambi = (!v.azione || v.azione === 'correzione') ? cambiCambioScontoVersione(v.dati, versioni[i + 1] ? versioni[i + 1].dati : f) : []
     return '<tr>' +
       '<td>Versione ' + esc(String(v.versione)) + '</td>' +
       '<td>' + esc(({ annullamento: 'annullata il ', cancellazione: 'messa nell\'archivio nascosto il ', riuso_numero: 'numero riusato il ' })[v.azione] || 'sostituita il ') + esc(fmtDateTime(v.corretta_il)) + '</td>' +
@@ -7449,7 +7485,8 @@ function boxVersioniHtml(f, versioni) {
       '<td class="num">' + esc(totalePrimaDopo(f, versioni, i)) + '</td>' +
       '<td>«' + esc(v.motivo) + '»</td>' +
       '<td><button type="button" class="btn-secondary" onclick="apriVersione(\'' + esc(v.id) + '\')">👁 Vedi</button></td>' +
-    '</tr>'
+    '</tr>' +
+    (cambi.length ? '<tr class="versioni-cambi"><td></td><td colspan="5">' + cambi.map(esc).join(' · ') + '</td></tr>' : '')   // 104.8 F5
   }).join('')
   var avvisi = avvisiDopoCorrezione(f, versioni)
   return '<div class="card versioni-box">' +
@@ -8062,8 +8099,11 @@ function aggiornaFraseSconto() {
     h += '<div class="nota-cruscotto avviso"><span aria-hidden="true">⚠️</span><span>La frase dello sconto nella fattura ' +
       (c.saldoScritto != null ? 'dice saldo CHF ' + esc(fmtNumIt(c.saldoScritto)) : 'non torna più') + ', ma il totale adesso è CHF ' + esc(fmtNumIt(totaleEditorFattura())) +
       ': premi «➕ Metti la frase nella fattura» per rifarla. Così com\'è, il secondo QR non si stampa.</span></div>'
-  } else if (c && d.vuoto) {
+  } else if (c && d.vuoto && c.pronta) {
     h += '<div>✅ Nella fattura c\'è già la frase dello sconto (CHF ' + esc(fmtNumIt(c.sconto || 0)) + ' entro ' + esc(String(c.giorni)) + ' giorni).</div>'
+  } else if (c && d.vuoto) {   // 104.8 (Fable F1)
+    h += '<div class="nota-cruscotto"><span aria-hidden="true">ℹ️</span><span>Nella fattura c\'è uno sconto scritto a mano, non la frase pronta: ' +
+      'non è salvato e non fa il secondo QR. Per salvarlo: scrivi qui sopra lo sconto (o l\'importo scontato).</span></div>'
   }
   if (d.errore) h += '<div class="cambio-nota err">❌ ' + esc(d.errore) + '</div>'
   else if (!d.vuoto) {
@@ -8075,7 +8115,11 @@ function aggiornaFraseSconto() {
 // La frase nelle righe: cambia la prima riga di testo che dice uno sconto, o ne aggiunge una in fondo. Torna l'indice cambiato (−1 = aggiunta).
 function scriviFraseScontoNelleRighe(frase) {
   var i = -1
-  fatturaRighe.forEach(function (r, k) { if (i === -1 && r && r.tipo_riga === 'testo' && scontoDaTesto(r.descrizione)) i = k })
+  // 104.8 (Fable F1) — si cambia solo una riga che È la frase dello sconto («In caso di pagamento entro N giorni …»): un altro
+  // testo che parla di uno sconto (es. «sconto di CHF 500 sul legname») resta com'è, e la frase va in una riga nuova.
+  fatturaRighe.forEach(function (r, k) {
+    if (i === -1 && r && r.tipo_riga === 'testo' && scontoDaTesto(r.descrizione) && /^\s*In caso di pagamento entro \d{1,3} giorni/i.test(String(r.descrizione || ''))) i = k
+  })
   if (i >= 0) fatturaRighe[i].descrizione = frase
   else fatturaRighe.push({ descrizione: frase, quantita: '', prezzo_unitario: '', codice_iva_id: '', unita: '', tipo_riga: 'testo', sconto_pct: '' })
   return i
@@ -8096,7 +8140,9 @@ function mettiFraseSconto() {
 function riempiScontoFrase(f) {
   if (!el('f-sc-sconto')) return
   var salvato = f ? scontoCampoDi(f) : null
-  var c = salvato ? { giorni: salvato.giorni, sconto: salvato.importo } : fraseScontoNellEditor()
+  var nell = salvato ? null : fraseScontoNellEditor()
+  // 104.8 (Fable F1) — da una frase solo se è la frase pronta: un testo libero non riempie le caselle (e non si salverebbe da solo).
+  var c = salvato ? { giorni: salvato.giorni, sconto: salvato.importo } : (nell && nell.pronta ? nell : null)
   scontoFraseFonte = 'sconto'
   setVal('f-sc-giorni', c ? c.giorni : 3)
   setVal('f-sc-sconto', c && c.sconto > 0 ? fmtNumIt(c.sconto) : '')
@@ -8116,14 +8162,19 @@ function scontoPerSalvare() {
   var d = datiFraseSconto()
   var c = frasePerQrSconto({ note: getVal('f-fat-note') }, fatturaRighe)
   if (d.vuoto) {
-    if (c && c.sconto > 0) out.campo = { giorni: c.giorni, importo: round2(c.sconto) }
+    // 104.8 (Fable F1) — caselle vuote: si salva lo sconto solo dalla frase PRONTA che torna con il totale di adesso.
+    // Un testo libero («sconto di CHF 500 sul legname. Pagabile entro 30 giorni») non diventa uno sconto salvato.
+    if (c && c.pronta && Math.round(c.pronta.saldo * 100) === Math.round(totaleEditorFattura() * 100)) out.campo = { giorni: c.pronta.giorni, importo: round2(c.pronta.sconto) }
     return out
   }
   if (d.errore) { out.avviso = 'sconto per pagamento rapido NON salvato: ' + d.errore; return out }
   out.campo = { giorni: d.giorni, importo: d.sconto }
   var cent = function (v) { return Math.round((safeNum(v) || 0) * 100) }
   var nell = fraseScontoNellEditor()
-  var uguale = !!c && c.giorni === d.giorni && cent(c.sconto) === cent(d.sconto) && !(nell && nell.vecchia)
+  // 104.8 (Fable F1) — «uguale» solo se il testo che c'è È la frase dello sconto (pronta, o «In caso di pagamento entro …»):
+  // un testo libero con le stesse cifre («sconto di CHF 500 sul legname») non dice al cliente lo sconto per pagamento rapido.
+  var eFrase = !!c && (!!c.pronta || /^\s*In caso di pagamento entro \d{1,3} giorni/i.test(String(c.testo || '')))
+  var uguale = eFrase && c.giorni === d.giorni && cent(c.sconto) === cent(d.sconto) && !(nell && nell.vecchia)
   if (!uguale) out.frase = scriviFraseScontoNelleRighe(d.frase) >= 0 ? 'cambiata' : 'messa'
   return out
 }
@@ -19379,6 +19430,30 @@ var cambioTotaleFattura = null                                 // il totale dell
 // Il cambio letto dal documento, con tutti i suoi decimali: il campo ne mostra 6; se il campo non è stato toccato
 // si risalva quello pieno (con 0.807763 al posto di 0.8077634011, 100'000 USD sbaglierebbero di 4 centesimi).
 var cambioCaricato = { m: null, v: null, a: null }
+// 104.8 (Fable F2, F3) — il cambio e i franchi scritti per un'altra valuta o un altro importo si TOLGONO (mai una riga verde
+// con un cambio vecchio): cambioTolto[k] è la frase gialla che lo dice, finché non si scrive il cambio nuovo.
+var cambioTolto = { m: '', v: '', a: '' }
+var valutaVistaCambio = { m: null, v: null, a: null }   // la valuta del modulo l'ultima volta (per dire «EUR → USD»)
+function svuotaCambio(k, frase) {
+  var p = CAMBIO_PREFISSO[k]
+  setVal(p + 'cambio', ''); setVal(p + 'cambio-chf', '')
+  cambioCaricato[k] = null
+  cambioFonte[k] = 'cambio'
+  cambioTolto[k] = frase || ''
+}
+function cambioScrittoNelModulo(k) {
+  var p = CAMBIO_PREFISSO[k]
+  return getVal(p + 'cambio') !== '' || getVal(p + 'cambio-chf') !== ''
+}
+// F3 — la valuta cambiata a mano (il select dei 3 moduli): il cambio scritto era per la valuta di prima → si toglie.
+function onValutaCambiata(k) {
+  var val = valutaModulo(k), prima = valutaVistaCambio[k]
+  if (cambioScrittoNelModulo(k)) {
+    svuotaCambio(k, 'La valuta è cambiata' + (prima && prima !== val ? ' (' + prima + ' → ' + val + ')' : '') + ': il cambio e i ' + nomeFranchiCambio(k) +
+      ' scritti prima erano per l\'altra valuta e sono stati tolti. Scrivi quelli per ' + val + '.')
+  }
+  aggiornaCampoCambio(k)
+}
 function valutaModulo(k) { return String(getVal(CAMBIO_VALUTA[k]) || 'CHF').trim().toUpperCase() || 'CHF' }
 function importoPerCambio(k) {
   if (k === 'v') return safeNum(cambioTotaleFattura)
@@ -19416,7 +19491,8 @@ function aggiornaAvvisoCambio(k) {
   var riga = function (cls, icona, testo) { return '<div class="cambio-nota ' + cls + '"><span aria-hidden="true">' + icona + '</span> ' + esc(testo) + '</div>' }
   if (r.errore) { html(p + 'cambio-avviso', riga('err', '❌', r.errore)); return }
   if (r.cambio == null) {
-    html(p + 'cambio-avviso', riga('avviso', '💱', 'Manca il cambio: scrivi il cambio oppure i ' + nomeFranchiCambio(k) +
+    html(p + 'cambio-avviso', (cambioTolto[k] ? riga('avviso', '⚠️', cambioTolto[k]) : '') +
+      riga('avviso', '💱', 'Manca il cambio: scrivi il cambio oppure i ' + nomeFranchiCambio(k) +
       ' (dall\'estratto della carta o della banca). Senza, questo documento resta fuori dai totali in franchi. Si salva lo stesso.'))
     return
   }
@@ -19427,6 +19503,7 @@ function aggiornaAvvisoCambio(k) {
 // La valuta è cambiata: i due campi si vedono solo con EUR o USD.
 function aggiornaCampoCambio(k) {
   var p = CAMBIO_PREFISSO[k], val = valutaModulo(k)
+  valutaVistaCambio[k] = val
   var rg = el(p + 'cambio-riga')
   if (rg) rg.style.display = (val === 'CHF') ? 'none' : ''
   var u = el(p + 'cambio-unita'); if (u) u.textContent = '(franchi per 1 ' + (val === 'CHF' ? 'EUR' : val) + ')'
@@ -19436,6 +19513,7 @@ function aggiornaCampoCambio(k) {
 function onCambioInput(k, quale) {
   var p = CAMBIO_PREFISSO[k], imp = importoPerCambio(k)
   cambioFonte[k] = quale
+  cambioTolto[k] = ''   // scritto il cambio nuovo: l'avviso del cambio tolto non serve più
   if (quale === 'chf') {
     var fr = safeNum(getVal(p + 'cambio-chf'))
     setVal(p + 'cambio', (fr > 0 && imp > 0) ? testoCambio(arrotondaCambio(fr / imp)) : '')
@@ -19458,6 +19536,7 @@ function onCambioImporto(k) {
 function impostaCambioModulo(k, cambio) {
   var p = CAMBIO_PREFISSO[k]
   cambioFonte[k] = 'cambio'
+  cambioTolto[k] = ''
   var c = safeNum(cambio)
   cambioCaricato[k] = (c != null && c > 0) ? c : null
   setVal(p + 'cambio', (c != null && c > 0) ? testoCambio(c) : '')
@@ -19951,7 +20030,12 @@ function validaValuta(v) {
 // null = valuta non capita: allora si fa come la 104.6 (importi scritti, «controlla la valuta»).
 function valutaEstera(v) {
   var t = String(v || '').trim().toUpperCase()
-  if (/US\$|\$|USD|DOLLAR/.test(t)) return 'USD'
+  // 104.8 (Fable F7) — «$» e «dollaro» sono USD solo se non c'è un altro dollaro (CA$, C$, A$, AU$, NZ$, HK$, S$, MX$,
+  // «dollaro canadese» …): prima CA$ e A$ diventavano USD. Un altro dollaro = valuta non capita (null): il campo «Valuta»
+  // resta com'è e l'avviso giallo lo dice (controllo separato R2).
+  if (/USD|US\$|U\.S\.\s*\$/.test(t)) return 'USD'
+  if (/[A-Z]\$/.test(t.replace(/[\s.]/g, '')) || /CANAD|AUSTRAL|ZEALAND|ZELAND|HONG ?KONG|SINGAP|MESSIC|MEXIC/.test(t)) return null
+  if (/\$|DOLLAR/.test(t)) return 'USD'
   if (/£|GBP|STERLIN|POUND/.test(t)) return 'GBP'
   var k = t.replace(/[\s.]/g, '')
   return /^[A-Z]{3}$/.test(k) ? k : null
@@ -20208,6 +20292,8 @@ async function applicaTestoLettura(testo) {
   setVal('a-numero', v.numero || '')
   setVal('a-data', v.data || '')
   setVal('a-scadenza', v.scadenza || '')
+  // 104.8 (Fable F2) — com'erano valuta, importo e cambio PRIMA di questa lettura.
+  var valPrimaL = valutaModulo('a'), impPrimaL = safeNum(getVal('a-importo')), cambioPrimaL = cambioScrittoNelModulo('a')
   if (valutaFuori) {
     // 104.7 — valuta che non si registra: CHF nel campo; gli importi letti (in un'altra valuta) NON si scrivono.
     // L'importo già nel campo resta (controllo separato R6: i franchi scritti a mano non si perdono rileggendo);
@@ -20217,7 +20303,22 @@ async function applicaTestoLettura(testo) {
   } else {
     setVal('a-importo', v.importo == null ? '' : v.importo)
     if (v.valuta) setVal('a-valuta', v.valuta)   // R2 — non letta o non capita: resta com'è (notaValuta lo dice)
-    aggiornaCampoCambio('a'); onCambioImporto('a')   // 104.8 — i campi del cambio seguono valuta e importo letti
+  }
+  // 104.8 (Fable F2) — «Franchi addebitati» e «Cambio in CHF» scritti prima valgono per la valuta e l'importo di prima.
+  // Se questa lettura cambia la valuta, o l'importo (da un numero a un altro numero), si TOLGONO, con l'avviso giallo:
+  // mai una riga verde «95.00 EUR = 88.00 CHF» fatta con i franchi di una fattura da 100 USD.
+  // Restano (104.7 R6) se valuta e importo sono gli stessi (la stessa fattura riletta), o se un importo dei due manca.
+  var valDopoL = valutaModulo('a'), impDopoL = safeNum(getVal('a-importo')), notaCambioL = null
+  if (cambioPrimaL && (valDopoL !== valPrimaL || (impPrimaL != null && impDopoL != null && Math.round(impPrimaL * 100) !== Math.round(impDopoL * 100)))) {
+    var cosaL = valDopoL !== valPrimaL ? 'la valuta (' + valPrimaL + ' → ' + valDopoL + ')' : 'l\'importo (' + fmtNumIt(impPrimaL) + ' → ' + fmtNumIt(impDopoL) + ' ' + valDopoL + ')'
+    notaCambioL = 'Questa lettura ha cambiato ' + cosaL + ': «Franchi addebitati» e «Cambio in CHF» scritti prima erano di un\'altra fattura e sono stati svuotati.' +
+      (valDopoL !== 'CHF' ? ' Scrivi i franchi addebitati per questa fattura.' : '')
+    svuotaCambio('a', valDopoL !== 'CHF' ? notaCambioL : '')
+    notaValuta = notaValuta ? notaValuta + ' ' + notaCambioL : notaCambioL
+  }
+  aggiornaCampoCambio('a')   // anche con la valuta che non si registra (CHF): la riga del cambio sparisce, niente riga vecchia
+  if (!valutaFuori) {
+    onCambioImporto('a')   // 104.8 — i campi del cambio seguono valuta e importo letti
     setVal('a-imponibile', v.imponibile == null ? '' : v.imponibile)
     // 104.8 (Direttore, 7.12.2026: «un'IVA sbagliata tocca i soldi») — sempre, come le tasse legali: senza IVA letta il campo
     // si svuota. Prima restava l'IVA della lettura di prima (es. 8.10 su una fattura senza IVA). CHF, EUR e USD.
@@ -26998,25 +27099,34 @@ function notaQrSconto(giorni) {
 // Le cifre che la frase pronta dice (importo scontato e saldo), per controllarle con il totale di adesso.
 function numeriFraseSconto(testo) {
   var t = String(testo || '').replace(/\s+/g, ' ')
-  var mS = t.match(/importo da pagare è quindi di CHF ?([0-9][0-9'’.,]*)/i)
-  var mT = t.match(/saldo intero di CHF ?([0-9][0-9'’.,]*)/i)
+  var mS = t.match(/importo da pagare è quindi di CHF ?([0-9][0-9'’ .,]*[0-9])/i)
+  var mT = t.match(/saldo intero di CHF ?([0-9][0-9'’ .,]*[0-9])/i)
   return { scontato: mS ? importoDaTestoCHF(mS[1]) : null, saldo: mT ? importoDaTestoCHF(mT[1]) : null }
 }
 // La frase dello sconto della fattura (prima riga di solo testo che la dice, se no le note), con il suo testo.
+// 104.8 (Fable F1) — prima la frase PRONTA (righe di testo, poi note); se non c'è, il primo testo con uno sconto (per dire
+// che c'è e che non fa il secondo QR). .pronta = la frase pronta con le sue cifre, o null (testo libero).
 function frasePerQrSconto(f, righe) {
+  var cand = []
+  ;(righe || []).forEach(function (r) { if (r && r.tipo_riga === 'testo') cand.push(r.descrizione) })
+  if (f && f.note) cand.push(f.note)
   var trovato = null
-  ;(righe || []).forEach(function (r) {
-    if (trovato || !r || r.tipo_riga !== 'testo') return
-    var s = scontoDaTesto(r.descrizione)
-    if (s) trovato = { giorni: s.giorni, sconto: s.importo, testo: r.descrizione }
+  cand.forEach(function (testo) {
+    if (trovato && trovato.pronta) return
+    var s = scontoDaTesto(testo)
+    if (!s) return
+    var pr = fraseProntaDaTesto(testo)
+    if (pr) trovato = { giorni: pr.giorni, sconto: pr.sconto, testo: testo, pronta: pr }
+    else if (!trovato) trovato = { giorni: s.giorni, sconto: s.importo, testo: testo, pronta: null }
   })
-  if (!trovato && f && f.note) { var sn = scontoDaTesto(f.note); if (sn) trovato = { giorni: sn.giorni, sconto: sn.importo, testo: f.note } }
   return trovato
 }
 function statoQrSconto(f, righe, st) {
   var x = frasePerQrSconto(f, righe)
   var campo = scontoCampoDi(f)   // 104.8 — lo sconto salvato nella fattura: la frase deve dire lo stesso
   if ((!x && !campo) || !st || !st.previsto) return { previsto: false, rossi: [] }
+  // 104.8 (Fable F1) — senza lo sconto salvato, il secondo QR solo con la frase pronta completa: un testo libero no.
+  if (!campo && !x.pronta) return { previsto: false, rossi: [], libero: true, testoLibero: x.testo }
   var tot = round2(safeNum(f.totale) || 0)
   var gQ2 = campo ? campo.giorni : x.giorni
   var q2 = { previsto: true, secondo: true, giorni: gQ2, nota: notaQrSconto(gQ2), saldo: tot, rossi: [],
@@ -27140,6 +27250,10 @@ function doveSezionePagamento() {
 
 // 104.8 C — nel riquadro: il secondo QR (importo scontato), con il suo esito.
 function boxQrScontoHtml(f, q2) {
+  if (q2 && q2.libero) {   // 104.8 (Fable F1)
+    return '<div class="qrapp-sconto-no">✂️ Secondo QR (importo scontato): nessuno. Nella fattura c\'è uno sconto scritto a mano, non la frase pronta: ' +
+      'il secondo QR si fa solo con lo sconto salvato (scheda «✂️ Sconto per pagamento rapido», nella modifica della fattura).</div>'
+  }
   if (!q2 || !q2.previsto) {
     return '<div class="qrapp-sconto-no">✂️ Secondo QR (importo scontato): nessuno. Si fa quando la fattura ha la frase dello sconto ' +
       '(«➕ Metti la frase nella fattura», nella modifica della fattura).</div>'
@@ -29433,8 +29547,11 @@ function scontoCassaFattura(f) {
 // non si cambia e non se ne crea un altro. Si riconosce solo se dice tutte e tre le cose, in modo sicuro:
 // «sconto», «entro N giorni» e la valuta accanto alla cifra (104.8: prima o dopo, vedi sotto). Altrimenti (per esempio uno sconto in %) niente.
 var scontiTestoCache = {}   // id fattura → { giorni, importo (null = scritto senza cifra) }
+// 104.8 (Fable F1) — «1'250», «1 250.00», «30.–», «129.00», «1,5» si leggono; un numero NON chiaro (per esempio «1.250»:
+// 1.25 o 1250?) NON si legge (null): chi chiama lo dice (scontoDaTesto → ambiguo). Prima «1.250» diventava 1.25 e «1 250.00» 1.
 function importoDaTestoCHF(x) {
-  var t = String(x || '').replace(/['’\s]/g, '').replace(/[.,]?[-–—]+$/, '').replace(/[.,]$/, '')
+  var t = String(x || '').trim().replace(/[.,]?[-–—]+$/, '').replace(/[.,]$/, '')
+  if (/^\d{1,3}(['’ \u00a0\u202f]\d{3})+([.,]\d{1,2})?$/.test(t)) t = t.replace(/['’ \u00a0\u202f]/g, '')   // migliaia con ' o spazio
   if (!/^\d+([.,]\d{1,2})?$/.test(t)) return null
   var n = Number(t.replace(',', '.'))
   return n > 0 ? round2(n) : null
@@ -29449,14 +29566,35 @@ function scontoDaTesto(testo) {
   if (!/sconto/i.test(t)) return null
   var mG = t.match(/entro (\d{1,3}) giorni/i)
   if (!mG) return null
-  var cifra = "([0-9][0-9'’]*(?:[.,][0-9]{1,2})?(?:[.,]?[-–—]+)?)", valuta = '(?:CHF|franchi|fr\\.?)(?![a-z])', inizio = 'sconto(?: di cassa)?(?: di| pari a| da)? ?'
+  // 104.8 (Fable F1) — la cifra intera, anche «1 250.00» e «1.250»: poi importoDaTestoCHF dice se è chiara.
+  var cifra = "([0-9]{1,3}(?:['’ ][0-9]{3})+(?:[.,][0-9]{1,2})?(?:[.,]?[-–—]+)?|[0-9][0-9'’]*(?:[.,][0-9]+)*(?:[.,]?[-–—]+)?)", valuta = '(?:CHF|franchi|fr\\.?)(?![a-z])', inizio = 'sconto(?: di cassa)?(?: di| pari a| da)? ?'
   var mP = t.match(new RegExp(inizio + valuta + '(?: ?' + cifra + ')?', 'i'))   // «sconto di CHF 30»
   var mD = t.match(new RegExp(inizio + cifra + ' ?' + valuta, 'i'))             // «sconto di 30 CHF»
   var mS = (mP && mP[1]) ? mP : (mD || mP)   // con la cifra prima di tutto; «sconto di CHF» senza cifra = importo mancante
   if (!mS) return null
   var g = Number(mG[1])
   if (!(g >= 1 && g <= 365)) return null
-  return { giorni: g, importo: mS[1] ? importoDaTestoCHF(mS[1]) : null }
+  var imp = mS[1] ? importoDaTestoCHF(mS[1]) : null
+  // ambiguo: la cifra c'è ma non è chiara → non letta (importo null), e chi chiama lo dice (avvisoScontoAlto).
+  var out = { giorni: g, importo: imp }
+  if (mS[1] && imp == null) { out.ambiguo = true; out.cifra = mS[1] }
+  return out
+}
+// 104.8 (Fable F1) — la FRASE PRONTA dello sconto (fraseProntaSconto) riconosciuta in un testo: «In caso di pagamento entro N
+// giorni dalla data di emissione della fattura è previsto uno sconto di CHF X: l'importo da pagare è quindi di CHF Y. Dopo
+// questo termine è dovuto il saldo intero di CHF Z.», con X + Y = Z al centesimo. Torna { giorni, sconto, scontato, saldo } o null.
+// Solo questa frase (o lo sconto salvato nelle colonne) fa il secondo QR e lo sconto salvato: un testo libero con «sconto … CHF»
+// e «entro N giorni» no («sconto di CHF 500 sul legname. Pagabile entro 30 giorni» faceva un secondo QR da 9'000).
+function fraseProntaDaTesto(testo) {
+  var t = String(testo || '').replace(/\s+/g, ' ')
+  if (!/In caso di pagamento entro \d{1,3} giorni dalla data di emissione della fattura,? è previsto uno sconto di CHF /i.test(t)) return null
+  var s = scontoDaTesto(t)
+  if (!s || !(s.importo > 0)) return null
+  var mS = t.match(/importo da pagare è quindi di CHF ?([0-9][0-9'’ .,]*[0-9])/i), mT = t.match(/saldo intero di CHF ?([0-9][0-9'’ .,]*[0-9])/i)
+  var scontato = mS ? importoDaTestoCHF(mS[1]) : null, saldo = mT ? importoDaTestoCHF(mT[1]) : null
+  if (scontato == null || saldo == null) return null
+  if (Math.round(s.importo * 100) + Math.round(scontato * 100) !== Math.round(saldo * 100)) return null
+  return { giorni: s.giorni, sconto: s.importo, scontato: scontato, saldo: saldo }
 }
 // ── 104.8 (Umberto, 7.12.2026) — LO SCONTO SALVATO NELLA FATTURA ─────────────────────────────────────────
 // «Non basta leggere meglio la frase. Lo sconto deve essere un campo salvato nella fattura.» Colonne
@@ -29511,7 +29649,7 @@ function scontoTestoFattura(righe, note) {
 // Il testo dello sconto c'è ma la cifra no: «Manca l'importo dello sconto».
 function mancaImportoSconto(righe, note) {
   var s = scontoTestoFattura(righe, note)
-  return !!s && !(s.importo > 0)
+  return !!s && !(s.importo > 0) && !s.ambiguo   // 104.8 F1 — una cifra non chiara non «manca»: avvisoScontoAlto lo dice
 }
 // 104.4 (controllo separato R3) — uno sconto scritto più grande del 10 % del totale è quasi sempre un errore di battitura
 // (1500 al posto di 150): si avvisa, non si blocca. Torna la frase, o '' se va bene.
@@ -29519,6 +29657,10 @@ var SOGLIA_SCONTO_TESTO = 0.10
 function avvisoScontoAlto(righe, note, totale) {
   var s = scontoTestoFattura(righe, note)
   var tot = safeNum(totale) || 0
+  if (s && s.ambiguo) {   // 104.8 (Fable F1) — non letta, e lo si dice
+    return 'La cifra dello sconto «' + s.cifra + '» non è chiara (con il punto può voler dire due cose): l\'app non la legge. ' +
+      'Scrivila come 1\'250.00 o 1250.00.'
+  }
   if (!s || !(s.importo > 0) || !(tot > 0)) return ''
   if (s.importo <= round2(tot * SOGLIA_SCONTO_TESTO) + 0.005) return ''
   return 'Lo sconto scritto (CHF ' + fmtNumIt(s.importo) + ') è più del 10 % del totale (CHF ' + fmtNumIt(tot) + '): controlla la cifra.'
@@ -29648,21 +29790,22 @@ function statoTastoScontoCassa(f) {
 // La domanda prima di chiudere, con i numeri. Pura. s = lo sconto (rata, salvato o frase) o null; ultimo = l'ultimo incasso.
 function domandaScontoCassa(f, s, residuo, ultimo) {
   var cent = function (v) { return Math.round((safeNum(v) || 0) * 100) }
-  var q = 'Chiudo il residuo di CHF ' + fmtNumIt(residuo) + ' come sconto di cassa (conto ' + CONTO_SCONTO_CASSA + ')?\n\n' +
-    'Fattura n. ' + (f.numero || '—') + (f.cliente_nome ? ' · ' + f.cliente_nome : '') + ', totale CHF ' + fmtNumIt(safeNum(f.totale) || 0) + '.' +
-    (ultimo ? ' Ultimo incasso: CHF ' + fmtNumIt(safeNum(ultimo.importo) || 0) + ' il ' + fmtDate(ultimo.data) + '.' : '')
+  var vf = String((f && f.valuta) || 'CHF').toUpperCase() + ' '   // 104.8 (Fable F4) — la valuta della fattura, non sempre CHF
+  var q = 'Chiudo il residuo di ' + vf + fmtNumIt(residuo) + ' come sconto di cassa (conto ' + CONTO_SCONTO_CASSA + ')?\n\n' +
+    'Fattura n. ' + (f.numero || '—') + (f.cliente_nome ? ' · ' + f.cliente_nome : '') + ', totale ' + vf + fmtNumIt(safeNum(f.totale) || 0) + '.' +
+    (ultimo ? ' Ultimo incasso: ' + vf + fmtNumIt(safeNum(ultimo.importo) || 0) + ' il ' + fmtDate(ultimo.data) + '.' : '')
   var avvisi = []
   if (!s) avvisi.push(TESTO_NESSUNO_SCONTO)
   else {
     var chi = s.origine === 'campo' ? 'Lo sconto salvato' : s.origine === 'testo' ? 'Lo sconto scritto nella frase della fattura' : 'Lo sconto della rata del contratto'
-    if (cent(s.sconto) !== cent(residuo)) avvisi.push(chi + ' è CHF ' + fmtNumIt(s.sconto) + ', il residuo è CHF ' + fmtNumIt(residuo) + '.')
+    if (cent(s.sconto) !== cent(residuo)) avvisi.push(chi + ' è ' + vf + fmtNumIt(s.sconto) + ', il residuo è ' + vf + fmtNumIt(residuo) + '.')
     if (ultimo && (!s.entro || ultimo.data > s.entro)) {
       avvisi.push('L\'ultimo incasso è del ' + fmtDate(ultimo.data) + ', ' +
         (s.entro ? 'dopo il termine dello sconto (' + fmtDate(s.entro) + ').' : 'e la fattura non ha la data: il termine dello sconto non si conta.'))
     }
   }
   if (avvisi.length) q += '\n\n' + avvisi.map(function (a) { return '⚠️ ' + a }).join('\n')
-  return q + '\n\nOK = fattura chiusa come saldata, CHF ' + fmtNumIt(residuo) + ' sul conto ' + CONTO_SCONTO_CASSA +
+  return q + '\n\nOK = fattura chiusa come saldata, ' + vf + fmtNumIt(residuo) + ' sul conto ' + CONTO_SCONTO_CASSA +
     ' «Sconti di cassa concessi» · Annulla = resta aperta.'
 }
 

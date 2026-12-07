@@ -583,6 +583,8 @@ tbody td {
 .versioni-tabella { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
 .versioni-tabella td { padding: 6px 8px; border-top: 1px solid var(--border); vertical-align: middle; }
 .versioni-tabella td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* 104.8 (Fable F5) — sotto la versione: cambio e sconto prima -> dopo */
+.versioni-tabella tr.versioni-cambi td { border-top: none; padding-top: 0; font-size: 14px; }
 .versioni-avvisi { margin-top: 10px; font-size: 13px; color: #92400e; }
 .versioni-avvisi > div + div { margin-top: 4px; }
 .modal-card.modal-largo { max-width: 900px; }
