@@ -2836,17 +2836,15 @@ function buildIvaOptions(selectedId) {
 // probabile sono i permessi di lettura, non un errore di questo programma.
 // 104.4 (RISPOSTE_2010) — la frase decisa, uguale nella tendina e sotto.
 var TESTO_NESSUN_CANTIERE = 'Nessun cantiere trovato — premi «Aggiorna l\'elenco» o crea la commessa in Anagrafiche'
-// 104.7 (RISPOSTE_DIRETTORE_02-12_1105 p.1) — una frase sola, uguale dappertutto, su dove va un documento senza cantiere.
-// Prima: «Vuoto vale Nessun cantiere (da assegnare)…» nei moduli e «Vuoto = Ditta (generale)» in «Classifica movimento»
-// (una «Ditta (generale)» non esiste). In index.html la stessa frase sta in <span class="testo-cantiere-vuoto">.
-var TESTO_CANTIERE_VUOTO = 'Vuoto vale Nessun cantiere (da assegnare): il documento conta lo stesso nei conti della ditta, ' +
-  'ma non va su nessun cantiere (in «Costi e ricavi per cantiere» sta nella riga «Fuori cantiere»). ' +
-  'Le spese generali vanno sul cantiere «Spese ditta», il magazzino sul cantiere «Magazzino».'
+// 104.7 (RISPOSTE_DIRETTORE_02-12_1105 p.1) — una frase sola, uguale dappertutto, su dove va un documento senza cantiere:
+// sta in index.html, in <span class="testo-cantiere-vuoto"> (Spese della ditta, Fatture di vendita, Acquisti, Classifica
+// movimento). Prima in «Classifica movimento» diceva «Vuoto = Ditta (generale)», che non esiste.
 function notaCantieriVuoti() {
   if (cantieriCache && cantieriCache.length) return ''
   return '<div class="form-hint" role="status">' +
            '⚠️ <strong>' + esc(TESTO_NESSUN_CANTIERE) + '.</strong> ' +
-           'La classificazione funziona lo stesso. ' + esc(TESTO_CANTIERE_VUOTO) +   // 104.7 — la stessa frase dei moduli
+           // 104.7 — dove va un documento senza cantiere lo dice la frase sotto il campo (una sola, uguale dappertutto)
+           'La classificazione funziona lo stesso.' +
          '</div>'
 }
 
@@ -18294,15 +18292,20 @@ async function loadImpostazioniConta(force) {
   // il login. Le impostazioni della busta e della taratura sparivano cosi'.
   // Adesso senza sessione non si scrive niente in cache: si riprova dopo.
   await richiediAccesso('loadImpostazioniConta')   // 52·B1: mai un elenco vuoto per silenzio
-  impostazioniConta = {}
+  // 104.7 (controllo separato R2) — si riempie un oggetto NUOVO e lo si mette in memoria solo alla fine: prima
+  // impostazioniConta = {} subito, e un altro calcolo partito insieme (dalla 104.7 le scadenze rileggono sempre)
+  // vedeva per un momento i valori di base (5 giorni di preavviso, finestrella accesa) invece di quelli della ditta.
+  var nuove = {}
   try {
     const { data, error } = await sb
       .from('tm_conta_impostazioni')
       .select('chiave, valore')
       .eq('azienda_id', currentAziendaId)
     if (error) throw error
-    ;(data || []).forEach(function (r) { impostazioniConta[r.chiave] = r.valore })
+    ;(data || []).forEach(function (r) { nuove[r.chiave] = r.valore })
+    impostazioniConta = nuove
   } catch (e) {
+    if (!impostazioniConta) impostazioniConta = nuove   // come prima: senza lettura, i valori di base
     console.warn('Impostazioni contabilità non lette:', e.message || e)
   }
   return impostazioniConta
@@ -18797,17 +18800,20 @@ function scriviBadgeScadenze(n) {
     badge.style.display = ''
     badge.textContent = '!'
     badge.setAttribute('aria-label', 'Scadenze da ricontrollare: una lettura non è riuscita, apri la pagina')
+    badge.title = 'Scadenze da ricontrollare: una lettura non è riuscita, apri la pagina'
     return
   }
   if (n > 0) {
     badge.style.display = ''
     badge.textContent = String(n)
     badge.setAttribute('aria-label', n === 1 ? '1 scadenza da controllare' : n + ' scadenze da controllare')
+    badge.removeAttribute('title')   // 104.7 — la spiegazione del «!» non resta sul numero
   } else {
     // Zero non si mostra: un pallino con lo 0 e' rumore.
     badge.style.display = 'none'
     badge.textContent = ''
     badge.removeAttribute('aria-label')
+    badge.removeAttribute('title')
   }
 }
 
@@ -18964,7 +18970,7 @@ function testoPromptFattura() {
     '  "condizione_pagamento": "la condizione stampata, es. Entro 30 gg netto, o null",\n' +
     '  "giorni_pagamento": 30,\n' +
     '  "importo": 0.00,\n' +
-    '  "valuta": "CHF",\n' +
+    '  "valuta": "il codice di 3 lettere: CHF, EUR, USD…",\n' +
     '  "imponibile": 0.00,\n' +
     '  "iva_importo": 0.00,\n' +
     '  "tasse_legali": null,\n' +
@@ -19112,8 +19118,18 @@ function validaImporto(v) {
 }
 
 function validaValuta(v) {
-  var t = String(v || '').trim().toUpperCase()
-  return (t === 'CHF' || t === 'EUR') ? t : null
+  // 104.7 (controllo separato R1) — la valuta come si scrive sulle fatture: «Fr.», «SFr.», «CHF.», «€», «Euro».
+  var t = String(v || '').trim().toUpperCase().replace(/[\s.]/g, '')
+  if (t === 'CHF' || t === 'FR' || t === 'SFR' || t === 'FRANCHI' || t === 'FRANKEN' || t === 'FRANCS') return 'CHF'
+  if (t === 'EUR' || t === '€' || t === 'EURO') return 'EUR'
+  return null
+}
+// 104.7 — il nome di una valuta che la lettura non registra, per la frase: «$», «US$», «dollari» → USD.
+function nomeValutaFuori(v) {
+  var t = String(v || '').trim().toUpperCase().replace(/[\s.]/g, '')
+  if (t === '$' || t === 'US$' || t === 'USD' || t === 'DOLLARI' || t === 'DOLLAR' || t === 'DOLLARS') return 'USD'
+  if (t === '£' || t === 'GBP') return 'GBP'
+  return String(v || '').trim()
 }
 
 // Il conto deve esistere davvero nel piano dei conti: se l'AI inventa un codice,
@@ -19260,10 +19276,10 @@ async function applicaTestoLettura(testo) {
   // NON scritti (sono dollari, non franchi) e una frase sola che dice cosa fare. L'importo letto va nelle note.
   var notaValuta = null, valutaFuori = null
   if (dati.valuta && !v.valuta) {
-    valutaFuori = String(dati.valuta).trim().toUpperCase()
+    valutaFuori = nomeValutaFuori(dati.valuta)
     var impFuori = validaImporto(dati.importo)
     notaValuta = 'La fattura è in ' + valutaFuori + ': la lettura automatica registra solo CHF o EUR, perché non conosce il cambio. ' +
-      'Ho messo la valuta su CHF e lasciato vuoti gli importi: scrivi in «Importo» i franchi addebitati davvero ' +
+      'Ho messo la valuta su CHF e non ho scritto gli importi letti: in «Importo» vanno i franchi addebitati davvero ' +
       '(li trovi sull\'estratto della carta o della banca).' +
       (impFuori != null ? ' Sulla fattura: ' + fmtNumIt(impFuori) + ' ' + valutaFuori + ' (scritto anche nelle note).' : '')
   }
@@ -19289,9 +19305,10 @@ async function applicaTestoLettura(testo) {
   // 104.7 (Umberto, 3.12: fatture dall'estero, es. Anthropic Ireland) — il codice IVA si propone SOLO se l'IVA è scritta
   // sulla fattura (una voce IVA con il suo importo). Senza, il codice resta vuoto: prima bastava un'aliquota «letta»
   // (spesso l'8.1 dell'esempio nella domanda all'AI) e si proponeva l'IVA svizzera su una fattura che non ne ha.
-  var ivaScritta = v.iva != null && v.iva > 0
+  // L'IVA LETTA sulla fattura (controllo separato R4): non quella che il programma divide da solo con le tasse legali.
+  var ivaScritta = (validaImporto(dati.iva_importo) || 0) > 0
   var codIva = ivaScritta ? codiceIvaPerAliquota(dati.aliquota_iva) : null
-  if (!ivaScritta && !valutaFuori) noteIva.push('Sulla fattura non c\'è l\'IVA: il codice IVA resta vuoto.')
+  if (!ivaScritta && !valutaFuori) noteIva.push('Sulla fattura non c\'è l\'importo dell\'IVA: il codice IVA resta vuoto.')
 
   // 89·6 — conto, gruppo e cantiere sono PROPOSTE: niente si scrive da solo.
   var cantProp = cantiereDaNome(dati.cantiere_suggerito)
@@ -19323,9 +19340,9 @@ async function applicaTestoLettura(testo) {
   if (v.data)      setVal('a-data', v.data)
   if (v.scadenza)  setVal('a-scadenza', v.scadenza)
   if (valutaFuori) {
-    // 104.7 — valuta che non si registra: CHF nel campo, importi vuoti (anche quelli di una lettura di prima).
+    // 104.7 — valuta che non si registra: CHF nel campo; gli importi letti (in un'altra valuta) NON si scrivono.
+    // Quello che c'è già nei campi resta (controllo separato R6: i franchi scritti a mano non si perdono rileggendo).
     setVal('a-valuta', 'CHF')
-    setVal('a-importo', ''); setVal('a-imponibile', ''); setVal('a-iva', ''); setVal('a-tasse-legali', '')
   } else {
     if (v.importo != null)    setVal('a-importo', v.importo)
     if (v.valuta)             setVal('a-valuta', v.valuta)
