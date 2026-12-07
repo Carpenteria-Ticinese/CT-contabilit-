@@ -9890,13 +9890,25 @@ function erroreConto(e) {
   return (e && e.message) || String(e)
 }
 
-// 104.8 (controllo c, Rc7) — 13–19 cifre di fila (anche con spazi, trattini o punti) = il numero intero di una carta.
-var RE_NUMERO_CARTA = /(?:[0-9][ .\-]?){12,18}[0-9]/g
+// 104.8 (controllo c, Rc7; Umberto 7.12: «mai più un numero di carta intero, in nessuna tabella») — la STESSA regola della funzione del
+// database tm_conta_maschera_numero_carta (CONT_1048_protezione_carta): una fila INTERA di 13–19 cifre (fra due cifre al massimo uno
+// spazio, un trattino o un punto), non attaccata a lettere o cifre (né direttamente né con un trattino o un punto), diventa «•••• » +
+// le ultime 4. Un valore che è tutto un IBAN valido non si tocca; IBAN, QR-IBAN e RF dentro un testo restano (cifre attaccate alle
+// 2 lettere: CH93…, RF18…); un riferimento QRR di 27 cifre non è una carta; gli UUID non si toccano.
+// Niente «lookbehind» nell'espressione: un Safari vecchio non la capirebbe e l'app non partirebbe.
+var RE_FILA_CIFRE = /[0-9](?:[ .\-]?[0-9])*/g
 function mascheraNumeroCarta(t) {
   if (t == null) return t
   var x = String(t)
-  if (ibanCifraGiusta(x)) return x   // un IBAN vero resta com'è
-  return x.replace(RE_NUMERO_CARTA, function (m) { return '•••• ' + m.replace(/[^0-9]/g, '').slice(-4) })
+  if (!/[0-9]/.test(x) || ibanCifraGiusta(x)) return x   // un IBAN vero resta com'è
+  return x.replace(RE_FILA_CIFRE, function (m, pos, tutto) {
+    var n = m.replace(/[^0-9]/g, '')
+    if (n.length < 13 || n.length > 19) return m
+    var an = /[A-Za-z0-9]/, sep = /[.\-]/
+    var p1 = tutto.charAt(pos - 1), p2 = tutto.charAt(pos - 2), d1 = tutto.charAt(pos + m.length), d2 = tutto.charAt(pos + m.length + 1)
+    if (an.test(p1) || (sep.test(p1) && an.test(p2)) || an.test(d1) || (sep.test(d1) && an.test(d2))) return m   // attaccata: pezzo di un codice
+    return '•••• ' + n.slice(-4)
+  })
 }
 
 async function saveIbanEntry() {
@@ -9904,11 +9916,15 @@ async function saveIbanEntry() {
   var nome = getVal('iban-form-etichetta')
   // 104.8 (controllo c, Rc7) — il numero intero di una carta scritto nel nome: non si salva. Si tengono le ultime 4, si dice
   // accanto al tasto e si aspetta un secondo «💾 Salva il conto» (così si vede il nome che si salva).
+  // Stesso controllo sulla banca (Umberto 7.12: in nessun campo). Il campo IBAN rifiuta già tutto quello che non è un IBAN.
   var nomeM = mascheraNumeroCarta(nome)
-  if (nomeM !== nome) {
-    setVal('iban-form-etichetta', nomeM)
-    showFattureBanner('iban-form-salva-avviso', 'warn', '✂️ Nel nome c\'era il numero intero di una carta: tengo solo le ultime 4 cifre («' + nomeM +
-      '»). Il numero intero non si salva mai. Controlla il nome e premi di nuovo «💾 Salva il conto».')
+  var bancaV = getVal('iban-form-banca'), bancaM = mascheraNumeroCarta(bancaV)
+  if (nomeM !== nome || bancaM !== bancaV) {
+    setVal('iban-form-etichetta', nomeM); setVal('iban-form-banca', bancaM)
+    var dove = nomeM !== nome && bancaM !== bancaV ? 'Nel nome e nella banca' : (nomeM !== nome ? 'Nel nome' : 'Nella banca')
+    var ora = nomeM !== nome && bancaM !== bancaV ? '«' + nomeM + '», «' + bancaM + '»' : '«' + (nomeM !== nome ? nomeM : bancaM) + '»'
+    showFattureBanner('iban-form-salva-avviso', 'warn', '✂️ ' + dove + ' c\'era il numero intero di una carta: tengo solo le ultime 4 cifre (' + ora +
+      '). Il numero intero non si salva mai. Controlla e premi di nuovo «💾 Salva il conto».')
     var av = el('iban-form-salva-avviso'); if (av && typeof av.scrollIntoView === 'function') { try { av.scrollIntoView({ block: 'center' }) } catch (_) { av.scrollIntoView() } }
     return
   }
