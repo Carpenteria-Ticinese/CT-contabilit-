@@ -18590,7 +18590,7 @@ function rigaAltrePosizioni(altre) {
     : 'Altre ' + n + ' posizioni aperte non ancora in scadenza'
   return '<div class="nota-cruscotto" id="scad-altre">' +
       '<span aria-hidden="true">📊</span>' +
-      '<span>' + esc(testo) + ', per ' + esc(fmtNumIt(altre.somma)) + ' CHF. ' +
+      '<span>' + esc(testo) + ', per ' + esc(testoSommeValute(altre.righe)) + '. ' +   // 104.7 — F8: per valuta
         '<button type="button" class="link-btn" onclick="vaiAlCruscotto()">' +
         (n === 1 ? 'Vedila nel Cruscotto' : 'Vedile nel Cruscotto') + '</button></span>' +
     '</div>'
@@ -18611,7 +18611,7 @@ function bloccoScadenze(blocco, colore, spiegazione) {
             '<div class="scad-nome">' + esc(r.controparte_nome || '—') + '</div>' +
             '<div class="scad-doc">' + esc(r.descrizione || 'Documento') + (r.data_scadenza ? ' · scadenza ' + esc(fmtDate(r.data_scadenza)) : '') + '</div>' +
             '<div class="scad-quando">Riga non disegnata del tutto (' + esc(eR && eR.message || eR) + '): aprila dal suo elenco.</div></div>' +
-            '<div class="scad-riga-imp">' + esc(fmtNumIt(safeNum(r.residuo) != null ? safeNum(r.residuo) : (safeNum(r.importo_totale) || 0))) + ' CHF</div></div>'
+            '<div class="scad-riga-imp">' + esc(fmtNumIt(safeNum(r.residuo) != null ? safeNum(r.residuo) : (safeNum(r.importo_totale) || 0))) + ' ' + esc(valutaRigaScadenza(r)) + '</div></div>'
         }
       }).join('')
     : '<div class="scad-vuoto">Nessuna scadenza in questo blocco. ' + esc(spiegazione) + '</div>'
@@ -18621,7 +18621,7 @@ function bloccoScadenze(blocco, colore, spiegazione) {
       '<span aria-hidden="true">' + blocco.icona + '</span>' +
       '<span class="scad-titolo">' + esc(blocco.titolo.toUpperCase()) + '</span>' +
       '<span class="scad-conta">' + esc(conta) + '</span>' +
-      (n ? '<span class="scad-somma">' + esc(fmtNumIt(blocco.somma)) + ' CHF</span>' : '') +
+      (n ? '<span class="scad-somma">' + esc(testoSommeValute(blocco.righe)) + '</span>' : '') +   // 104.7 — F8: per valuta
     '</div>' +
     '<div class="scad-corpo">' + corpo + '</div>' +
   '</div>'
@@ -18693,11 +18693,11 @@ function rigaScadenza(r, blocco) {
     '</div>' +
     '<div class="scad-riga-imp">' +
       esc(fmtNumIt(r._importoRata != null ? r._importoRata
-                   : (safeNum(r.residuo) != null ? safeNum(r.residuo) : (safeNum(r.importo_totale) || 0)))) + ' CHF' +
+                   : (safeNum(r.residuo) != null ? safeNum(r.residuo) : (safeNum(r.importo_totale) || 0)))) + ' ' + esc(valutaRigaScadenza(r)) +   // 104.7 — F8
       // Il residuo totale accanto alla rata: dice quanto resta in tutto, senza
       // che si debba sommare le rate a mente.
       (r._rata && r._residuoTotale != null && Math.abs(r._residuoTotale - r._importoRata) > 0.005
-        ? '<span class="scad-residuo-tot">residuo totale ' + esc(fmtNumIt(r._residuoTotale)) + ' CHF</span>'
+        ? '<span class="scad-residuo-tot">residuo totale ' + esc(fmtNumIt(r._residuoTotale)) + ' ' + esc(valutaRigaScadenza(r)) + '</span>'
         : '') +
     '</div>' +
     '<div class="scad-riga-azioni">' +
@@ -18786,10 +18786,55 @@ async function caricaECalcolaScadenze(force) {
   try { await loadSolleciti(force) } catch (eS95) {
     avvisi.push('Solleciti non letti (' + (eS95.message || eS95) + '): le fatture sollecitate compaiono come se non lo fossero.')
   }
+  // 104.7 (Fable F8) — la valuta di ogni documento: la vista v_conta_flussi non la porta, e le somme erano tutte «CHF».
+  try { await loadValuteScadenze(force) } catch (eV) {
+    avvisi.push('Valute non lette (' + (eV.message || eV) + '): un documento in EUR comparirebbe come se fosse in franchi.')
+  }
   var b = calcolaScadenze(righe, oggiISO(), giorniPreavviso())
   b.avvisi = avvisi
   scadenzeCache = b
   return b
+}
+
+// ── 104.7 (Fable F8) — le valute nelle Scadenze ─────────────────────────────
+// Prima ogni importo e ogni somma della pagina e della finestrella si scriveva «CHF», anche per una fattura in EUR:
+// 100 EUR + 540 CHF facevano «640.00 CHF». Adesso ogni riga ha la sua valuta e le somme sono separate per valuta.
+var valuteScadenze = null   // 'tabella:id' → 'CHF' | 'EUR' | …
+async function loadValuteScadenze(force) {
+  if (valuteScadenze && cacheOk('valuteScadenze') && !force) return valuteScadenze
+  await richiediAccesso('loadValuteScadenze')
+  var mappa = {}
+  var tabelle = ['tm_conta_fatture', 'tm_conta_fatture_acquisto', 'tm_conta_movimenti_propri']
+  for (var i = 0; i < tabelle.length; i++) {
+    var tab = tabelle[i]
+    var res = await leggiTutto(function () { return sb.from(tab).select('id, valuta').eq('azienda_id', currentAziendaId).order('id') })
+    if (res.error) throw res.error
+    ;(res.data || []).forEach(function (x) { if (x.valuta) mappa[tab + ':' + x.id] = String(x.valuta).toUpperCase() })
+  }
+  valuteScadenze = mappa
+  segnaCacheOk('valuteScadenze')
+  return valuteScadenze
+}
+function valutaRigaScadenza(r) {
+  return (valuteScadenze && r && valuteScadenze[r.tabella_origine + ':' + r.id_origine]) || 'CHF'
+}
+// La cifra che la riga mostra (la rata, o il residuo, o il totale): la stessa di rigaScadenza.
+function cifraRigaScadenza(r) {
+  return r._importoRata != null ? r._importoRata
+    : (safeNum(r.residuo) != null ? safeNum(r.residuo) : (safeNum(r.importo_totale) || 0))
+}
+// «540.00 CHF + 100.00 EUR»: una somma per valuta, CHF per primo.
+function testoSommeValute(righe, filtro) {
+  var per = {}, ordine = []
+  ;(righe || []).forEach(function (r) {
+    if (filtro && !filtro(r)) return
+    var v = valutaRigaScadenza(r)
+    if (per[v] == null) { per[v] = 0; ordine.push(v) }
+    per[v] += cifraRigaScadenza(r)
+  })
+  ordine.sort(function (a, b) { return a === 'CHF' ? -1 : b === 'CHF' ? 1 : a.localeCompare(b) })
+  if (!ordine.length) return '0.00 CHF'
+  return ordine.map(function (v) { return fmtNumIt(round2(per[v])) + ' ' + v }).join(' + ')
 }
 
 // Il numero rosso, scritto da un calcolo già fatto.
@@ -18833,7 +18878,12 @@ async function scadenzeLetteDaCapo() {
     // ancora una lettura mancante: nessun numero (sarebbe quello che poi nell'elenco non si ritrova), un «!» che dice di guardare
     scriviBadgeScadenze(b.avvisi.length ? '!' : contaScadenzeUrgenti(b))
     return b
-  } catch (_) { return null }   // non bloccante: il badge non deve fermare l'app
+  } catch (_) {
+    // 104.7 (Fable F3) — la lettura PRINCIPALE (flussi, pagamenti, note, stralci) non è riuscita: mai il numero vecchio
+    // in silenzio, il «!» che dice di aprire la pagina (lì l'errore si legge nel riquadro rosso).
+    scriviBadgeScadenze('!')
+    return null   // non bloccante: il badge non deve fermare l'app
+  }
 }
 async function refreshScadenzeCount() {
   var b = await scadenzeLetteDaCapo()
@@ -18879,10 +18929,12 @@ function mostraFinestraScadenze(b) {
   var nInc = b.incasso.righe.length - (b.incasso.attesa || 0)
   // 104.7 — le righe portano il NOME del blocco della pagina («Scaduto da pagare», «In scadenza», «Incasso non arrivato»):
   // prima diceva «fatture scadute» anche per una spesa della ditta, e nella pagina non si trovava una «fattura».
+  // 104.7 — F8: le somme separate per valuta («540.00 CHF + 100.00 EUR»), come nella pagina.
+  var nonInAttesa = function (r) { return !r._inAttesa }
   var righe = [
-    { icona: '🔴', n: b.scaduto.righe.length, somma: b.scaduto.somma, testo: testoRigaFinestra(b.scaduto.titolo, b.scaduto.righe.length) },
-    { icona: '🟠', n: b.inScadenza.righe.length, somma: b.inScadenza.somma, testo: testoRigaFinestra(b.inScadenza.titolo, b.inScadenza.righe.length) },
-    { icona: '🔵', n: nInc, somma: round2(b.incasso.somma - (b.incasso.sommaAttesa || 0)), testo: testoRigaFinestra(b.incasso.titolo, nInc) }
+    { icona: '🔴', n: b.scaduto.righe.length, somme: testoSommeValute(b.scaduto.righe), testo: testoRigaFinestra(b.scaduto.titolo, b.scaduto.righe.length) },
+    { icona: '🟠', n: b.inScadenza.righe.length, somme: testoSommeValute(b.inScadenza.righe), testo: testoRigaFinestra(b.inScadenza.titolo, b.inScadenza.righe.length) },
+    { icona: '🔵', n: nInc, somme: testoSommeValute(b.incasso.righe, nonInAttesa), testo: testoRigaFinestra(b.incasso.titolo, nInc) }
   ].filter(function (x) { return x.n > 0 })
 
   // 104.7 — una lettura non riuscita (anche dopo il secondo tentativo): nessun numero, si dice cosa manca.
@@ -18900,14 +18952,16 @@ function mostraFinestraScadenze(b) {
       return '<div class="scad-sommario-riga">' +
         '<span aria-hidden="true">' + x.icona + '</span>' +
         '<span class="scad-sommario-testo">' + esc(x.testo) + '</span>' +
-        '<span class="scad-sommario-imp">' + esc(fmtNumIt(x.somma)) + ' CHF</span>' +
+        '<span class="scad-sommario-imp">' + esc(x.somme) + '</span>' +
       '</div>'
     }).join(''))
   }
 
   var ov = el('scadenze-overlay')
   if (ov) ov.style.display = 'flex'
-  segnaScadenzeViste()      // segnata come vista appena compare, non alla chiusura
+  // segnata come vista appena compare, non alla chiusura. 104.7 (Fable F4) — quella SENZA numeri (una lettura mancante)
+  // non conta: alla prossima apertura, se tutto si legge, compare quella con i numeri.
+  if (!(b.avvisi && b.avvisi.length)) segnaScadenzeViste()
 }
 
 function etichettaBlocco(n, singolare, plurale) {
@@ -19118,18 +19172,21 @@ function validaImporto(v) {
 }
 
 function validaValuta(v) {
-  // 104.7 (controllo separato R1) — la valuta come si scrive sulle fatture: «Fr.», «SFr.», «CHF.», «€», «Euro».
-  var t = String(v || '').trim().toUpperCase().replace(/[\s.]/g, '')
-  if (t === 'CHF' || t === 'FR' || t === 'SFR' || t === 'FRANCHI' || t === 'FRANKEN' || t === 'FRANCS') return 'CHF'
-  if (t === 'EUR' || t === '€' || t === 'EURO') return 'EUR'
+  // 104.7 (controllo separato R1, Fable F2) — la valuta come si scrive sulle fatture: «Fr.», «SFr.», «CHF.»,
+  // «Schweizer Franken», «CHF (franchi)», «CHF/EUR» sono franchi; «€», «Euro» sono euro.
+  var t = String(v || '').trim().toUpperCase()
+  if (/CHF|SFR|FRANK|FRANC/.test(t) || /^FR\.?$/.test(t.replace(/\s/g, ''))) return 'CHF'
+  if (/EUR|€/.test(t)) return 'EUR'
   return null
 }
-// 104.7 — il nome di una valuta che la lettura non registra, per la frase: «$», «US$», «dollari» → USD.
-function nomeValutaFuori(v) {
-  var t = String(v || '').trim().toUpperCase().replace(/[\s.]/g, '')
-  if (t === '$' || t === 'US$' || t === 'USD' || t === 'DOLLARI' || t === 'DOLLAR' || t === 'DOLLARS') return 'USD'
-  if (t === '£' || t === 'GBP') return 'GBP'
-  return String(v || '').trim()
+// 104.7 — una valuta ESTERA riconosciuta (dollaro, sterlina, o un codice di 3 lettere diverso da CHF/EUR), per la frase.
+// null = valuta non capita: allora si fa come la 104.6 (importi scritti, «controlla la valuta»).
+function valutaEstera(v) {
+  var t = String(v || '').trim().toUpperCase()
+  if (/US\$|\$|USD|DOLLAR/.test(t)) return 'USD'
+  if (/£|GBP|STERLIN|POUND/.test(t)) return 'GBP'
+  var k = t.replace(/[\s.]/g, '')
+  return /^[A-Z]{3}$/.test(k) ? k : null
 }
 
 // Il conto deve esistere davvero nel piano dei conti: se l'AI inventa un codice,
@@ -19275,8 +19332,11 @@ async function applicaTestoLettura(testo) {
   // mostrava USD lo stesso (restava com'era). Adesso, con una valuta che la lettura non registra: valuta su CHF, importi
   // NON scritti (sono dollari, non franchi) e una frase sola che dice cosa fare. L'importo letto va nelle note.
   var notaValuta = null, valutaFuori = null
-  if (dati.valuta && !v.valuta) {
-    valutaFuori = nomeValutaFuori(dati.valuta)
+  if (dati.valuta && !v.valuta && !valutaEstera(dati.valuta)) {
+    // 104.7 (Fable F2) — valuta non capita: come prima, gli importi si scrivono; la valuta si controlla a mano.
+    scartati.push('la valuta «' + dati.valuta + '» non è stata capita: controlla il campo «Valuta» guardando la fattura')
+  } else if (dati.valuta && !v.valuta) {
+    valutaFuori = valutaEstera(dati.valuta)
     var impFuori = validaImporto(dati.importo)
     notaValuta = 'La fattura è in ' + valutaFuori + ': la lettura automatica registra solo CHF o EUR, perché non conosce il cambio. ' +
       'Ho messo la valuta su CHF e non ho scritto gli importi letti: in «Importo» vanno i franchi addebitati davvero ' +
@@ -19306,9 +19366,29 @@ async function applicaTestoLettura(testo) {
   // sulla fattura (una voce IVA con il suo importo). Senza, il codice resta vuoto: prima bastava un'aliquota «letta»
   // (spesso l'8.1 dell'esempio nella domanda all'AI) e si proponeva l'IVA svizzera su una fattura che non ne ha.
   // L'IVA LETTA sulla fattura (controllo separato R4): non quella che il programma divide da solo con le tasse legali.
-  var ivaScritta = (validaImporto(dati.iva_importo) || 0) > 0
-  var codIva = ivaScritta ? codiceIvaPerAliquota(dati.aliquota_iva) : null
-  if (!ivaScritta && !valutaFuori) noteIva.push('Sulla fattura non c\'è l\'importo dell\'IVA: il codice IVA resta vuoto.')
+  // 104.7 (Fable F1, F6) — l'aliquota stampata senza importo: su una fattura svizzera (CHF, aliquota svizzera, niente
+  // tasse legali) si propone il codice, IVA compresa nel totale, e lo si dice; altrimenti si dice di sceglierlo a mano.
+  // «IVA 0.00» con aliquota 0 (esente) propone il codice 0 %. Le fatture dall'estero senza IVA scritta restano vuote.
+  var ivaLetta = validaImporto(dati.iva_importo), aliqLetta = safeNum(dati.aliquota_iva)
+  var ivaScritta = (ivaLetta || 0) > 0
+  var codIva = null
+  if (valutaFuori) {
+    codIva = null
+  } else if (ivaScritta) {
+    codIva = codiceIvaPerAliquota(aliqLetta)
+  } else if (ivaLetta === 0 && aliqLetta === 0) {
+    codIva = codiceIvaPerAliquota(0)
+  } else if (aliqLetta > 0 && (v.valuta || 'CHF') === 'CHF' && v.tasse == null &&
+             ALIQUOTE_IVA_CH.some(function (a) { return Math.abs(a - aliqLetta) < 0.005 }) && codiceIvaPerAliquota(aliqLetta)) {
+    codIva = codiceIvaPerAliquota(aliqLetta)
+    noteIva.push('Sulla fattura c\'è l\'IVA ' + fmtNumIt(aliqLetta) + ' % senza il suo importo: proposto il codice ' + codIva.codice +
+      ' (IVA compresa nel totale). Controlla sulla fattura.')
+  } else if (aliqLetta > 0) {
+    noteIva.push('Sulla fattura c\'è un\'aliquota (' + fmtNumIt(aliqLetta) + ' %) ma non l\'importo dell\'IVA: scegli tu il codice IVA ' +
+      '(fattura dall\'estero senza IVA: lascialo vuoto).')
+  } else {
+    noteIva.push('Sulla fattura non c\'è l\'IVA: il codice IVA resta vuoto.')
+  }
 
   // 89·6 — conto, gruppo e cantiere sono PROPOSTE: niente si scrive da solo.
   var cantProp = cantiereDaNome(dati.cantiere_suggerito)
@@ -19341,8 +19421,10 @@ async function applicaTestoLettura(testo) {
   if (v.scadenza)  setVal('a-scadenza', v.scadenza)
   if (valutaFuori) {
     // 104.7 — valuta che non si registra: CHF nel campo; gli importi letti (in un'altra valuta) NON si scrivono.
-    // Quello che c'è già nei campi resta (controllo separato R6: i franchi scritti a mano non si perdono rileggendo).
+    // L'importo già nel campo resta (controllo separato R6: i franchi scritti a mano non si perdono rileggendo);
+    // imponibile, IVA e tasse si svuotano (Fable F5): vengono da una lettura, e senza codice IVA non vogliono dire niente.
     setVal('a-valuta', 'CHF')
+    setVal('a-imponibile', ''); setVal('a-iva', ''); setVal('a-tasse-legali', '')
   } else {
     if (v.importo != null)    setVal('a-importo', v.importo)
     if (v.valuta)             setVal('a-valuta', v.valuta)
