@@ -7473,6 +7473,8 @@ async function apriVersione(idVersione) {
     // La polizza non c'entra (e il suo contenitore ha un id che c'è già nella pagina).
     var q = el('versione-foglio').querySelector('#fatture-qrpage')
     if (q && q.parentNode) q.parentNode.removeChild(q)
+    var q2v = el('versione-foglio').querySelector('#fatture-qrpage2')   // 104.8 C
+    if (q2v && q2v.parentNode) q2v.parentNode.removeChild(q2v)
     el('versione-overlay').style.display = 'flex'
     registraAperturaModale('versione-overlay')
   } catch (e) {
@@ -7690,6 +7692,7 @@ async function newFattura(tipo) {
   impostaTerminiFattura(giorniPropostiFattura(), null, true)
   aggiornaNotaTermine()
   renderRigheEditor()
+  riempiScontoFrase()   // 104.8 C
 }
 
 async function editFattura(id, correzione) {
@@ -7807,6 +7810,7 @@ async function editFattura(id, correzione) {
     populateEditorIban(f.iban || null)
     applyIvaModeEditor()
     renderRigheEditor()
+    riempiScontoFrase()   // 104.8 C
   } catch (e) {
     showFattureBanner('fatture-list-banner', 'err', 'Apertura bozza: ' + friendlyFatturaError(e))
   }
@@ -7973,6 +7977,108 @@ async function addRigaTesto() {
   fatturaRighe.push({ descrizione: '', quantita: '', prezzo_unitario: '', codice_iva_id: '', unita: '', tipo_riga: 'testo', sconto_pct: '' })
   renderRigheEditor()
 }
+
+// ── 104.8 C — LA FRASE PRONTA DELLO SCONTO (Umberto, 3.12.2026: testo esatto) ──────────────────────────
+// Due caselle, «Sconto» e «Importo scontato»: se ne scrive una, l'altra si calcola (importo scontato = saldo − sconto).
+// Il saldo è il totale della fattura nell'editor (non si scrive). I giorni si cambiano (di base 3).
+// «➕ Metti la frase nella fattura» scrive la frase in una riga di solo testo (la cambia se c'è già una frase dello sconto).
+// Dalla frase vengono: il tasto «✂️ Chiudi con lo sconto di cassa» (104.4) e il secondo QR della fattura emessa (104.8).
+var scontoFraseFonte = 'sconto'   // la casella scritta per ultima: quando il totale cambia, resta lei e l'altra si rifà
+function fraseProntaSconto(giorni, sconto, scontato, saldo) {
+  return 'In caso di pagamento entro ' + giorni + ' giorni dalla data di emissione della fattura è previsto uno sconto di CHF ' + fmtNumIt(sconto) +
+    ": l'importo da pagare è quindi di CHF " + fmtNumIt(scontato) + '. Dopo questo termine è dovuto il saldo intero di CHF ' + fmtNumIt(saldo) + '.'
+}
+function totaleEditorFattura() { return round2(safeNum(cambioTotaleFattura) || 0) }
+function giorniFraseSconto() {
+  var t = getVal('f-sc-giorni')
+  return (/^\d{1,3}$/.test(t) && Number(t) >= 1 && Number(t) <= 365) ? Number(t) : null
+}
+function onScontoFraseInput(quale) {
+  scontoFraseFonte = quale
+  var saldo = totaleEditorFattura()
+  var v = safeNum(getVal(quale === 'sconto' ? 'f-sc-sconto' : 'f-sc-scontato'))
+  setVal(quale === 'sconto' ? 'f-sc-scontato' : 'f-sc-sconto', (v != null && v > 0 && saldo > 0 && v < saldo) ? fmtNumIt(round2(saldo - v)) : '')
+  aggiornaFraseSconto()
+}
+// Il totale della fattura è cambiato: la casella scritta per ultima resta, l'altra si rifà.
+function onScontoFraseTotale() {
+  if (!el('f-sc-sconto')) return
+  if (getVal(scontoFraseFonte === 'sconto' ? 'f-sc-sconto' : 'f-sc-scontato') === '') { aggiornaFraseSconto(); return }
+  onScontoFraseInput(scontoFraseFonte)
+}
+// I dati delle caselle: { vuoto } | { errore } | { giorni, sconto, scontato, saldo, frase, avviso }
+function datiFraseSconto() {
+  var tS = getVal('f-sc-sconto'), tT = getVal('f-sc-scontato')
+  if (tS === '' && tT === '') return { vuoto: true }
+  var valuta = String(getVal('f-fat-valuta') || 'CHF').toUpperCase()
+  var saldo = totaleEditorFattura(), giorni = giorniFraseSconto()
+  if (valuta !== 'CHF') return { errore: 'La frase pronta è in CHF: per una fattura in ' + valuta + ' lo sconto si scrive a mano, e il secondo QR non si fa.' }
+  if (!(saldo > 0)) return { errore: 'Prima le righe: il totale della fattura è zero.' }
+  if (giorni == null) return { errore: 'I giorni devono essere un numero intero da 1 a 365.' }
+  var quale = scontoFraseFonte === 'scontato' && tT !== '' ? 'scontato' : (tS !== '' ? 'sconto' : 'scontato')
+  var v = safeNum(quale === 'sconto' ? tS : tT)
+  if (!(v > 0) || !(v < saldo)) {
+    return { errore: (quale === 'sconto' ? 'Lo sconto' : 'L\'importo scontato') + ' dev\'essere un numero più grande di zero e più piccolo del totale della fattura (CHF ' + fmtNumIt(saldo) + ').' }
+  }
+  var sconto = quale === 'sconto' ? round2(v) : round2(saldo - v)
+  var scontato = round2(saldo - sconto)
+  var avviso = sconto > round2(saldo * SOGLIA_SCONTO_TESTO) + 0.005
+    ? 'Lo sconto (CHF ' + fmtNumIt(sconto) + ') è più del 10 % del totale (CHF ' + fmtNumIt(saldo) + '): controlla la cifra.' : ''
+  return { giorni: giorni, sconto: sconto, scontato: scontato, saldo: saldo, frase: fraseProntaSconto(giorni, sconto, scontato, saldo), avviso: avviso }
+}
+// La frase dello sconto che è già nella fattura (righe di testo, poi note) e se torna ancora con il totale.
+function fraseScontoNellEditor() {
+  var x = frasePerQrSconto({ note: getVal('f-fat-note') }, fatturaRighe)
+  if (!x) return null
+  var saldo = totaleEditorFattura(), n = numeriFraseSconto(x.testo)
+  var cent = function (v) { return Math.round(v * 100) }
+  x.vecchia = (n.saldo != null && cent(n.saldo) !== cent(saldo)) ||
+              (n.scontato != null && x.sconto > 0 && cent(n.scontato) !== cent(round2(saldo - x.sconto)))
+  x.saldoScritto = n.saldo
+  return x
+}
+function aggiornaFraseSconto() {
+  if (!el('f-sc-anteprima')) return
+  var d = datiFraseSconto(), c = fraseScontoNellEditor(), h = ''
+  if (c && c.vecchia) {
+    h += '<div class="nota-cruscotto avviso"><span aria-hidden="true">⚠️</span><span>La frase dello sconto nella fattura ' +
+      (c.saldoScritto != null ? 'dice saldo CHF ' + esc(fmtNumIt(c.saldoScritto)) : 'non torna più') + ', ma il totale adesso è CHF ' + esc(fmtNumIt(totaleEditorFattura())) +
+      ': premi «➕ Metti la frase nella fattura» per rifarla. Così com\'è, il secondo QR non si stampa.</span></div>'
+  } else if (c && d.vuoto) {
+    h += '<div>✅ Nella fattura c\'è già la frase dello sconto (CHF ' + esc(fmtNumIt(c.sconto || 0)) + ' entro ' + esc(String(c.giorni)) + ' giorni).</div>'
+  }
+  if (d.errore) h += '<div class="cambio-nota err">❌ ' + esc(d.errore) + '</div>'
+  else if (!d.vuoto) {
+    h += '<div style="margin-bottom:6px">' + (c ? 'Prende il posto della frase che c\'è già. ' : '') + 'Frase che va nella fattura:</div><div class="frase">' + esc(d.frase) + '</div>' +
+      (d.avviso ? '<div class="cambio-nota avviso" style="margin-top:8px">⚠️ ' + esc(d.avviso) + '</div>' : '')
+  }
+  html('f-sc-anteprima', h)
+}
+function mettiFraseSconto() {
+  var d = datiFraseSconto()
+  if (d.vuoto) { html('f-sc-anteprima', '<div class="cambio-nota err">❌ Scrivi lo sconto oppure l\'importo scontato: l\'altro si calcola.</div>'); return }
+  if (d.errore) { aggiornaFraseSconto(); return }
+  var i = -1
+  fatturaRighe.forEach(function (r, k) { if (i === -1 && r && r.tipo_riga === 'testo' && scontoDaTesto(r.descrizione)) i = k })
+  if (i >= 0) fatturaRighe[i].descrizione = d.frase
+  else fatturaRighe.push({ descrizione: d.frase, quantita: '', prezzo_unitario: '', codice_iva_id: '', unita: '', tipo_riga: 'testo', sconto_pct: '' })
+  renderRigheEditor()
+  aggiornaFraseSconto()
+  html('f-sc-anteprima', '<div class="cambio-nota ok">✅ Frase ' + (i >= 0 ? 'cambiata nella riga di testo che c\'era' : 'messa nella fattura, come riga di testo in fondo alle righe') +
+    '. Si salva con «💾 Salva bozza». Sulla fattura emessa: QR del saldo intero (CHF ' + esc(fmtNumIt(d.saldo)) + ') in fondo, QR dell\'importo scontato (CHF ' +
+    esc(fmtNumIt(d.scontato)) + ') sulla pagina dopo.</div>' + el('f-sc-anteprima').innerHTML)
+}
+// All'apertura della modifica: le caselle si riempiono dalla frase che c'è (o si svuotano).
+function riempiScontoFrase() {
+  if (!el('f-sc-sconto')) return
+  var c = fraseScontoNellEditor()
+  scontoFraseFonte = 'sconto'
+  setVal('f-sc-giorni', c ? c.giorni : 3)
+  setVal('f-sc-sconto', c && c.sconto > 0 ? fmtNumIt(c.sconto) : '')
+  setVal('f-sc-scontato', '')
+  if (c && c.sconto > 0) onScontoFraseInput('sconto')
+  else aggiornaFraseSconto()
+}
 function spostaRiga(i, d) {
   var j = i + d
   if (j < 0 || j >= fatturaRighe.length) return
@@ -8111,6 +8217,7 @@ function recalcFatturaTotals() {
   if (el('fatture-tot-totale'))     el('fatture-tot-totale').textContent = fmtNum2(t.totale)
   updateNcRefInfo()
   cambioTotaleFattura = t.totale; onCambioImporto('v')   // 104.8 — i franchi seguono il totale
+  onScontoFraseTotale()   // 104.8 C — e anche la frase dello sconto
   return { imponibile: t.imponibile, iva: t.iva, totale: t.totale, arrotondamento: t.arrotondamento, subtotale: t.subtotale,
            scontoDoc: t.scontoDoc, scontoDocTipo: t.scontoDocTipo, scontoDocValore: t.scontoDocValore }
 }
@@ -10384,7 +10491,10 @@ function renderFatturaPrint(f, righe, rifInfo) {
       // ancora vuoto stamperebbe una pagina bianca in coda alla fattura, e non
       // se ne accorgerebbe nessuno prima di aver spedito.
       '<div id="fatture-qrpage"></div>' +
-    '</div>'
+    '</div>' +
+    // 104.8 C — il secondo QR (importo scontato) ha un foglio suo, DOPO la fattura: fuori da .inv, che con il QR
+    // in fondo è alta un foglio esatto e nasconde quello che sborda.
+    '<div id="fatture-qrpage2"></div>'
   )
   return contiStampaTornano(f, ivaOn)   // 104 — chi fa il PDF lo guarda
 }
@@ -10897,6 +11007,14 @@ async function preparaPagamentoPrimaDiStampare() {
   if (!f) return true
   var fatto = false
   try { fatto = await preparaPolizzaPerStampa(f.id) } catch (e) { console.warn('Sezione pagamento in stampa:', e.message || e) }
+  // 104.8 C — il primo QR c'è, ma la frase dello sconto chiede un secondo QR che non si può fare: si dice, e si chiede.
+  if (fatto && !polizzaDi(f.id) && typeof QRF !== 'undefined') {
+    var stF = await statoQrCompleto(f, righeDetailCorrenti)
+    if (stF.sconto && stF.sconto.previsto && !stF.sconto.stampa) {
+      return window.confirm(fraseQr2NonStampato(stF.sconto) + '\n\nStampo la fattura con il solo QR del saldo intero?')
+    }
+    return true
+  }
   if (fatto || polizzaDi(f.id) || typeof QRF === 'undefined') return true
   var st = await statoQrCompleto(f, righeDetailCorrenti)
   if (!st.previsto || st.stampa) return true
@@ -22314,6 +22432,7 @@ async function generaPdfFattura(idFattura, lib) {
   foglio.innerHTML = contenuto
   // Il posto della polizza resta fuori: la polizza, se c'è, è già nel pacchetto.
   var qr = foglio.querySelector('#fatture-qrpage'); if (qr) qr.parentNode.removeChild(qr)
+  var qr2 = foglio.querySelector('#fatture-qrpage2'); if (qr2) qr2.parentNode.removeChild(qr2)   // 104.8 C
   document.body.appendChild(foglio)
   try {
     var tela = await lib.html2canvas(foglio, { scale: 2, useCORS: true, backgroundColor: '#ffffff', logging: false })
@@ -26690,8 +26809,10 @@ function pixelDaSvg(svg, pxMm) {
 function confrontaQrRiletto(testoLetto, st, f) {
   var fuori = []
   var p = QRF.leggiPayload(testoLetto)
-  var cent = Math.round(Number(p.Amt) * 100), centFatt = Math.round((safeNum(f.totale) || 0) * 100)
-  if (!(cent === centFatt)) fuori.push('importo letto nel QR ' + (p.Amt || '(vuoto)') + ', totale della fattura ' + fmtNum2(safeNum(f.totale)))
+  // 104.8 C — l'importo atteso è quello del QR (il totale per il primo, l'importo scontato per il secondo)
+  var atteso = st.dati.importo
+  var cent = Math.round(Number(p.Amt) * 100), centFatt = Math.round((safeNum(atteso) || 0) * 100)
+  if (!(cent === centFatt)) fuori.push('importo letto nel QR ' + (p.Amt || '(vuoto)') + ', ' + (st.secondo ? 'importo scontato ' : 'totale della fattura ') + fmtNum2(safeNum(atteso)))
   if (p.IBAN !== st.iban || !st.conto || ibanNudo(st.conto.iban) !== p.IBAN) fuori.push('conto letto nel QR ' + ibanLeggibile(p.IBAN) + ', conto scelto ' + ibanLeggibile(st.conto ? st.conto.iban : st.iban))
   if (p.Ccy !== String(f.valuta || 'CHF').toUpperCase()) fuori.push('valuta letta ' + p.Ccy + ', fattura in ' + (f.valuta || 'CHF'))
   if (p['RmtInf.Ref'] !== st.dati.riferimento) fuori.push('riferimento letto ' + p['RmtInf.Ref'] + ', atteso ' + st.dati.riferimento)
@@ -26710,7 +26831,7 @@ async function rileggiQrFattura(st, f) {
     var fuori = confrontaQrRiletto(letto.testo, st, f)
     esito = fuori.length
       ? { ok: false, testo: 'il QR riletto non torna: ' + fuori.join('; ') + '.' }
-      : { ok: true, testo: 'riletto ' + come + ': importo ' + fmtNum2(safeNum(f.totale)) + ' ' + (f.valuta || 'CHF') + ' al centesimo, conto ' + ibanLeggibile(st.iban) + ', riferimento ' + QRF.aGruppi(st.dati.riferimento) + '.' }
+      : { ok: true, testo: 'riletto ' + come + ': importo ' + fmtNum2(safeNum(st.dati.importo)) + ' ' + (f.valuta || 'CHF') + ' al centesimo, conto ' + ibanLeggibile(st.iban) + ', riferimento ' + QRF.aGruppi(st.dati.riferimento) + '.' }
   } catch (e) {
     esito = { ok: false, testo: 'il QR fatto non si rilegge (' + (e.message || e) + ').' }
   }
@@ -26725,7 +26846,100 @@ async function statoQrCompleto(f, righe) {
   st.controlli.splice(2, 0, { n: 3, nome: 'QR riletto', ok: r.ok, testo: r.testo })
   if (!r.ok) st.rossi.push('QR riletto: ' + r.testo)
   st.stampa = !st.rossi.length
+  // 104.8 C — il secondo QR (importo scontato), se la fattura ha la frase dello sconto
+  var q2 = statoQrSconto(f, righe, st)
+  if (q2.previsto && q2.payload && q2.q) {
+    q2.riletto = await rileggiQrFattura(q2, f)
+    if (!q2.riletto.ok) q2.rossi.push('QR riletto: ' + q2.riletto.testo)
+  }
+  q2.stampa = !!(q2.previsto && !q2.rossi.length && q2.svg)
+  st.sconto = q2
   return st
+}
+
+// ── 104.8 C — IL SECONDO QR: L'IMPORTO SCONTATO (Umberto, 3–7.12.2026) ─────────
+// Se la fattura ha la frase dello sconto («entro N giorni … sconto di CHF X», di solito la frase pronta
+// fatta con «➕ Metti la frase nella fattura»), si stampa un secondo QR con l'importo scontato
+// (totale − sconto) sulla pagina DOPO quella del primo: una sola sezione pagamento per pagina (regole SIX).
+// Sopra, grande, la frase «Solo in caso di pagamento entro N giorni …»; la stessa frase va nelle
+// «Informazioni supplementari» del QR, così si legge anche nell'app della banca.
+// Stesso conto e stesso riferimento RF del primo: se il cliente paga tutti e due, i due incassi vanno sulla stessa
+// fattura e la scheda dice «⚠️ Pagato in eccesso».
+// Il secondo QR non si fa se: il primo non si stampa, la fattura non è in CHF, manca la cifra dello sconto,
+// lo sconto non è più piccolo del totale, o la frase dice importi che non tornano più con il totale di adesso.
+function notaQrSconto(giorni) {
+  return 'Solo in caso di pagamento entro ' + giorni + ' giorni dalla data della fattura, come indicato in fattura'
+}
+// Le cifre che la frase pronta dice (importo scontato e saldo), per controllarle con il totale di adesso.
+function numeriFraseSconto(testo) {
+  var t = String(testo || '').replace(/\s+/g, ' ')
+  var mS = t.match(/importo da pagare è quindi di CHF ?([0-9][0-9'’.,]*)/i)
+  var mT = t.match(/saldo intero di CHF ?([0-9][0-9'’.,]*)/i)
+  return { scontato: mS ? importoDaTestoCHF(mS[1]) : null, saldo: mT ? importoDaTestoCHF(mT[1]) : null }
+}
+// La frase dello sconto della fattura (prima riga di solo testo che la dice, se no le note), con il suo testo.
+function frasePerQrSconto(f, righe) {
+  var trovato = null
+  ;(righe || []).forEach(function (r) {
+    if (trovato || !r || r.tipo_riga !== 'testo') return
+    var s = scontoDaTesto(r.descrizione)
+    if (s) trovato = { giorni: s.giorni, sconto: s.importo, testo: r.descrizione }
+  })
+  if (!trovato && f && f.note) { var sn = scontoDaTesto(f.note); if (sn) trovato = { giorni: sn.giorni, sconto: sn.importo, testo: f.note } }
+  return trovato
+}
+function statoQrSconto(f, righe, st) {
+  var x = frasePerQrSconto(f, righe)
+  if (!x || !st || !st.previsto) return { previsto: false, rossi: [] }
+  var tot = round2(safeNum(f.totale) || 0)
+  var q2 = { previsto: true, secondo: true, giorni: x.giorni, nota: notaQrSconto(x.giorni), saldo: tot, rossi: [],
+             entro: f.data_emissione ? addDays(f.data_emissione, x.giorni) : null }
+  var valuta = String(f.valuta || 'CHF').toUpperCase()
+  if (valuta !== 'CHF') { q2.rossi.push('la fattura è in ' + valuta + ' e lo sconto è scritto in CHF: il secondo QR si fa solo per le fatture in CHF.'); return q2 }
+  if (!(x.sconto > 0)) { q2.rossi.push('nella frase dello sconto manca la cifra («sconto di CHF …»).'); return q2 }
+  if (!(x.sconto < tot)) { q2.rossi.push('lo sconto (CHF ' + fmtNumIt(x.sconto) + ') non è più piccolo del totale (CHF ' + fmtNumIt(tot) + ').'); return q2 }
+  q2.sconto = x.sconto
+  q2.scontato = round2(tot - x.sconto)
+  var n = numeriFraseSconto(x.testo)
+  if (n.scontato != null && Math.round(n.scontato * 100) !== Math.round(q2.scontato * 100)) {
+    q2.rossi.push('la frase dice «importo da pagare CHF ' + fmtNumIt(n.scontato) + '», ma totale ' + fmtNumIt(tot) + ' − sconto ' + fmtNumIt(x.sconto) +
+      ' fa ' + fmtNumIt(q2.scontato) + ': la fattura è cambiata dopo la frase. Rifai la frase con «➕ Metti la frase nella fattura».')
+  }
+  if (n.saldo != null && Math.round(n.saldo * 100) !== Math.round(tot * 100)) {
+    q2.rossi.push('la frase dice «saldo intero di CHF ' + fmtNumIt(n.saldo) + '», ma il totale della fattura è CHF ' + fmtNumIt(tot) +
+      '. Rifai la frase con «➕ Metti la frase nella fattura».')
+  }
+  if (!st.stampa) q2.rossi.push('il primo QR (saldo intero) non si stampa: senza il primo, nemmeno il secondo.')
+  if (q2.rossi.length || !st.dati) return q2
+  var msg = QRF.pulisciTesto('Fattura ' + f.numero + '. ' + q2.nota)
+  if (msg.length > 140) msg = QRF.pulisciTesto(q2.nota)
+  q2.dati = Object.assign({}, st.dati, { importo: q2.scontato, messaggio: msg })
+  q2.iban = st.iban
+  q2.conto = st.conto
+  q2.payload = QRF.payloadQr(q2.dati)
+  var errSix = QRF.controllaPayloadSix(q2.payload)
+  if (errSix.length) { q2.rossi.push('Regole SIX: ' + errSix.join('; ') + '.'); return q2 }
+  try {
+    q2.q = QRF.codifica(QRF.utf8(q2.payload))
+    q2.svgQr = QRF.svgQrSolo(q2.q, true)
+    q2.svg = QRF.svgSezione(q2.dati, QRF.gruppoQr(q2.q))
+  } catch (eQ) { q2.rossi.push('QR non fatto: ' + eQ.message + '.') }
+  return q2
+}
+function fraseQr2NonStampato(q2) {
+  return 'Il secondo QR (importo scontato) NON si stampa: ' + q2.rossi.join(' ') + ' Il primo QR (saldo intero) si stampa lo stesso.'
+}
+// La pagina del secondo QR: la frase grande subito sopra la sezione pagamento, la sezione in fondo al foglio.
+function paginaQrScontoHtml(f, q2) {
+  return '<div class="inv-qrpage2">' +
+    '<div class="inv-qr2-testa">' +
+      '<div class="inv-qr2-nota">' + esc(q2.nota) + '</div>' +
+      '<div class="inv-qr2-righe">Fattura n. ' + esc(f.numero) + (f.data_emissione ? ' del ' + esc(fmtDate(f.data_emissione)) : '') +
+        ': importo scontato <strong>CHF ' + esc(fmtNumIt(q2.scontato)) + '</strong>' + (q2.entro ? ', da pagare entro il ' + esc(fmtDate(q2.entro)) : '') + '. ' +
+        'Dopo questo termine è dovuto il saldo intero di CHF ' + esc(fmtNumIt(q2.saldo)) + ': si paga con il QR della pagina prima.</div>' +
+    '</div>' +
+    q2.svg +
+  '</div>'
 }
 // La frase unica del «perche' niente QR», uguale a schermo e alla stampa.
 function fraseQrNonStampato(st) {
@@ -26767,9 +26981,27 @@ async function disegnaBoxQrApp(f) {
              ? '<div class="fase-banner ok"><span class="icon" aria-hidden="true">✅</span><div class="msg">I 4 controlli sono a posto: la sezione pagamento con il QR si stampa in fondo alla fattura.</div></div>'
              : '<div class="fase-banner err"><span class="icon" aria-hidden="true">❌</span><div class="msg">' + esc(fraseQrNonStampato(st)) + '</div></div>') +
       (st.svg ? '<div class="form-label" style="margin:10px 0 6px">Anteprima della sezione pagamento (in stampa: 210 × 105 mm)</div>' +
-                '<div class="qrapp-anteprima' + (st.stampa ? '' : ' qrapp-anteprima-no') + '">' + st.svg + '</div>' : '')
+                '<div class="qrapp-anteprima' + (st.stampa ? '' : ' qrapp-anteprima-no') + '">' + st.svg + '</div>' : '') +
+      (pol ? '' : boxQrScontoHtml(f, st.sconto))
   }
   html('fatture-qrapp', '<div class="card"><div class="card-title">🏦 QR di pagamento (fatto dall’app)</div>' + corpo + '</div>')
+}
+
+// 104.8 C — nel riquadro: il secondo QR (importo scontato), con il suo esito.
+function boxQrScontoHtml(f, q2) {
+  if (!q2 || !q2.previsto) {
+    return '<div class="qrapp-sconto-no">✂️ Secondo QR (importo scontato): nessuno. Si fa quando la fattura ha la frase dello sconto ' +
+      '(«➕ Metti la frase nella fattura», nella modifica della fattura).</div>'
+  }
+  return '<div class="qrapp-sconto">' +
+    '<div class="qrapp-sconto-titolo">✂️ Secondo QR: importo scontato' + (q2.scontato != null ? ' <span class="qrapp-importo-2">CHF ' + esc(fmtNumIt(q2.scontato)) + '</span>' : '') + '</div>' +
+    (q2.stampa
+      ? '<div class="fase-banner ok"><span class="icon" aria-hidden="true">✅</span><div class="msg">Si stampa sulla pagina dopo il primo QR, con sopra in grande: «' + esc(q2.nota) + '». ' +
+          'Sconto CHF ' + esc(fmtNumIt(q2.sconto)) + ' su CHF ' + esc(fmtNumIt(q2.saldo)) + '. ' + esc(q2.riletto ? 'QR ' + q2.riletto.testo : '') + '</div></div>' +
+        '<div class="form-label" style="margin:10px 0 6px">Anteprima della pagina del secondo QR</div>' +
+        '<div class="qrapp-anteprima qrapp-anteprima-2"><div class="qrapp-nota-2">' + esc(q2.nota) + '</div>' + q2.svg + '</div>'
+      : '<div class="fase-banner err"><span class="icon" aria-hidden="true">❌</span><div class="msg">' + esc(fraseQr2NonStampato(q2)) + '</div></div>') +
+  '</div>'
 }
 
 // La sezione dell'app nel foglio di stampa. Torna true se c'e'.
@@ -26785,6 +27017,8 @@ async function preparaQrAppPerStampa(posto, idFattura) {
     return false
   }
   posto.innerHTML = '<div class="inv-qrpage inv-qrapp">' + st.svg + '</div>'
+  var posto2 = el('fatture-qrpage2')   // 104.8 C — il secondo QR, sulla pagina dopo
+  if (posto2) posto2.innerHTML = (st.sconto && st.sconto.stampa) ? paginaQrScontoHtml(f, st.sconto) : ''
   collocaSezionePagamento()
   return true
 }
@@ -27356,6 +27590,7 @@ async function preparaPolizzaPerStampa(idFattura) {
   var posto = el('fatture-qrpage')
   if (!posto) return false
   azzeraPaginaFattura()
+  var posto2 = el('fatture-qrpage2'); if (posto2) posto2.innerHTML = ''   // 104.8 C — lo rimette solo il QR dell'app
   var p = polizzaDi(idFattura)
   // 104.8 — senza la polizza della banca: la sezione pagamento fatta dall'app, se i 4 controlli sono verdi.
   if (!p) {

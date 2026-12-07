@@ -1689,6 +1689,35 @@
           </div>
         </div>
 
+        <!-- 104.8 C — la frase pronta dello sconto per pagamento rapido (testo di Umberto) e il secondo QR -->
+        <div class="card" id="f-sconto-frase-card">
+          <div class="card-title">✂️ Sconto per pagamento rapido <span class="dim">(facoltativo)</span></div>
+          <div class="form-hint" style="margin-bottom:12px">
+            Scrivi lo <strong>sconto</strong> oppure l&rsquo;<strong>importo scontato</strong>: l&rsquo;altro si calcola dal totale della fattura.
+            Poi premi &laquo;➕ Metti la frase nella fattura&raquo;: la frase diventa una riga di testo, e sulla fattura emessa
+            si stampa un secondo QR con l&rsquo;importo scontato, sulla pagina dopo.
+          </div>
+          <div class="sconto-frase-campi">
+            <div class="form-group">
+              <label for="f-sc-giorni" class="form-label">Entro quanti giorni</label>
+              <input type="text" inputmode="numeric" id="f-sc-giorni" class="form-input" value="3" maxlength="3"
+                     onfocus="this.select()" oninput="aggiornaFraseSconto()" />
+            </div>
+            <div class="form-group">
+              <label for="f-sc-sconto" class="form-label">Sconto <span class="dim">(CHF)</span></label>
+              <input type="text" inputmode="decimal" id="f-sc-sconto" class="form-input" placeholder="es. 129.00"
+                     onfocus="this.select()" oninput="onScontoFraseInput('sconto')" />
+            </div>
+            <div class="form-group">
+              <label for="f-sc-scontato" class="form-label">Importo scontato <span class="dim">(CHF)</span></label>
+              <input type="text" inputmode="decimal" id="f-sc-scontato" class="form-input" placeholder="es. 2'000.00"
+                     onfocus="this.select()" oninput="onScontoFraseInput('scontato')" />
+            </div>
+          </div>
+          <div id="f-sc-anteprima" class="sconto-frase-anteprima" role="status" aria-live="polite"></div>
+          <button type="button" class="btn-secondary" id="f-sc-metti" onclick="mettiFraseSconto()">➕ Metti la frase nella fattura</button>
+        </div>
+
         <div class="card" id="fatture-iban-card">
           <div class="card-title">🏦 IBAN per l'incasso</div>
           <div class="form-group">
