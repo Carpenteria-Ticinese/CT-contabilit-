@@ -1837,6 +1837,16 @@ tr.riga-trovata { outline: 3px solid var(--primary); outline-offset: -3px; }
     z-index: 2;
   }
   body.polizza-a-parte #fatture-print .inv-qrimg { left: 0; bottom: 0; }
+  /* 104.8 — la sezione pagamento fatta dall'app (SVG): stesse misure e stesso posto della polizza. */
+  #fatture-print .inv-qrsvg {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    display: block;
+    width: 210mm;
+    height: 105mm;
+    background: #fff;
+  }
 
   #fatture-print .inv-qrimg {
     position: absolute;
@@ -3807,3 +3817,21 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 /* 104.6 — esito del salvataggio di «Spese della ditta» sotto il campo dell'allegato, vicino al tasto */
 .esito-salvataggio { margin: 8px 0 16px; font-size: 15px; }
 .esito-salvataggio .esito-riga + .esito-riga { margin-top: 10px; }
+
+/* ── 104.8 — Il QR di pagamento fatto dall'app ───────────────────────────── */
+@media screen {
+  /* Nella fattura a schermo la sezione si vede sotto il documento, larga quanto il foglio. */
+  #fatture-print .inv-qrapp { margin-top: 18px; }
+  #fatture-print .inv-qrapp .inv-qrsvg { display: block; width: 100%; max-width: 210mm; height: auto; border: 1px dashed #bbb; }
+}
+.qrapp-conto { font-size: 18px; margin: 4px 0 10px; }
+.qrapp-cifre { font-size: 26px; font-weight: 800; letter-spacing: .04em; margin-left: 8px; }
+.qrapp-importo { font-size: 22px; font-weight: 800; margin-top: 4px; }
+.qrapp-controlli { list-style: none; padding: 0; margin: 6px 0 10px; font-size: 15px; line-height: 1.5; }
+.qrapp-controlli li { padding: 4px 0; }
+.qrapp-controlli li.qr-ko { color: var(--err); }
+.qrapp-motivo { font-size: 15px; }
+.qrapp-anteprima { background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 6px; max-width: 900px; }
+.qrapp-anteprima svg { display: block; width: 100%; height: auto; }
+.qrapp-anteprima-no { opacity: .45; }
+.stampa-100 { margin-top: 10px; font-size: 15px; color: var(--text); }

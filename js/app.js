@@ -9857,6 +9857,7 @@ async function viewFattura(id) {
   html('fatture-mail', '')   // 104.4
   html('fatture-stato-vendita', '')   // 103
   html('fatture-conto-schermo', '')   // 104
+  html('fatture-qrapp', '')   // 104.8
   try {
     const { data: f, error } = await sb.from('tm_conta_fatture').select('*').eq('id', id).eq('azienda_id', currentAziendaId).single()
     if (error) throw error
@@ -9977,6 +9978,11 @@ async function viewFattura(id) {
     // FASE 22 — la polizza QR della banca: il riquadro per caricarla e la
     // pagina in coda al foglio di stampa.
     await disegnaBoxPolizza(f.id)
+    // 104.8 — il QR fatto dall'app: i 4 controlli e l'anteprima, sopra la polizza della banca (riserva).
+    try { await disegnaBoxQrApp(f) } catch (eQr) {
+      html('fatture-qrapp', '<div class="card"><div class="card-title">🏦 QR di pagamento</div><div class="fase-banner err"><span class="icon" aria-hidden="true">❌</span><div class="msg">' +
+        'Controlli del QR non fatti (' + esc(eQr.message || eQr) + '): la fattura si stampa senza QR.</div></div></div>')
+    }
     await preparaPolizzaPerStampa(f.id)
     // FASE 58 — contratto e acconti, solo a schermo (div no-print, fuori
     // da fatture-print). Se la fattura non copre una rata, niente riquadro.
@@ -10059,6 +10065,12 @@ function contiStampaTornano(f, ivaOn) {
   var somma = round2((safeNum(f.totale_imponibile) || 0) + (ivaOn ? (safeNum(f.totale_iva) || 0) : 0) + (safeNum(f.arrotondamento) || 0))
   var tot = round2(safeNum(f.totale) || 0)
   return { torna: Math.abs(somma - tot) < 0.005, somma: somma, totale: tot }
+}
+
+// 104.8 — il QR dell'app andra' in stampa? (controlli senza la rilettura: se poi la rilettura dice no, la riga si cambia)
+function qrAppPrevistoInStampa(f, righe) {
+  if (typeof QRF === 'undefined' || !f || !f.id) return false
+  try { var st = statoQrFattura(f, righe); return st.previsto && !st.rossi.length } catch (_) { return false }
 }
 
 function renderFatturaPrint(f, righe, rifInfo) {
@@ -10270,9 +10282,12 @@ function renderFatturaPrint(f, righe, rifInfo) {
         // c'e' niente da dire: si vede da se'. La riga compare SOLO quando la
         // fattura e' lunga e la polizza e' finita sulla pagina dopo, ed e' il
         // CSS a mostrarla in quel caso (body.polizza-a-parte).
+        // 104.8 — con il QR dell'app la sezione sta in fondo (o sulla pagina dopo, e allora lo si dice).
         (polizzaDi(f.id)
           ? '<div class="inv-qrnota-pagina">La polizza QR è nella pagina seguente.</div>'
-          : '<div class="inv-qrnote">Polizza QR allegata a parte.</div>') +
+          : qrAppPrevistoInStampa(f, righe)
+            ? '<div class="inv-qrnota-pagina inv-qrapp-nota">La sezione pagamento con il QR è nella pagina seguente.</div>'
+            : '<div class="inv-qrnote">Polizza QR allegata a parte.</div>') +
       '</div>'
   }
 
@@ -10828,7 +10843,25 @@ function renderDetailActions(f) {
   }
   a += '<button class="btn-secondary" onclick="fattureBackToList()">← Indietro</button>'
   a += '</div>'
+  // 104.8 — accanto ai tasti di stampa: con «Adatta alla pagina» il QR si rimpicciolisce e la banca può non leggerlo.
+  if (f.tipo !== 'nota_credito') {
+    a += '<div class="stampa-100">🖨 Stampa al <strong>100 %</strong>, non «Adatta alla pagina»: il QR deve restare 46 × 46 mm. Vale anche per «📄 Scarica PDF».</div>'
+  }
   html('fatture-detail-actions', a)
+}
+
+// 104.8 — prima di stampare: la polizza della banca se c'e', altrimenti il QR dell'app.
+// Se il QR e' previsto ma un controllo e' rosso, la frase lo dice e si chiede se stampare SENZA QR.
+// Torna false se Umberto non vuole stampare.
+async function preparaPagamentoPrimaDiStampare() {
+  var f = currentDetailFattura
+  if (!f) return true
+  var fatto = false
+  try { fatto = await preparaPolizzaPerStampa(f.id) } catch (e) { console.warn('Sezione pagamento in stampa:', e.message || e) }
+  if (fatto || polizzaDi(f.id) || typeof QRF === 'undefined') return true
+  var st = await statoQrCompleto(f, righeDetailCorrenti)
+  if (!st.previsto || st.stampa) return true
+  return window.confirm(fraseQrNonStampato(st) + '\n\nStampo la fattura SENZA QR?')
 }
 
 // FASE 22 — prima di stampare ci si assicura che la polizza sia davvero
@@ -10866,11 +10899,7 @@ function isolaPerStampa(elemento) {
 }
 
 async function printFattura() {
-  try {
-    if (currentDetailFattura && polizzaDi(currentDetailFattura.id)) {
-      await preparaPolizzaPerStampa(currentDetailFattura.id)
-    }
-  } catch (e) { console.warn('Polizza in stampa:', e.message || e) }
+  if (!(await preparaPagamentoPrimaDiStampare())) return   // 104.8
   // FASE 29 — anche «Stampa» propone il nome giusto: se dal dialogo si sceglie
   // «Salva come PDF», il browser usa il titolo della pagina come nome file.
   var titoloPrimaStampa = document.title
@@ -17459,10 +17488,8 @@ function sanificaNomeFile(s) {
 
 async function scaricaFatturaPDF() {
   var f = currentDetailFattura
-  // FASE 22 — come per la stampa: la polizza dev'essere caricata prima, se c'e'.
-  try {
-    if (f && polizzaDi(f.id)) await preparaPolizzaPerStampa(f.id)
-  } catch (e) { console.warn('Polizza nel PDF:', e.message || e) }
+  // FASE 22 — come per la stampa: la polizza (o il QR dell'app, 104.8) dev'essere pronta prima.
+  if (!(await preparaPagamentoPrimaDiStampare())) return   // 104.8
   var nome = nomeFilePdfFattura(f)
   var titoloPrima = document.title
   document.title = nome
@@ -26335,15 +26362,239 @@ async function ricaricaDopoAllegato(d) {
 
 
 // ══════════════════════════════════════════════════════════════════════════════
+// 104.8 — IL QR DI PAGAMENTO FATTO DALL'APP (Umberto, 27.11 e 7.12.2026, punto 1)
+//
+// In fondo alla fattura l'app disegna da sola la sezione pagamento + ricevuta
+// (210 × 105 mm, regole SIX), con il QR svizzero. Il motore (codifica, rilettura,
+// RF, regole SIX) sta in js/qrfattura.js, senza librerie da internet.
+//   - Riferimento «RF» (ISO 11649) dal numero della fattura, con l'IBAN normale.
+//   - Il conto e' quello della fattura, scelto da «🏦 Conti della ditta».
+//   - 4 controlli; uno rosso = la fattura si stampa SENZA QR e una frase dice perche'.
+//   - Note di credito, USD, bozze e annullate: niente QR (solo CHF ed EUR).
+//   - La «🏦 Polizza QR della banca» resta come RISERVA fino al 7.3.2027 (poi si
+//     toglie): se e' allegata a una fattura, si stampa quella e non il QR dell'app.
+// Il QR non si salva: si rifa' a ogni apertura e a ogni stampa dai dati di adesso
+// della fattura, quindi una fattura corretta ha subito il QR nuovo.
+// ══════════════════════════════════════════════════════════════════════════════
+var POLIZZA_RISERVA_FINO = '2027-03-07'   // 1b: la polizza della banca resta come riserva per 3 mesi, poi si toglie
+var qrRiletturaCache = {}                 // testo del QR → esito della rilettura (si rilegge una volta sola)
+
+// I dati della ditta come indirizzo strutturato «S» (nome, via, civico, NPA, località, paese).
+function creditoreQr() {
+  var a = aziendaInfo || {}
+  var npa = a.npa || a.cap, loc = a.localita || a.citta || a.luogo
+  if (!a.indirizzo || !npa || !loc) return null
+  var x = QRF.indirizzoStrutturato(QRF.pulisciTesto(aziendaNome()), QRF.pulisciTesto(a.indirizzo) + '\n' + npa + ' ' + QRF.pulisciTesto(loc), a.paese || 'CH')
+  return x
+}
+// Il cliente dal testo «Indirizzo» della fattura (quello stampato). Se non si capisce, «Pagabile da» resta da scrivere a mano.
+function debitoreQr(f) {
+  if (!f || !String(f.cliente_nome || '').trim()) return null
+  var testo = String(f.cliente_indirizzo || '').split(/\r?\n/).map(function (r) { return QRF.pulisciTesto(r) }).join('\n')
+  var x = QRF.indirizzoStrutturato(QRF.pulisciTesto(f.cliente_nome), testo, f.cliente_paese || 'CH')
+  if (!x || x.nome.length > 70 || x.via.length > 70 || x.civico.length > 16 || x.npa.length > 16 || x.localita.length > 35) return null
+  return x
+}
+// Perche' una fattura NON ha il QR (non e' un errore: non e' previsto). '' = previsto.
+function motivoSenzaQr(f) {
+  if (!f) return 'nessuna fattura aperta'
+  if (f.tipo === 'nota_credito') return 'Nota di credito: niente QR, non si incassa.'
+  if (f.stato === 'annullata') return 'Documento annullato: niente QR.'
+  if (f.stato === 'bozza' || !f.numero) return 'Bozza: il QR si fa quando la fattura è emessa, perché il riferimento RF viene dal numero della fattura.'
+  var v = String(f.valuta || 'CHF').toUpperCase()
+  if (v !== 'CHF' && v !== 'EUR') return 'Fattura in ' + v + ': niente QR (il QR svizzero vale solo per CHF ed EUR).'
+  if (!(round2(safeNum(f.totale) || 0) > 0)) return 'Totale zero: niente QR.'
+  return ''
+}
+// Lo stato del QR di una fattura, SENZA la rilettura (che e' asincrona): controlli 1, 2, 4 e il testo secondo le regole SIX.
+// { previsto, motivo, controlli: [{n, nome, ok, testo}], rossi: [testi], conto, iban, dati, payload, q, svg }
+function statoQrFattura(f, righe) {
+  var st = { previsto: false, motivo: motivoSenzaQr(f), controlli: [], rossi: [], avvisi: [] }
+  if (st.motivo) return st
+  st.previsto = true
+  function controllo(n, nome, ok, testo) { st.controlli.push({ n: n, nome: nome, ok: !!ok, testo: testo }); if (!ok) st.rossi.push(nome + ': ' + testo) }
+  var iban = (f.iban && String(f.iban).trim()) ? f.iban : (aziendaInfo && aziendaInfo.iban)
+  st.iban = ibanNudo(iban)
+  // 1 — IBAN valido
+  var ci = QRF.controllaIbanQr(iban)
+  controllo(1, 'IBAN valido', ci.ok, ci.ok ? 'CH/LI, cifra di controllo giusta, IBAN normale (non QR-IBAN).' : ci.motivo + '.')
+  // 2 — conto attivo in «Conti della ditta»
+  var conto = st.iban ? contoPerIban(st.iban) : null
+  st.conto = conto
+  if (ibanRubricaErrore) controllo(2, 'Conto della ditta', false, '«🏦 Conti della ditta» non letti (' + ibanRubricaErrore + '): non so se il conto è attivo. Ricarica la pagina.')
+  else if (!conto) controllo(2, 'Conto della ditta', false, 'l’IBAN ' + ibanLeggibile(st.iban) + ' non è fra i «🏦 Conti della ditta». Aggiungilo lì, oppure scegli un altro conto nella fattura.')
+  else if (!conto.attivo) controllo(2, 'Conto della ditta', false, 'il conto «' + conto.nome + '» non è attivo in «🏦 Conti della ditta».')
+  else controllo(2, 'Conto della ditta', true, '«' + conto.nome + '», attivo.')
+  if (conto && conto.valuta && String(conto.valuta).toUpperCase() !== String(f.valuta || 'CHF').toUpperCase()) {
+    st.avvisi.push('Il conto «' + conto.nome + '» è in ' + conto.valuta + ', la fattura in ' + (f.valuta || 'CHF') + ': la banca del cliente pagherà in ' + (f.valuta || 'CHF') + ' e la tua banca cambierà.')
+  }
+  // 4 — il totale della fattura torna ed e' quello di adesso
+  var ivaOn = isSoggettoIva() || fatturaHaIva(f, righe || [])
+  var tc = contiStampaTornano(f, ivaOn)
+  controllo(4, 'Totale della fattura', tc.torna, tc.torna
+    ? fmtNum2(tc.totale) + ' ' + (f.valuta || 'CHF') + ', preso adesso dalla fattura: se la correggi, il QR si rifà da solo.'
+    : 'i conti della fattura non tornano (righe ' + fmtNum2(tc.somma) + ', totale ' + fmtNum2(tc.totale) + '): prima si sistema la fattura.')
+  // Il testo del QR (serve a tutti e due i controlli che seguono)
+  var cred = creditoreQr()
+  var rf = null
+  try { rf = QRF.rfDaNumero(f.numero) } catch (eRf) { st.rossi.push('Riferimento RF: ' + eRf.message + '.') }
+  if (!cred) st.rossi.push('Dati della ditta: mancano via, NPA o località in «Impostazioni» → dati della ditta. Senza, il QR non è valido.')
+  if (cred && rf) {
+    st.dati = { iban: st.iban, creditore: cred, importo: round2(safeNum(f.totale)), valuta: String(f.valuta || 'CHF').toUpperCase(),
+      debitore: debitoreQr(f), riferimento: rf, messaggio: QRF.pulisciTesto('Fattura ' + f.numero) }
+    st.payload = QRF.payloadQr(st.dati)
+    var errSix = QRF.controllaPayloadSix(st.payload)
+    if (errSix.length) st.rossi.push('Regole SIX: ' + errSix.join('; ') + '.')
+    else {
+      try {
+        st.q = QRF.codifica(QRF.utf8(st.payload))
+        st.svgQr = QRF.svgQrSolo(st.q, true)
+        st.svg = QRF.svgSezione(st.dati, QRF.gruppoQr(st.q))
+      } catch (eQ) { st.rossi.push('QR non fatto: ' + eQ.message + '.') }
+    }
+  }
+  return st
+}
+
+// 3 — L'app rilegge il QR fatto: il disegno del QR diventa pixel, i pixel tornano testo, e si confronta.
+// Prima con il disegno vero (lo stesso SVG che va in stampa); se il browser non lo sa trasformare in pixel, con il
+// disegno fatto qui (stessa geometria) e lo si dice.
+function pixelDaSvg(svg, pxMm) {
+  return new Promise(function (risolvi, rifiuta) {
+    try {
+      var lato = Math.round((QRF.QR_MM + 10) * pxMm)
+      var img = new Image()
+      var finito = false
+      var orologio = setTimeout(function () { if (!finito) { finito = true; rifiuta(new Error('disegno non pronto')) } }, 5000)
+      img.onload = function () {
+        if (finito) return
+        finito = true; clearTimeout(orologio)
+        try {
+          var cv = document.createElement('canvas'); cv.width = lato; cv.height = lato
+          var cx = cv.getContext('2d')
+          cx.fillStyle = '#fff'; cx.fillRect(0, 0, lato, lato)
+          cx.drawImage(img, 0, 0, lato, lato)
+          risolvi(cx.getImageData(0, 0, lato, lato))
+        } catch (e) { rifiuta(e) }
+      }
+      img.onerror = function () { if (!finito) { finito = true; clearTimeout(orologio); rifiuta(new Error('disegno non leggibile')) } }
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+    } catch (e) { rifiuta(e) }
+  })
+}
+// Confronta il testo riletto con quello che deve dire. Torna [] se tutto torna, altrimenti le frasi.
+function confrontaQrRiletto(testoLetto, st, f) {
+  var fuori = []
+  var p = QRF.leggiPayload(testoLetto)
+  var cent = Math.round(Number(p.Amt) * 100), centFatt = Math.round((safeNum(f.totale) || 0) * 100)
+  if (!(cent === centFatt)) fuori.push('importo letto nel QR ' + (p.Amt || '(vuoto)') + ', totale della fattura ' + fmtNum2(safeNum(f.totale)))
+  if (p.IBAN !== st.iban || !st.conto || ibanNudo(st.conto.iban) !== p.IBAN) fuori.push('conto letto nel QR ' + ibanLeggibile(p.IBAN) + ', conto scelto ' + ibanLeggibile(st.conto ? st.conto.iban : st.iban))
+  if (p.Ccy !== String(f.valuta || 'CHF').toUpperCase()) fuori.push('valuta letta ' + p.Ccy + ', fattura in ' + (f.valuta || 'CHF'))
+  if (p['RmtInf.Ref'] !== st.dati.riferimento) fuori.push('riferimento letto ' + p['RmtInf.Ref'] + ', atteso ' + st.dati.riferimento)
+  if (testoLetto !== st.payload) fuori.push('il testo riletto non è uguale a quello scritto')
+  return fuori
+}
+async function rileggiQrFattura(st, f) {
+  if (!st || !st.payload || !st.q) return { ok: false, testo: 'QR non fatto.' }
+  var chiave = st.payload
+  if (qrRiletturaCache[chiave]) return qrRiletturaCache[chiave]
+  var esito
+  try {
+    var pixel, come = 'dal disegno che va in stampa'
+    try { pixel = await pixelDaSvg(st.svgQr, 12) } catch (eSvg) { pixel = QRF.rasterizzaQr(st.q, 12); come = 'dal disegno fatto dall’app (il browser non trasforma l’SVG in pixel: ' + (eSvg.message || eSvg) + ')' }
+    var letto = QRF.leggiImmagine(pixel)
+    var fuori = confrontaQrRiletto(letto.testo, st, f)
+    esito = fuori.length
+      ? { ok: false, testo: 'il QR riletto non torna: ' + fuori.join('; ') + '.' }
+      : { ok: true, testo: 'riletto ' + come + ': importo ' + fmtNum2(safeNum(f.totale)) + ' ' + (f.valuta || 'CHF') + ' al centesimo, conto ' + ibanLeggibile(st.iban) + ', riferimento ' + QRF.aGruppi(st.dati.riferimento) + '.' }
+  } catch (e) {
+    esito = { ok: false, testo: 'il QR fatto non si rilegge (' + (e.message || e) + ').' }
+  }
+  qrRiletturaCache[chiave] = esito
+  return esito
+}
+// Stato completo, con la rilettura (controllo 3) messa al suo posto.
+async function statoQrCompleto(f, righe) {
+  var st = statoQrFattura(f, righe)
+  if (!st.previsto) return st
+  var r = (st.payload && st.q) ? await rileggiQrFattura(st, f) : { ok: false, testo: 'il QR non è stato fatto (vedi sopra).' }
+  st.controlli.splice(2, 0, { n: 3, nome: 'QR riletto', ok: r.ok, testo: r.testo })
+  if (!r.ok) st.rossi.push('QR riletto: ' + r.testo)
+  st.stampa = !st.rossi.length
+  return st
+}
+// La frase unica del «perche' niente QR», uguale a schermo e alla stampa.
+function fraseQrNonStampato(st) {
+  return 'Il QR NON si stampa su questa fattura: ' + st.rossi.join(' ') +
+    ' Puoi stampare la fattura senza QR, oppure allegare la «🏦 Polizza QR della banca» (riserva fino al ' + fmtDate(POLIZZA_RISERVA_FINO) + ').'
+}
+// Le ultime cifre del conto, grandi accanto al QR: «… 2957»
+function ultimeCifreIban(iban) { var s = ibanNudo(iban); return s ? '… ' + s.slice(-5) : '' }
+
+// Il riquadro a schermo (no-print).
+async function disegnaBoxQrApp(f) {
+  var cont = el('fatture-qrapp')
+  if (!cont) return
+  if (!f || f.tipo === 'nota_credito') { html('fatture-qrapp', ''); return }
+  if (typeof QRF === 'undefined') {
+    html('fatture-qrapp', '<div class="card"><div class="card-title">🏦 QR di pagamento</div><div class="fase-banner err"><span class="icon" aria-hidden="true">❌</span>' +
+      '<div class="msg">Il file del QR (js/qrfattura.js) non si è caricato: ricarica la pagina con Ctrl+F5. Fino ad allora la fattura si stampa senza QR.</div></div></div>')
+    return
+  }
+  var st = await statoQrCompleto(f, righeDetailCorrenti)
+  if (!currentDetailFattura || currentDetailFattura.id !== f.id) return
+  var pol = polizzaDi(f.id)
+  var corpo
+  if (!st.previsto) {
+    corpo = '<div class="qrapp-motivo">ℹ️ ' + esc(st.motivo) + '</div>'
+  } else {
+    var lista = st.controlli.map(function (c) {
+      return '<li class="' + (c.ok ? 'qr-ok' : 'qr-ko') + '"><span aria-hidden="true">' + (c.ok ? '✅' : '❌') + '</span> <strong>' + c.n + '. ' + esc(c.nome) + (c.ok ? ' — a posto' : ' — NO') + ':</strong> ' + esc(c.testo) + '</li>'
+    }).join('')
+    var altri = st.rossi.filter(function (r) { return !st.controlli.some(function (c) { return !c.ok && r.indexOf(c.nome + ':') === 0 }) })
+    corpo =
+      (st.conto ? '<div class="qrapp-conto">Si paga su: <strong>' + esc(st.conto.nome) + '</strong> <span class="qrapp-cifre">' + esc(ultimeCifreIban(st.iban)) + '</span>' +
+        '<div class="qrapp-importo">' + esc(fmtNum2(safeNum(f.totale))) + ' ' + esc(f.valuta || 'CHF') + '</div></div>' : '') +
+      '<ul class="qrapp-controlli">' + lista + altri.map(function (r) { return '<li class="qr-ko"><span aria-hidden="true">❌</span> ' + esc(r) + '</li>' }).join('') + '</ul>' +
+      st.avvisi.map(function (a) { return '<div class="pag-nota conto-avviso">⚠️ ' + esc(a) + '</div>' }).join('') +
+      (pol ? '<div class="fase-banner warn"><span class="icon" aria-hidden="true">⚠️</span><div class="msg">A questa fattura è allegata la «🏦 Polizza QR della banca»: ' +
+               'si stampa quella, non il QR dell’app. Per usare il QR dell’app, togli la polizza qui sotto.</div></div>'
+           : st.stampa
+             ? '<div class="fase-banner ok"><span class="icon" aria-hidden="true">✅</span><div class="msg">I 4 controlli sono a posto: la sezione pagamento con il QR si stampa in fondo alla fattura.</div></div>'
+             : '<div class="fase-banner err"><span class="icon" aria-hidden="true">❌</span><div class="msg">' + esc(fraseQrNonStampato(st)) + '</div></div>') +
+      (st.svg ? '<div class="form-label" style="margin:10px 0 6px">Anteprima della sezione pagamento (in stampa: 210 × 105 mm)</div>' +
+                '<div class="qrapp-anteprima' + (st.stampa ? '' : ' qrapp-anteprima-no') + '">' + st.svg + '</div>' : '')
+  }
+  html('fatture-qrapp', '<div class="card"><div class="card-title">🏦 QR di pagamento (fatto dall’app)</div>' + corpo + '</div>')
+}
+
+// La sezione dell'app nel foglio di stampa. Torna true se c'e'.
+async function preparaQrAppPerStampa(posto, idFattura) {
+  var f = (currentDetailFattura && currentDetailFattura.id === idFattura) ? currentDetailFattura : null
+  if (!f || typeof QRF === 'undefined') { posto.innerHTML = ''; return false }
+  var st = await statoQrCompleto(f, righeDetailCorrenti)
+  if (!st.previsto || !st.stampa) {
+    posto.innerHTML = ''
+    // La riga «è nella pagina seguente» non deve restare se il QR non c'e'.
+    var nota = el('fatture-print') && el('fatture-print').querySelector('.inv-qrnota-pagina.inv-qrapp-nota')
+    if (nota) nota.outerHTML = '<div class="inv-qrnote">Polizza QR allegata a parte.</div>'
+    return false
+  }
+  posto.innerHTML = '<div class="inv-qrpage inv-qrapp">' + st.svg + '</div>'
+  collocaSezionePagamento()
+  return true
+}
+
+
+// ══════════════════════════════════════════════════════════════════════════════
 // FASE 22 / P7 — LA POLIZZA QR DELLA BANCA, IN CODA ALLA FATTURA
 //
-// IL PROGRAMMA NON GENERA IL CODICE QR, E NON DEVE.
-// La polizza la fa la banca di Umberto, gratis e valida, e lui la scarica in
-// PDF a ogni fattura. Rifarla qui vorrebbe dire riscrivere una cosa gia' fatta
-// bene, col rischio che una polizza sbagliata venga rifiutata dalla banca o
-// faccia pagare male il cliente. La generazione automatica e' una fase futura,
-// per quando TimberMaster sara' un prodotto per chi il conto di Umberto non ce
-// l'ha.
+// 104.8 — DAL 7.12.2026 IL QR LO FA L'APP (sezione «IL QR DI PAGAMENTO FATTO
+// DALL'APP» qui sotto, decisione di Umberto). La polizza della banca resta come
+// RISERVA fino al 7.3.2027 (POLIZZA_RISERVA_FINO), poi si toglie: se e' allegata
+// a una fattura, si stampa lei al posto del QR dell'app.
+// Prima (fino alla 104.7) il programma non generava il QR: la polizza la faceva
+// la banca e Umberto la scaricava in PDF a ogni fattura.
 //
 // Quello che serve adesso e' molto piu' semplice: la polizza della banca si
 // allega alla fattura e si stampa insieme a lei. Un documento solo, un file
@@ -26736,14 +26987,14 @@ async function disegnaBoxPolizza(idFattura) {
       '<div id="polizza-anteprima" class="polizza-anteprima"></div>'
   } else {
     corpo = '<div class="form-hint" style="margin-top:0">' +
-      'Carica qui la polizza che ti manda la banca. Viene stampata in coda alla fattura, ' +
-      'su una pagina sua e a grandezza reale, così spedisci un documento solo. ' +
-      'Senza polizza la fattura si stampa come sempre.</div>'
+      'Riserva fino al ' + fmtDate(POLIZZA_RISERVA_FINO) + ', poi si toglie: di solito il QR lo fa l’app (riquadro «🏦 QR di pagamento» qui sopra). ' +
+      'Carica qui la polizza della banca solo se il QR dell’app non va: si stampa in fondo alla fattura al posto del QR dell’app, ' +
+      'a grandezza reale. Senza polizza la fattura si stampa con il QR dell’app (se i suoi 4 controlli sono a posto).</div>'
   }
 
   html(cont.id,
     '<div class="card no-print">' +
-      '<div class="card-title">🏦 Polizza QR della banca</div>' +
+      '<div class="card-title">🏦 Polizza QR della banca (riserva fino al ' + fmtDate(POLIZZA_RISERVA_FINO) + ')</div>' +
       '<div id="polizza-banner" role="status" aria-live="polite"></div>' +
       corpo +
       (sqlFase22Mancante ? '' :
@@ -26902,7 +27153,13 @@ async function preparaPolizzaPerStampa(idFattura) {
   if (!posto) return false
   azzeraPaginaFattura()
   var p = polizzaDi(idFattura)
-  if (!p || !p.img_path) { posto.innerHTML = ''; return false }
+  // 104.8 — senza la polizza della banca: la sezione pagamento fatta dall'app, se i 4 controlli sono verdi.
+  if (!p) {
+    try { return await preparaQrAppPerStampa(posto, idFattura) } catch (eQr) {
+      console.warn('QR dell’app:', eQr.message || eQr); posto.innerHTML = ''; azzeraPaginaFattura(); return false
+    }
+  }
+  if (!p.img_path) { posto.innerHTML = ''; return false }
 
   var l = safeNum(p.img_larghezza_mm) || POLIZZA_MM_L
   var h = safeNum(p.img_altezza_mm) || POLIZZA_MM_H
@@ -26927,23 +27184,7 @@ async function preparaPolizzaPerStampa(idFattura) {
              (troppoAlta ? ';top:0;bottom:auto' : '') + '">' +
       '</div>'
 
-    // La scelta della modalita'. Serve il DOM gia' disegnato, quindi si misura
-    // adesso e non prima.
-    var altezza = altezzaFatturaMm()
-    var spazioRichiesto = POLIZZA_ALTEZZA_MM + POLIZZA_ARIA_MM
-    // Margine di prudenza: la composizione in stampa non e' identica a quella
-    // a schermo, e nel dubbio si preferisce la pagina in piu' al testo tagliato.
-    var PRUDENZA_MM = 8
-    var ciSta = (altezza != null) && (altezza + spazioRichiesto + PRUDENZA_MM <= PAGINA_UTILE_MM)
-
-    if (ciSta) {
-      document.body.classList.add('polizza-in-fondo')
-      impostaPaginaFattura(true)
-    } else {
-      document.body.classList.add('polizza-a-parte')
-      impostaPaginaFattura(false)
-    }
-    _polizzaInFondo = ciSta
+    collocaSezionePagamento()   // 104.8 — la stessa scelta vale per la polizza e per il QR dell'app
 
     if (troppoAlta) {
       showFattureBanner('fatture-detail-banner', 'warn',
@@ -26961,6 +27202,27 @@ async function preparaPolizzaPerStampa(idFattura) {
       'Riprova fra un momento o controlla il collegamento.')
     return false
   }
+}
+
+// La scelta della modalita' (in fondo allo stesso foglio, o su un foglio suo).
+// Serve il DOM gia' disegnato, quindi si misura adesso e non prima.
+function collocaSezionePagamento() {
+  var altezza = altezzaFatturaMm()
+  var spazioRichiesto = POLIZZA_ALTEZZA_MM + POLIZZA_ARIA_MM
+  // Margine di prudenza: la composizione in stampa non e' identica a quella
+  // a schermo, e nel dubbio si preferisce la pagina in piu' al testo tagliato.
+  var PRUDENZA_MM = 8
+  var ciSta = (altezza != null) && (altezza + spazioRichiesto + PRUDENZA_MM <= PAGINA_UTILE_MM)
+  document.body.classList.remove('polizza-in-fondo', 'polizza-a-parte')
+  if (ciSta) {
+    document.body.classList.add('polizza-in-fondo')
+    impostaPaginaFattura(true)
+  } else {
+    document.body.classList.add('polizza-a-parte')
+    impostaPaginaFattura(false)
+  }
+  _polizzaInFondo = ciSta
+  return ciSta
 }
 
 // Vero quando la polizza e' finita in fondo alla fattura (stesso foglio).
@@ -27155,7 +27417,7 @@ function salvaAcquistoComunque() {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '104.7'
+var VERSIONE = '104.8'
 
 function controllaVersionePagina() {
   try {
