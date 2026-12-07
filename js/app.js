@@ -9694,7 +9694,7 @@ function rigaContoHtml(e) {
     '<div class="iban-mask">' + esc(numeroConto(e)) + '</div>' +   // 104.8 — la carta: solo le ultime 4
     avvisoNonIbanHtml(e) +
     (e.qr_iban ? '<div class="dim">QR-IBAN: ' + esc(ibanLeggibile(e.qr_iban)) + '</div>' : '') +
-    (e.banca ? '<div class="dim">Banca: ' + esc(e.banca) + '</div>' : '') +
+    (e.banca ? '<div class="dim">Banca: ' + esc(mascheraNumeroCarta(e.banca)) + '</div>' : '') +   // 104.8 (d2, Rd4)
     commesse +
     '<div class="conto-tasti">' +
       ((e.attivo && e.tipo !== 'principale' && !eCarta(e)) ? '<button type="button" class="btn-primary conto-tasto" onclick="faiContoPreferito(\'' + e.id + '\')">⭐ Fai preferito</button>' : '') +
@@ -9890,24 +9890,55 @@ function erroreConto(e) {
   return (e && e.message) || String(e)
 }
 
-// 104.8 (controllo c, Rc7; Umberto 7.12: «mai più un numero di carta intero, in nessuna tabella») — la STESSA regola della funzione del
-// database tm_conta_maschera_numero_carta (CONT_1048_protezione_carta): una fila INTERA di 13–19 cifre (fra due cifre al massimo uno
-// spazio, un trattino o un punto), non attaccata a lettere o cifre (né direttamente né con un trattino o un punto), diventa «•••• » +
-// le ultime 4. Un valore che è tutto un IBAN valido non si tocca; IBAN, QR-IBAN e RF dentro un testo restano (cifre attaccate alle
-// 2 lettere: CH93…, RF18…); un riferimento QRR di 27 cifre non è una carta; gli UUID non si toccano.
-// Niente «lookbehind» nell'espressione: un Safari vecchio non la capirebbe e l'app non partirebbe.
-var RE_FILA_CIFRE = /[0-9](?:[ .\-]?[0-9])*/g
+// 104.8 (d2, Rd1 — Umberto 7.12: «mai più un numero di carta intero, in nessuna tabella») — la STESSA regola della funzione del
+// database tm_conta_maschera_numero_carta (CONT_1048_protezione_carta) e della maschera della storia:
+//  · un GRUPPO = cifre con in mezzo qualsiasi cosa che non è una lettera o una cifra (spazi anche doppi, - – / _ . , : …);
+//    le lettere spezzano il gruppo ma non lo proteggono («Visa4111…», «n.4111…» si coprono);
+//  · un gruppo con 13 cifre o più diventa «•••• » + 4 cifre: le ultime; oltre 19 cifre (anno davanti, scadenza dopo) le ultime 4
+//    della carta che sta dentro (pezzi interi che cominciano con 3–6 e passano Luhn; se no la prima fila di 16, 15, 19, 18, 17,
+//    14, 13 cifre con Luhn giusto; se no le ultime 4 del gruppo). Il gruppo si copre SEMPRE, tutto;
+//  · resta intatto SOLO un valore che è TUTTO un IBAN, un QR-IBAN o un riferimento RF valido.
+//  Nel dubbio si copre: un IBAN dentro un testo, un riferimento QRR di 27 cifre, un telefono di 13+ cifre si coprono anche loro.
+var RE_GRUPPO_CIFRE = /[0-9](?:[^0-9A-Za-z]*[0-9])*/g
+function codiceConControlloIntero(x) {   // tutto il valore è un IBAN / QR-IBAN / RF valido (forma + mod 97; CH e LI lunghi 21)
+  var s = String(x).replace(/[^0-9A-Za-z]/g, '').toUpperCase()
+  if (!/^[A-Z]{2}[0-9]{2}[A-Z0-9]{10,30}$/.test(s)) return false
+  if (/^(CH|LI)/.test(s) && s.length !== 21) return false
+  var g = s.slice(4) + s.slice(0, 4), r = 0
+  for (var i = 0; i < g.length; i++) { var c = g.charCodeAt(i); r = c <= 57 ? (r * 10 + (c - 48)) % 97 : (r * 100 + (c - 55)) % 97 }
+  return r === 1
+}
+function luhnGiusto(n) {
+  var somma = 0, dop = false
+  for (var i = n.length - 1; i >= 0; i--) { var v = n.charCodeAt(i) - 48; if (dop) { v *= 2; if (v > 9) v -= 9 } somma += v; dop = !dop }
+  return somma % 10 === 0
+}
+function ultime4Carta(m) {   // m = il gruppo com'è scritto (con i separatori)
+  var n = m.replace(/[^0-9]/g, '')
+  if (n.length <= 19) return n.slice(-4)
+  // 1. pezzi interi (fra i separatori) che cominciano come una carta (3, 4, 5, 6), 13–19 cifre, Luhn giusto
+  var pezzi = m.split(/[^0-9]+/), inizi = [], at = 0
+  for (var p = 0; p < pezzi.length; p++) { inizi.push(at); at += pezzi[p].length }
+  for (var a = 0; a < pezzi.length; a++) {
+    if (!/^[3-6]/.test(pezzi[a])) continue
+    for (var b = a; b < pezzi.length; b++) {
+      var tanti = inizi[b] + pezzi[b].length - inizi[a]
+      if (tanti > 19) break
+      if (tanti >= 13 && luhnGiusto(n.substr(inizi[a], tanti))) return n.substr(inizi[a], tanti).slice(-4)
+    }
+  }
+  // 2. se no: la prima fila di 16, 15, 19, 18, 17, 14, 13 cifre (da sinistra) con Luhn giusto; se nessuna, le ultime 4 del gruppo
+  var lun = [16, 15, 19, 18, 17, 14, 13]
+  for (var k = 0; k < lun.length; k++) for (var i = 0; i + lun[k] <= n.length; i++) { var w = n.substr(i, lun[k]); if (luhnGiusto(w)) return w.slice(-4) }
+  return n.slice(-4)
+}
 function mascheraNumeroCarta(t) {
   if (t == null) return t
   var x = String(t)
-  if (!/[0-9]/.test(x) || ibanCifraGiusta(x)) return x   // un IBAN vero resta com'è
-  return x.replace(RE_FILA_CIFRE, function (m, pos, tutto) {
+  if (!/[0-9]/.test(x) || codiceConControlloIntero(x)) return x
+  return x.replace(RE_GRUPPO_CIFRE, function (m) {
     var n = m.replace(/[^0-9]/g, '')
-    if (n.length < 13 || n.length > 19) return m
-    var an = /[A-Za-z0-9]/, sep = /[.\-]/
-    var p1 = tutto.charAt(pos - 1), p2 = tutto.charAt(pos - 2), d1 = tutto.charAt(pos + m.length), d2 = tutto.charAt(pos + m.length + 1)
-    if (an.test(p1) || (sep.test(p1) && an.test(p2)) || an.test(d1) || (sep.test(d1) && an.test(d2))) return m   // attaccata: pezzo di un codice
-    return '•••• ' + n.slice(-4)
+    return n.length >= 13 ? '•••• ' + ultime4Carta(m) : m
   })
 }
 
@@ -10247,8 +10278,8 @@ function storicoContoHtml(assegnazioni, modifiche) {
     // 104.8 (Rc8): la riga «nota» la scrive un aggiornamento del database (es. CONT_1048_maschera_carta_storia), non un cambio del conto
     if (x.campo === 'nota') return '<div class="conto-storico-riga">📝 ' + esc(fmtDateTime(x.quando)) + ' · ' + esc(mascheraNumeroCarta(x.dopo || '')) + '</div>'
     var due = (x.prima != null ? esc(mascheraNumeroCarta(x.prima)) : '—') + ' → ' + (x.dopo != null ? esc(mascheraNumeroCarta(x.dopo)) : '—')   // 104.8 (Rc7)
-    var conto = x.conto_iban ? ' · ' + esc(String(x.conto_iban).indexOf('•') >= 0 ? x.conto_iban : mascheraNumeroCarta(ibanLeggibile(x.conto_iban))) + (x.conto_banca ? ' · ' + esc(x.conto_banca) : '') +
-      (x.conto_qr_iban ? ' · QR-IBAN ' + esc(ibanLeggibile(x.conto_qr_iban)) : '') : ''
+    var conto = x.conto_iban ? ' · ' + esc(String(x.conto_iban).indexOf('•') >= 0 ? x.conto_iban : mascheraNumeroCarta(ibanLeggibile(x.conto_iban))) + (x.conto_banca ? ' · ' + esc(mascheraNumeroCarta(x.conto_banca)) : '') +
+      (x.conto_qr_iban ? ' · QR-IBAN ' + esc(mascheraNumeroCarta(ibanLeggibile(x.conto_qr_iban))) : '') : ''   // 104.8 (d2): anche banca e QR-IBAN copiati nella riga
     return '<div class="conto-storico-riga">✏️ ' + esc(fmtDateTime(x.quando)) + ' · ' + esc(CAMPI_CONTO[x.campo] || x.campo) + ': ' + due + conto + '</div>'
   }).join('')
   return '<div class="conto-storico">' +
@@ -28330,7 +28361,7 @@ async function cercaDoppione(fornitore, numero, escludiId, importo, data) {
   // bastano. Due fornitori diversi con lo stesso numero e lo stesso importo al centesimo sono rari: un avviso in più costa un clic.
   if (n && imp != null) {
     prendi((tutte || []).filter(function (r) { return normalizzaNumeroFattura(r.numero_fornitore) === n && safeNum(r.importo) != null &&
-      Math.abs(round2(safeNum(r.importo)) - round2(imp)) < 0.005 }), 'stesso numero e stesso importo, fornitore scritto in un altro modo', true)
+      Math.abs(round2(safeNum(r.importo)) - round2(imp)) < 0.005 }), 'stesso numero e stesso importo, con un altro nome di fornitore: lo stesso scritto in un altro modo, oppure un altro venditore', true)   // d2, Rd7
   }
   if (!trovati.length) return null
   trovati[0]._quante = trovati.length
@@ -29635,7 +29666,7 @@ function scartaDoppioneAcquisto() {
   lettaDaAI = false
   moduloPulito('acquisto')
   acquistiBackToList()
-  bannerAcquistiInVista('ok', eraNuova   // 104.8 (Rc1) — in vista
+  bannerAcquistiInVista('warn', eraNuova   // 104.8 (Rc1) — in vista; (d2, Rd8) giallo: non è un «fatto», è una fattura NON salvata
     ? 'Non salvata: era un doppione di una fattura già registrata. Niente è stato scritto.'
     : 'Modifiche non salvate: era un doppione. La fattura è rimasta com\'era.')
 }
