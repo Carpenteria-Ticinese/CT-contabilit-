@@ -12643,8 +12643,9 @@ async function saveAcquisto() {
   if (spunta94 && spunta94.checked && !(box94 && box94.style.display === 'none')) {
     var manca95a = mancaDatoPagamento(getVal('a-pag-data'), getVal('a-pag-metodo'))
     if (manca95a) {
-      bannerAcquistoVicino('err', 'Fattura NON salvata. ' + manca95a +
-        ' Compilali nel riquadro «già pagata», oppure togli la spunta se non è ancora pagata.')   // 104.8 — anche accanto a «Salva»
+      showFattureBanner('acquisti-edit-banner', 'err', 'Fattura NON salvata. ' + manca95a +
+        ' Compilali nel riquadro «già pagata», oppure togli la spunta se non è ancora pagata.')
+      copiaAvvisoVicinoSalva()   // 104.8 — anche accanto a «Salva»
       return
     }
   }
@@ -12815,7 +12816,8 @@ async function saveAcquisto() {
     // 75·5 — l'ora, sempre: un «salvata» senza ora non si distingue da uno vecchio.
     showFattureBanner('acquisti-list-banner', tipoBanner, 'Salvata alle ' + oraAdesso() + '. ' + msgBanner)
   } catch (e) {
-    bannerAcquistoVicino('err', 'Salvataggio: ' + (eErroreSql89(e) ? MSG_SQL89 : (e.message || e)))   // 104.8 — anche accanto a «Salva»
+    showFattureBanner('acquisti-edit-banner', 'err', 'Salvataggio: ' + (eErroreSql89(e) ? MSG_SQL89 : (e.message || e)))
+    copiaAvvisoVicinoSalva()   // 104.8 — anche accanto a «Salva»
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '💾 Salva' }
   }
@@ -28325,10 +28327,10 @@ function avvisoVicinoSalvaAcquisto(htmlVicino) {
   var v = el('acq-save-avviso')
   if (htmlVicino && v && typeof v.scrollIntoView === 'function') { try { v.scrollIntoView({ block: 'center' }) } catch (_) { v.scrollIntoView() } }
 }
-function bannerAcquistoVicino(tipo, testo) {
-  showFattureBanner('acquisti-edit-banner', tipo, testo)
-  var icona = tipo === 'err' ? '❌' : (tipo === 'warn' ? '⚠️' : '✅')
-  avvisoVicinoSalvaAcquisto('<div class="fase-banner ' + esc(tipo) + '" role="alert"><span class="icon" aria-hidden="true">' + icona + '</span><div class="msg">' + escRighe(testo) + '</div></div>')
+// Il messaggio appena scritto in cima, copiato accanto al tasto «💾 Salva».
+function copiaAvvisoVicinoSalva() {
+  var b = el('acquisti-edit-banner')
+  avvisoVicinoSalvaAcquisto(b ? b.innerHTML : '')
 }
 
 // Chi preme «Salva lo stesso» ha visto l'avviso e ha deciso: si salta il
@@ -29086,11 +29088,25 @@ async function confermaAcquisto(id) {
       var ap = el('acquisti-detail-view')
       if (ap && ap.style.display !== 'none') await viewAcquisto(id)
     } catch (_) {}
-    showFattureBanner('acquisti-list-banner', nonFattoC ? 'warn' : 'ok', 'Fattura confermata: da adesso entra nei totali.' +
+    esitoConfermaAcquisto(nonFattoC ? 'warn' : 'ok', 'Fattura confermata: da adesso entra nei totali.' +
       (nonFattoC ? ' ' + nonFattoC + ' Guarda nell\'elenco che non ci sia già.' : ''))   // 104.8
   } catch (e) {
-    showFattureBanner('acquisti-list-banner', 'err', 'Non confermata: ' + (e.message || e))
+    esitoConfermaAcquisto('err', 'Non confermata: ' + (e.message || e))
   }
+}
+
+// 104.8 (Umberto, 7.12: ogni avviso vicino al suo tasto) — «✅ Conferma la fattura» si preme anche dalla scheda:
+// lì l'elenco è nascosto e il messaggio nell'elenco non si vedeva. Si scrive nell'elenco E, se la scheda è aperta,
+// dove c'era il tasto, portato in vista.
+function esitoConfermaAcquisto(tipo, msg) {
+  showFattureBanner('acquisti-list-banner', tipo, msg)
+  var ap = el('acquisti-detail-view'), cont = el('acquisti-detail-conferma')
+  if (!ap || ap.style.display === 'none' || !cont) return
+  var vecchio = el('acquisti-conferma-esito'); if (vecchio && vecchio.parentNode) vecchio.parentNode.removeChild(vecchio)
+  cont.insertAdjacentHTML('afterbegin', '<div id="acquisti-conferma-esito" role="status" aria-live="polite" style="margin-bottom:12px"></div>')
+  showFattureBanner('acquisti-conferma-esito', tipo, msg)
+  var e = el('acquisti-conferma-esito')
+  if (e && typeof e.scrollIntoView === 'function') { try { e.scrollIntoView({ block: 'center' }) } catch (_) { e.scrollIntoView() } }
 }
 
 // Il badge nel menu, con lo stesso schema di «Da classificare».
