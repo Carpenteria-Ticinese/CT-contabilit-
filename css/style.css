@@ -3835,3 +3835,8 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 .qrapp-anteprima svg { display: block; width: 100%; height: auto; }
 .qrapp-anteprima-no { opacity: .45; }
 .stampa-100 { margin-top: 10px; font-size: 15px; color: var(--text); }
+
+/* 104.8 (Umberto, 07.12) — un tasto solo per registrare un incasso o un pagamento: nel riquadro si dice dov'è. */
+.pag-dove-registra { align-self: center; font-size: 15px; color: var(--text); margin-right: 8px; }
+/* 104.8 — al posto del tasto «✂️ Chiudi con lo sconto di cassa», il perché non c'è. */
+.sconto-tasto-nota { margin-top: 10px; font-size: 15px; }

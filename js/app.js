@@ -324,7 +324,7 @@ function badgePagamentoConResiduo(verso, stato, tabella, id, totale) {
     var fPcs = (fattureList || []).filter(function (x) { return x.id === id })[0] ||
                ((currentDetailFattura && currentDetailFattura.id === id) ? currentDetailFattura : null)
     var pcs = fPcs ? pagataConSconto(fPcs) : null
-    if (pcs) return badge('ok', '✅ Pagata con sconto (in tempo) — da chiudere con «✂️ Chiudi con lo sconto di cassa»')
+    if (pcs) return badge('ok', '✅ Pagata con sconto (in tempo) — da chiudere con «✂️ Chiudi con lo sconto di cassa», nella scheda della fattura')   // 104.8 — dove
   }
   // 75·4 — pagato con una data che deve ancora venire: è un pagamento
   // programmato. Nessun avviso di scadenza (per il trigger è pagato), e la
@@ -8948,7 +8948,7 @@ async function deleteBozza(id) {
 // Resta qui solo per intercettare eventuali chiamate rimaste in giro.
 async function setIncassata(id, toIncassata) {
   console.warn('setIncassata non e piu in uso: usare apriRegistraPagamento o eliminaPagamento.')
-  window.alert('Per registrare o togliere un incasso usa il riquadro «Pagamenti» nella scheda della fattura.')
+  window.alert('Per registrare un incasso usa «➕ Registra incasso», in alto nella scheda della fattura; per toglierne uno, il riquadro «💳 Pagamenti».')   // 104.8
 }
 
 async function creaNotaCredito(id) {
@@ -9938,6 +9938,10 @@ async function viewFattura(id) {
     // esiste ancora niente da pagare.
     try {
       await loadPagamenti(); await loadRate()
+      // 104.8 (Umberto, 07.12: «il tasto ✂️ non c'è») — i tasti e la riga dello sconto sono stati
+      // disegnati PRIMA di leggere i pagamenti: si ridisegnano adesso, con i pagamenti in mano.
+      renderDetailActions(f)
+      html('fatture-stralcio', boxStralcioHtml(f) + rigaScontoCassaHtml(f) + avvisoContratti91)
       html('fatture-stato-vendita', rigaStatoVenditaHtml(f))   // 103
       // 61c — su una nota di credito il riquadro non c'e': non si incassa, non
       // ha residuo e non ha rate. Al suo posto una riga che dice cosa storna.
@@ -10822,12 +10826,13 @@ function renderDetailActions(f) {
       // 103 — solo il titolare, dopo la password.
       a += tastiTitolareDocumento(f)
       // 91 — pagato in tempo, manca al massimo lo sconto: si chiude con lo sconto.
-      var sC91 = scontoCassaConTesto(f)   // 104.4 — anche lo sconto scritto nel testo
-      if (sC91 && cacheOk('pagamenti') &&
-          !motivoNoScontoCassa(f, sC91, residuoDocumento('tm_conta_fatture', f.id, f.totale), ultimoPagamentoDi('tm_conta_fatture', f.id))) {
+      // 104.4 — anche lo sconto scritto nel testo. 104.8 — se il tasto non c'è, al suo posto la frase del perché.
+      var tastoSc1048 = statoTastoScontoCassa(f)
+      if (tastoSc1048.tasto) {
         a += '<button class="btn-primary" onclick="chiudiConScontoCassa(\'' + esc(f.id) + '\')" ' +
              'title="Il cliente ha pagato lo scontato entro il termine: la differenza va sul 3090 Sconti di cassa concessi">✂️ Chiudi con lo sconto di cassa</button>'
       }
+      var notaSc1048 = tastoSc1048.frase
       // 84 — scaduta e con qualcosa da incassare: si può stralciare.
       if (f.tipo !== 'nota_credito' && f.data_scadenza && f.data_scadenza < oggiISO() &&
           cacheOk('pagamenti') && residuoDocumento('tm_conta_fatture', f.id, f.totale) > 0.005) {
@@ -10843,6 +10848,7 @@ function renderDetailActions(f) {
   }
   a += '<button class="btn-secondary" onclick="fattureBackToList()">← Indietro</button>'
   a += '</div>'
+  if (notaSc1048) a += '<div class="sol-stato-riga sconto-tasto-nota">✂️ ' + esc(notaSc1048) + '</div>'   // 104.8
   // 104.8 — accanto ai tasti di stampa: con «Adatta alla pagina» il QR si rimpicciolisce e la banca può non leggerlo.
   if (f.tipo !== 'nota_credito') {
     a += '<div class="stampa-100">🖨 Stampa al <strong>100 %</strong>, non «Adatta alla pagina»: il QR deve restare 46 × 46 mm. Vale anche per «📄 Scarica PDF».</div>'
@@ -22860,6 +22866,13 @@ function invalidaCachePagamenti() {
   rateCache = null
   flussiCache = null
   exportDataset = null
+  // 104.8 (Umberto, 07.12: «il tasto ✂️ non c'è») — svuotare non bastava: la lettura restava segnata
+  // «riuscita», e loadPagamenti() senza force tornava un elenco VUOTO senza rileggere. Dopo un
+  // annullamento, un acquisto o una spesa salvati «già pagati», l'elenco e la scheda di una fattura
+  // contavano zero incassi: residuo = totale, e il tasto ✂️ spariva. Adesso si rilegge davvero.
+  scadeCache('pagamenti')
+  scadeCache('rate')
+  scadeCache('flussi')
 }
 
 // ══ 8B — REGISTRARE UN PAGAMENTO ═══════════════════════════════════════════
@@ -24834,8 +24847,11 @@ function boxPagamentiHtml(tabella, id, importoDoc, verso, nome) {
         ? (sconto91
             ? '<span class="lock-tag" title="Togli prima lo sconto dai bottoni della scheda">✂️ Chiusa con lo sconto di cassa: pagamenti e rate fermi</span>'
             : '<span class="lock-tag" title="Togli prima lo stralcio dai bottoni della scheda">📉 Stralciata: pagamenti e rate fermi</span>')
-        : '<button type="button" class="btn-primary" onclick="apriRegistraPagamento(' + argomenti + ')">' +
-            '➕ Registra pagamento</button>' +
+        // 104.8 (Umberto, 07.12: «Registra incasso» in alto e «Registra pagamento» qui facevano la stessa
+        // cosa, con lo stesso documento) — un tasto solo, in alto fra i tasti della scheda. Qui si dice dov'è.
+        : '<span class="pag-dove-registra">' + (tabella === 'tm_conta_fatture'
+            ? 'Incasso nuovo: «➕ Registra incasso», in alto fra i tasti della scheda.'
+            : 'Pagamento nuovo: «➕ Registra pagamento», in alto fra i tasti della scheda.') + '</span>' +
           '<button type="button" class="btn-secondary" onclick="apriPianoRateale(\'' + esc(tabella) + '\', \'' +
             esc(id) + '\', ' + (safeNum(importoDoc) || 0) + ', \'' + esc(String(nome || '').replace(/'/g, '')) + '\')">' +
             (rate.length ? '📅 Modifica il piano rateale' : '📅 Crea piano rateale') + '</button>') +
@@ -28949,7 +28965,9 @@ function valutaScontoCassa(s, residuoPrima, pag) {
 // Perché il bottone «✂️ Chiudi con lo sconto di cassa» non c'è. null = c'è.
 function motivoNoScontoCassa(f, s, residuo, ultimo) {
   if (!f || f.tipo === 'nota_credito' || f.stato !== 'emessa') return 'Lo sconto di cassa si scrive solo su una fattura emessa.'
-  if (!s) return 'La rata di questa fattura non ha uno sconto di cassa.'
+  // 104.8 (Umberto, 07.12) — vale anche per lo sconto scritto nel testo: la frase dice dove si cerca.
+  if (!s) return 'L\'app non trova uno sconto di cassa per questa fattura: né nella rata del contratto, ' +
+    'né in una riga di testo della fattura che dica «entro N giorni» e «sconto di CHF …».'
   if (stralcioAttivo(f.id)) return testoFermaFattura(f.id)
   if (residuo <= 0.005) return 'Su questa fattura non resta niente da incassare.'
   if (residuo > s.sconto + 0.005) {
@@ -28963,19 +28981,59 @@ function motivoNoScontoCassa(f, s, residuo, ultimo) {
   return null
 }
 
+// 104.8 (Umberto, 07.12: «il tasto ✂️ non c'è») — il tasto e la frase al suo posto, una regola sola.
+// Torna { tasto: true } se il tasto c'è; { tasto: false, frase } se manca e c'è qualcosa da dire;
+// { tasto: false, frase: '' } se non c'è niente da dire (niente residuo; oppure né sconto né incassi).
+// Così un avviso che manda a «✂️ Chiudi con lo sconto di cassa» trova sempre il tasto o, al suo
+// posto, fra i tasti della scheda, la frase che dice perché non c'è.
+var NOME_TASTO_SCONTO = '«✂️ Chiudi con lo sconto di cassa»'
+function statoTastoScontoCassa(f) {
+  var vuoto = { tasto: false, frase: '' }
+  if (!f || f.tipo === 'nota_credito' || f.stato !== 'emessa') return vuoto
+  if (stralcioAttivo(f.id)) return vuoto   // ferma: la scheda lo dice già con il suo lucchetto
+  var s = scontoCassaConTesto(f)
+  if (!cacheOk('pagamenti') || pagamentiCache == null) {
+    return s ? { tasto: false, frase: 'Pagamenti non ancora letti: senza, il tasto ' + NOME_TASTO_SCONTO + ' non si può mostrare.' } : vuoto
+  }
+  var res = residuoDocumento('tm_conta_fatture', f.id, f.totale)
+  var ultimo = ultimoPagamentoDi('tm_conta_fatture', f.id)
+  var no = motivoNoScontoCassa(f, s, res, ultimo)
+  if (!no) return { tasto: true, frase: '' }
+  if (res <= 0.005) return vuoto
+  if (!s && !ultimo) return vuoto   // non incassata e senza sconto: niente da dire
+  var frase = 'Il tasto ' + NOME_TASTO_SCONTO + ' non c\'è. ' + no
+  if (!s) {
+    frase += ' Se il cliente non pagherà i CHF ' + fmtNumIt(res) + ' che mancano: «↩️ Crea nota di credito»' +
+      (f.data_scadenza ? ', oppure, dopo la scadenza (' + fmtDate(f.data_scadenza) + '), «📉 Stralcia come perdita».' : '.')
+  }
+  return { tasto: false, frase: frase }
+}
+
 // La riga sopra la fattura: la condizione e, se serve, cosa manca.
 function rigaScontoCassaHtml(f) {
   if (!f || f.tipo === 'nota_credito' || f.stato !== 'emessa') return ''
   var s = scontoCassaConTesto(f)   // 104.4
   if (!s) return ''
   var testo = (s.origine === 'testo' ? '✂️ Sconto scritto nella fattura: ' : '✂️ Sconto di cassa della rata: ') + testoCondizioneSconto(s) + '.'
-  if (!stralcioAttivo(f.id) && cacheOk('pagamenti')) {
+  if (!stralcioAttivo(f.id) && cacheOk('pagamenti') && pagamentiCache != null) {
     var res = residuoDocumento('tm_conta_fatture', f.id, f.totale)
     var no = motivoNoScontoCassa(f, s, res, ultimoPagamentoDi('tm_conta_fatture', f.id))
-    if (!no) testo += ' Pagato in tempo, mancano CHF ' + fmtNumIt(res) + ': «✂️ Chiudi con lo sconto di cassa».'
+    // 104.8 — si dice anche DOVE è il tasto.
+    if (!no) testo += ' Pagato in tempo, mancano CHF ' + fmtNumIt(res) + ': ' + NOME_TASTO_SCONTO + ', in alto fra i tasti della scheda.'
     else if (/oltre il termine/.test(no)) testo += ' ' + no
   }
   return '<div class="sol-stato-riga">' + esc(testo) + '</div>'
+}
+
+// 104.8 (Umberto, 07.12: l'avviso mandava a un tasto che non c'era) — dove si chiude la fattura.
+// Il tasto c'è quando l'ultimo incasso è entro il termine e manca al massimo lo sconto; se non c'è,
+// al suo posto la scheda dice perché (statoTastoScontoCassa). La frase non promette altro.
+function doveTastoSconto(f) {
+  var chi = []
+  if (f && f.numero) chi.push('n. ' + f.numero)
+  if (f && f.cliente_nome) chi.push(f.cliente_nome)
+  return 'apri la fattura' + (chi.length ? ' ' + chi.join(' · ') : '') + ' da «📃 Fatture di vendita» e premi ' + NOME_TASTO_SCONTO +
+    ', in alto fra i tasti della scheda. Se il tasto non c\'è, al suo posto la scheda dice perché'
 }
 
 // Lo sconto concesso, scritto. Il conto 3090 deve esserci, ed essere un ricavo.
@@ -28983,12 +29041,13 @@ async function scriviScontoCassa(f, s, pag, differenza) {
   try { await ensureContiIva() } catch (_) { /* si cerca lo stesso nella cache */ }
   var conto = contoPerCodice(CONTO_SCONTO_CASSA)
   if (!conto) {
-    throw new Error('manca il conto ' + CONTO_SCONTO_CASSA + ' «Sconti di cassa concessi»: crealo da Elenco codici → Nuovo conto ' +
-      '(numero 3090, tipo ricavo), poi chiudi la fattura dalla sua scheda con «✂️ Chiudi con lo sconto di cassa»')
+    // 104.8 (Umberto, 07.12) — il nome vero del menu, la fattura con numero e cliente, e dove sta il tasto.
+    throw new Error('manca il conto ' + CONTO_SCONTO_CASSA + ' «Sconti di cassa concessi»: crealo da «📖 Codici dei conti» → «➕ Nuovo conto» ' +
+      '(numero 3090, tipo ricavo). Poi ' + doveTastoSconto(f))
   }
   if (conto.tipo !== 'ricavo') {
     throw new Error('il conto ' + CONTO_SCONTO_CASSA + ' è di tipo «' + conto.tipo + '»: dev\'essere di tipo ricavo ' +
-      '(uno sconto è un ricavo in meno). Correggilo da Elenco codici, poi chiudi la fattura dalla sua scheda')
+      '(uno sconto è un ricavo in meno). Correggilo da «📖 Codici dei conti». Poi ' + doveTastoSconto(f))
   }
   var motivo = 'Sconto di cassa ' + descrizioneScontoRata(s.pct != null ? { pct: s.pct } : { importo: s.importoFisso }) +
     ': pagato CHF ' + fmtNumIt(pag.importo) + ' il ' + fmtDate(pag.data) + ', entro il ' + fmtDate(s.entro)
@@ -29005,7 +29064,7 @@ async function scriviScontoCassa(f, s, pag, differenza) {
 async function preparaScontoCassa(d) {
   try {
     const { data: f, error } = await sb.from('tm_conta_fatture')
-      .select('id, numero, tipo, stato, totale, data_emissione')
+      .select('id, numero, tipo, stato, totale, data_emissione, cliente_nome, note')   // 104.8 — cliente e note: come la scheda
       .eq('id', d.id).eq('azienda_id', currentAziendaId).maybeSingle()
     if (error) throw error
     if (!f || f.tipo === 'nota_credito') return null
@@ -29013,7 +29072,7 @@ async function preparaScontoCassa(d) {
     // 104.4 — anche lo sconto scritto nel testo della fattura.
     const { data: rT, error: eT } = await sb.from('tm_conta_fatture_righe').select('descrizione, tipo_riga').eq('fattura_id', f.id)
     if (eT) throw eT
-    var stInc = scontoTestoFattura(rT || [])
+    var stInc = scontoTestoFattura(rT || [], f.note)   // 104.8 — come la scheda: righe di testo, poi note
     if (stInc) scontiTestoCache[f.id] = stInc; else delete scontiTestoCache[f.id]
     var s = scontoCassaConTesto(f)
     if (!s) return null
@@ -29021,7 +29080,7 @@ async function preparaScontoCassa(d) {
     return { f: f, s: s, residuo: residuoDocumento('tm_conta_fatture', f.id, f.totale) }
   } catch (e) {
     return { avviso: 'Lo sconto di cassa non si è potuto controllare (' + (e.message || e) + '). ' +
-      'Se la fattura viene da una rata con lo sconto, chiudila dalla sua scheda.' }
+      'Se la fattura ha uno sconto di cassa: ' + doveTastoSconto({ cliente_nome: d.nome }) + '.' }
   }
 }
 
