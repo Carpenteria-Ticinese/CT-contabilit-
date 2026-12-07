@@ -4551,7 +4551,7 @@ function moltiplicaCampi(o, campi, fx) {
 }
 function applicaCambiPeriodo(d, ds) {
   var fuori = nuovoFuoriCambio()
-  var fuoriDoc = { vendite: [], note: [], acquisti: [], spese: [] }
+  var fuoriDoc = { vendite: [], note: [], acquisti: [], spese: [], stralci: [] }   // 104.8 — anche perdite e sconti di cassa
   var fxDoc = {}   // 'origine_tipo:id' → fattore (o null)
   function conv(lista, tab, campi, nomeDi, dataDi, totDi, sezione) {
     var out = []
@@ -4630,11 +4630,16 @@ function applicaCambiPeriodo(d, ds) {
       var fx = fattoreChfDocumento('tm_conta_fatture', p.fattura.id, p.fattura.valuta)
       if (fx === 1) { out.push(p); return }
       if (fx == null) {
+        // 104.8 (Direttore, 7.12) — fuori dal totale con l'avviso (come 104.7) e, adesso, anche nel foglio «Manca il cambio».
         segnaFuoriCambio(fuori, 'stralcio:' + p.stralcio.id, valutaDocumento('', '', p.fattura.valuta), p.importo,
-                         'Stralcio fattura ' + (p.fattura.numero || ''), p.stralcio.data)
+                         (p.tipo === 'sconto_cassa' ? 'Sconto di cassa fattura ' : 'Stralcio fattura ') + (p.fattura.numero || ''), p.stralcio.data)
+        fuoriDoc.stralci.push(p)
         return
       }
-      out.push(Object.assign({}, p, { importo: round2(p.importo * fx) }))
+      // 104.8 (Direttore, 7.12) — come gli altri documenti convertiti: da dove viene la cifra (valuta, importo, cambio),
+      // e il «Totale fattura» del foglio in franchi con lo stesso cambio (prima restava in EUR accanto a una perdita in CHF).
+      out.push(Object.assign({}, p, { importo: round2(p.importo * fx), _valutaDoc: valutaDocumento('', '', p.fattura.valuta), _cambio: fx,
+        _totaleDoc: p.importo, _totaleFatturaChf: round2((safeNum(p.fattura.totale) || 0) * fx) }))
     })
     return out
   }
@@ -4671,6 +4676,12 @@ function buildSheetMancaCambio(d, mappaAllegati) {
     viste[k] = true
     riga(pr.mov.origine_tipo === 'regia' ? 'Regia' : 'Spese e movimenti', pr.mov.data, pr.mov.descrizione || pr.mov.ente || '', pr.mov.importo, pr.mov.valuta,
          pr.mov.origine_tipo === 'proprio' ? 'movimenti:' + pr.mov.origine_id : '')
+  })
+  // 104.8 (Direttore, 7.12) — perdite su debitori e sconti di cassa senza cambio: stesso importo e stessa scritta dell'avviso.
+  ;(f.stralci || []).forEach(function (p) {
+    var sc = p.tipo === 'sconto_cassa'
+    riga(sc ? 'Sconti di cassa' : 'Perdite su debitori', p.stralcio.data,
+         (sc ? 'Sconto di cassa fattura ' : 'Stralcio fattura ') + (p.fattura.numero || '') + ' ' + (p.fattura.cliente_nome || ''), p.importo, p.fattura.valuta, '')
   })
   return aoa
 }
@@ -4958,23 +4969,27 @@ function totaliSezioni(d) {
 }
 
 // 84 — il foglio delle perdite su debitori: quello che il commercialista deve vedere.
+// 104.8 (Direttore, 7.12) — totale della fattura in franchi se convertita; colonne del cambio in coda (solo se ce n'è una).
+function totaleFatturaStralcio(p) { return p._cambio ? p._totaleFatturaChf : (safeNum(p.fattura.totale) || 0) }
 function buildSheetPerdite(perdite) {
-  var aoa = [['Data stralcio', 'Fattura', 'Data fattura', 'Cliente', 'Totale fattura', 'Perdita', 'Conto', 'Motivo']]
+  var conCambio = (perdite || []).some(function (p) { return p._cambio })
+  var aoa = [['Data stralcio', 'Fattura', 'Data fattura', 'Cliente', 'Totale fattura', 'Perdita', 'Conto', 'Motivo'].concat(conCambio ? TESTA_CAMBIO : [])]
   ;(perdite || []).forEach(function (p) {
     aoa.push([p.stralcio.data, p.fattura.numero || '', p.fattura.data_emissione || '', p.fattura.cliente_nome || '',
-              safeNum(p.fattura.totale) || 0, p.importo,
-              p.conto ? p.conto.codice_conto + ' ' + p.conto.descrizione : p.stralcio.conto_codice, p.stralcio.motivo || ''])
+              totaleFatturaStralcio(p), p.importo,
+              p.conto ? p.conto.codice_conto + ' ' + p.conto.descrizione : p.stralcio.conto_codice, p.stralcio.motivo || ''].concat(conCambio ? colonneCambio(p) : []))
   })
   return aoa
 }
 
 // 91 — il foglio degli sconti di cassa concessi.
 function buildSheetSconti(sconti) {
-  var aoa = [['Data incasso', 'Fattura', 'Data fattura', 'Cliente', 'Totale fattura', 'Sconto concesso', 'Conto', 'Condizione']]
+  var conCambio = (sconti || []).some(function (p) { return p._cambio })   // 104.8 — come le perdite
+  var aoa = [['Data incasso', 'Fattura', 'Data fattura', 'Cliente', 'Totale fattura', 'Sconto concesso', 'Conto', 'Condizione'].concat(conCambio ? TESTA_CAMBIO : [])]
   ;(sconti || []).forEach(function (p) {
     aoa.push([p.stralcio.data, p.fattura.numero || '', p.fattura.data_emissione || '', p.fattura.cliente_nome || '',
-              safeNum(p.fattura.totale) || 0, p.importo,
-              p.conto ? p.conto.codice_conto + ' ' + p.conto.descrizione : p.stralcio.conto_codice, p.stralcio.motivo || ''])
+              totaleFatturaStralcio(p), p.importo,
+              p.conto ? p.conto.codice_conto + ' ' + p.conto.descrizione : p.stralcio.conto_codice, p.stralcio.motivo || ''].concat(conCambio ? colonneCambio(p) : []))
   })
   return aoa
 }
@@ -5205,11 +5220,15 @@ async function initExportPage() {
   }
 }
 
+// 104.8 (Direttore, 7.12) — una perdita o uno sconto convertito: «(da 100.00 EUR, cambio 0.94)».
+function daCambioStralcio(p) {
+  return p && p._cambio ? ' <span class="dim">(da ' + esc(fmtNumIt(p._totaleDoc)) + ' ' + esc(p._valutaDoc || '') + ', cambio ' + esc(String(p._cambio)) + ')</span>' : ''
+}
 // 84 — l'elenco delle perdite su debitori del periodo, sotto la riga.
 function elencoPerditeHtml(perdite) {
   return '<div class="exp-perdite">' + perdite.map(function (p) {
     return '<div>📉 ' + esc(fmtDate(p.stralcio.data)) + ' · fattura ' + esc(p.fattura.numero || '—') + ' · ' +
-      esc(p.fattura.cliente_nome || '—') + ' · <strong>' + esc(fmtNumIt(p.importo)) + ' CHF</strong> · «' +
+      esc(p.fattura.cliente_nome || '—') + ' · <strong>' + esc(fmtNumIt(p.importo)) + ' CHF</strong>' + daCambioStralcio(p) + ' · «' +
       esc(p.stralcio.motivo || '') + '»</div>'
   }).join('') + '</div>'
 }
@@ -5218,7 +5237,7 @@ function elencoPerditeHtml(perdite) {
 function elencoScontiHtml(sconti) {
   return '<div class="exp-perdite">' + sconti.map(function (p) {
     return '<div>✂️ ' + esc(fmtDate(p.stralcio.data)) + ' · fattura ' + esc(p.fattura.numero || '—') + ' · ' +
-      esc(p.fattura.cliente_nome || '—') + ' · <strong>' + esc(fmtNumIt(p.importo)) + ' CHF</strong></div>'
+      esc(p.fattura.cliente_nome || '—') + ' · <strong>' + esc(fmtNumIt(p.importo)) + ' CHF</strong>' + daCambioStralcio(p) + '</div>'
   }).join('') + '</div>'
 }
 
@@ -19535,6 +19554,10 @@ function aggiornaCampoCambio(k) {
   var rg = el(p + 'cambio-riga')
   if (rg) rg.style.display = (val === 'CHF') ? 'none' : ''
   var u = el(p + 'cambio-unita'); if (u) u.textContent = '(franchi per 1 ' + (val === 'CHF' ? 'EUR' : val) + ')'
+  if (k === 'v') {   // 104.8 — sconto di documento in EUR = «EUR» (la cifra vale nella valuta della fattura)
+    var selSc = el('f-sconto-tipo'), oSc = (selSc && selSc.querySelector) ? selSc.querySelector('option[value="chf"]') : null
+    if (oSc) oSc.textContent = val
+  }
   aggiornaAvvisoCambio(k)
 }
 // Uno dei due campi scritto a mano: l'altro si calcola.
@@ -23547,7 +23570,7 @@ async function apriRegistraPagamento(tabella, id, importoDoc, verso, nome, opzio
   try { docVal = await trovaDocumento(tabella, id) } catch (_) { docVal = null }
   docPagamentoCorrente.valuta = String((docVal && docVal.valuta) || 'CHF').toUpperCase()
   var vP = docPagamentoCorrente.valuta
-  var labImp = document.querySelector('label[for="pag-importo"] .dim')
+  var labImp = (typeof document !== 'undefined') ? document.querySelector('label[for="pag-importo"] .dim') : null
   if (labImp) labImp.textContent = '(' + vP + ')'
   var gia = totalePagatoDi(tabella, id)
   // 61b — lo stesso residuo dell'elenco e della scheda, note di credito
