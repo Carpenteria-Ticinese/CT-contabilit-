@@ -1728,6 +1728,7 @@
           </div>
           <div class="form-group" id="f-fat-iban-new-group" style="display:none">
             <input type="text" id="f-fat-iban-manual" class="form-input" maxlength="40" placeholder="CH.. nuovo IBAN" oninput="updateEditorIbanState()" />
+            <div id="f-fat-iban-avviso"></div>
             <label class="form-label-check" style="margin-top:8px">
               <input type="checkbox" id="f-fat-iban-save" onchange="onIbanSaveToggle(this.checked)" />
               <span>Salva questo conto fra i &laquo;Conti della ditta&raquo;</span>
@@ -2969,7 +2970,7 @@
       <div class="page-header">
         <div>
           <div class="page-title">🏦 Conti della ditta</div>
-          <div class="page-subtitle">I conti bancari (IBAN) della ditta: il preferito, quelli delle commesse, quelli per le uscite.</div>
+          <div class="page-subtitle">I conti bancari (IBAN) della ditta: il preferito, quelli delle commesse, quelli per le uscite. E le carte (solo le ultime 4 cifre).</div>
         </div>
       </div>
 
@@ -2995,16 +2996,23 @@
               <input type="text" id="iban-form-banca" class="form-input" maxlength="100" />
             </div>
           </div>
-          <div class="form-group">
+          <div class="form-group" id="iban-form-iban-box">
             <label for="iban-form-iban" class="form-label">IBAN</label>
             <input type="text" id="iban-form-iban" class="form-input" maxlength="42" placeholder="CH00 0000 0000 0000 0000 0" oninput="controllaIbanForm()" />
             <div id="iban-form-avviso"></div>
           </div>
-          <div class="form-group">
+          <div class="form-group" id="iban-form-qr-box">
             <label for="iban-form-qr" class="form-label">QR-IBAN <span class="dim">(facoltativo, solo se la banca te l'ha dato)</span></label>
             <input type="text" id="iban-form-qr" class="form-input" maxlength="42" oninput="controllaIbanForm()" />
             <div class="form-hint">Si usa solo col tagliando QR e il riferimento QR. Sulla fattura resta scritto l'IBAN normale.</div>
             <div id="iban-form-qr-avviso"></div>
+          </div>
+          <!-- 104.8 — la carta (prepagata o di credito): niente IBAN, solo le ultime 4 cifre -->
+          <div class="form-group" id="iban-form-carta-box" style="display:none">
+            <label for="iban-form-ultime4" class="form-label">Ultime 4 cifre della carta</label>
+            <input type="text" id="iban-form-ultime4" class="form-input" inputmode="numeric" autocomplete="off" maxlength="30" placeholder="es. 1234" oninput="controllaUltime4()" />
+            <div class="form-hint">Solo le ultime 4: il numero intero della carta non si scrive e non si salva. Una carta non si sceglie sulle fatture né per una commessa: serve per i pagamenti in uscita.</div>
+            <div id="iban-form-ultime4-avviso"></div>
           </div>
           <div class="form-row">
             <div class="form-group" style="flex:1">
@@ -3017,10 +3025,11 @@
             </div>
             <div class="form-group" style="flex:1">
               <label for="iban-form-tipo" class="form-label">Tipo</label>
-              <select id="iban-form-tipo" class="form-input">
+              <select id="iban-form-tipo" class="form-input" onchange="aggiornaFormTipoConto()">
                 <option value="principale">⭐ Preferito</option>
                 <option value="uscite">💸 Uscite</option>
                 <option value="cantiere">🏗️ Cantiere</option>
+                <option value="carta">💳 Carta (prepagata o di credito)</option>
               </select>
               <div id="iban-form-tipo-nota"></div>
             </div>

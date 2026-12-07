@@ -7308,6 +7308,7 @@ async function salvaCorrezione() {
   var btn = el('btn-salva-correzione'); if (btn) btn.disabled = true
   try {
     await richiediSessione('la correzione NON è stata salvata')
+    controllaIbanManualeFattura()   // 104.8 — prima della domanda: un IBAN a mano che non è un IBAN non si salva
     var header = collectFatturaHeader()
     var cambioCorr = cambioDalModulo('v')   // 104.8 — sbagliato (≤ 0) = non si salva niente
     if (cambioCorr.errore) throw new Error(cambioCorr.errore)
@@ -8725,6 +8726,7 @@ var _scontoBozza = null       // 104.8 — lo sconto salvato con la bozza (scont
 async function persistBozza() {
   // 83 — una correzione non passa mai di qui: salverebbe come bozza.
   if (editorCorrezione) throw new Error('Questa è la correzione di una fattura emessa: si salva con «💾 Salva la correzione».')
+  controllaIbanManualeFattura()   // 104.8 — un IBAN scritto a mano che non è un IBAN: non si salva niente
   await maybeSaveNewIbanToRubrica()   // se "nuovo IBAN" + "salva in rubrica"
   // 104.8 — lo sconto per pagamento rapido, salvato nella fattura (può mettere o rifare la frase nelle righe: prima delle righe).
   var sc = scontoPerSalvare()
@@ -9339,7 +9341,29 @@ function ibanLeggibile(iban) {
 // I conti della ditta: tm_conta_rubrica_conti. La vecchia tm_conta_iban non si scrive più. Solo il titolare.
 // Lo storico delle assegnazioni si scrive solo con tm_conta_assegna_conto: un periodo si chiude, non si sovrascrive.
 // Nel database il tipo si chiama 'principale'; a schermo «conto preferito», la parola di Umberto.
-var TIPI_CONTO = { principale: '⭐ Preferito', uscite: '💸 Uscite', cantiere: '🏗️ Cantiere' }
+var TIPI_CONTO = { principale: '⭐ Preferito', uscite: '💸 Uscite', cantiere: '🏗️ Cantiere', carta: '💳 Carta' }
+// 104.8 (Umberto, 7.12: una carta prepagata salvata col numero nel campo IBAN) — il tipo «Carta» (prepagata o di credito):
+// niente IBAN, solo nome e ULTIME 4 cifre. Il numero intero non si salva mai (lo taglia anche il database, CONT_1048_carta).
+// Una carta non incassa: mai sulla fattura (tendina IBAN, QR), mai conto preferito, mai su una commessa, mai «Su quale conto entra».
+// Può essere «Da quale conto esce» di un pagamento (uno scontrino pagato con la carta). Il conto «Uscite» resta un conto con IBAN.
+function eCarta(c) { return !!(c && c.tipo === 'carta') }
+function ultime4(testo) { return String(testo == null ? '' : testo).replace(/[^0-9]/g, '').slice(-4) }
+// Come si legge un conto a schermo: l'IBAN per intero, la carta con le sole ultime 4 cifre.
+function numeroConto(c) {
+  if (!c) return ''
+  return eCarta(c) ? 'carta •••• ' + (c.carta_ultime4 || '????') : ibanLeggibile(c.iban)
+}
+// Solo cifre, 4 oppure 12–19: è il numero (o la fine del numero) di una carta, non un IBAN.
+function sembraCarta(testo) {
+  var n = String(testo == null ? '' : testo).replace(/[\s.-]/g, '')
+  return /^[0-9]+$/.test(n) && (n.length === 4 || (n.length >= 12 && n.length <= 19))
+}
+// 104.8 (Umberto, 7.12) — il campo IBAN di un conto della ditta accetta SOLO un IBAN vero: forma + cifra di controllo. Blocca.
+function erroreIbanConto(iban) {
+  if (ibanCifraGiusta(iban)) return ''
+  if (sembraCarta(iban)) return '⛔ Questo non è un IBAN: sembra il numero di una carta. Per una carta scegli il tipo «💳 Carta» e scrivi solo le ultime 4 cifre.'
+  return '⛔ Questo non è un IBAN valido (la forma o la cifra di controllo non tornano): non si salva. Rileggilo dall\'estratto della banca.'
+}
 var contiAssegnazioni = []     // righe di tm_conta_rubrica_assegnazioni
 var ibanRubricaErrore = null   // lettura fallita: si dice a schermo, mai un elenco vuoto per silenzio
 var contoInAssegnazione = null
@@ -9351,7 +9375,7 @@ async function loadIbanRubrica(force) {
   try {
     const { data, error } = await sb
       .from('tm_conta_rubrica_conti')
-      .select('id, nome, banca, iban, qr_iban, valuta, tipo, attivo')
+      .select('*')   // 104.8 — anche carta_ultime4, se il database ce l'ha (prima di CONT_1048_carta non c'è: la pagina va lo stesso)
       .eq('azienda_id', currentAziendaId)
       .order('attivo', { ascending: false })
       .order('nome')
@@ -9372,7 +9396,7 @@ async function loadIbanRubrica(force) {
   }
 }
 
-// La cifra di controllo dell'IBAN (modulo 97). Serve a dare un avviso, non blocca mai.
+// La cifra di controllo dell'IBAN (modulo 97). 104.8 — nei «Conti della ditta» e sulla fattura blocca (erroreIbanConto).
 function ibanCifraGiusta(iban) {
   var s = ibanNudo(iban)
   if (!/^[A-Z]{2}[0-9]{2}[A-Z0-9]{10,30}$/.test(s)) return false
@@ -9393,7 +9417,7 @@ function eQrIban(iban) {
   return iid >= 30000 && iid <= 31999
 }
 function testoAvvisoIban(iban) {
-  return '⚠️ La cifra di controllo di questo IBAN non torna: rileggilo. Puoi salvarlo lo stesso.'
+  return erroreIbanConto(iban) || ''   // 104.8 — non si salva più «lo stesso»
 }
 
 function contoPrincipale() {
@@ -9431,11 +9455,15 @@ function avvisiRubricaConti(lista) {
     if (c.tipo !== 'principale' && /princip/i.test(c.nome || '')) {
       fuori.push('Il conto «' + c.nome + '» si chiama principale, ma il preferito è un altro' + (pr ? ' («' + pr.nome + '»)' : '') + '. Controlla quale è giusto: il preferito è quello che si stampa sulle fatture senza un conto scelto.')
     }
-    if (!ibanCifraGiusta(c.iban)) fuori.push('Il conto «' + c.nome + '»: la cifra di controllo dell\'IBAN non torna.')
+    if (eCarta(c)) return   // 104.8 — una carta non ha IBAN
+    if (!ibanCifraGiusta(c.iban)) fuori.push(sembraCarta(c.iban)
+      ? 'Il conto «' + c.nome + '»: nel campo IBAN non c\'è un IBAN. È una carta? Premi «💳 Trasforma in Carta» sul conto.'
+      : 'Il conto «' + c.nome + '»: l\'IBAN non è valido (forma o cifra di controllo). Correggilo con «✏️ Modifica».')
     if (eQrIban(c.iban)) fuori.push('Il conto «' + c.nome + '»: nel campo IBAN c\'è un QR-IBAN. Sulla fattura va l\'IBAN normale: spostalo nel campo QR-IBAN.')
   })
   att.forEach(function (c, i) {
-    var altro = att.slice(0, i).filter(function (x) { return ibanNudo(x.iban) === ibanNudo(c.iban) })[0]
+    if (eCarta(c)) return   // 104.8 — due carte non hanno «lo stesso IBAN»
+    var altro = att.slice(0, i).filter(function (x) { return !eCarta(x) && ibanNudo(x.iban) === ibanNudo(c.iban) })[0]
     if (altro) fuori.push('I conti «' + altro.nome + '» e «' + c.nome + '» hanno lo stesso IBAN.')
   })
   return fuori
@@ -9480,7 +9508,7 @@ function righeAvvisoEmissione(iban, cantiereId) {
 // ── I conti nei pagamenti ────────────────────────────────────────────────────
 // A schermo nome e IBAN stanno sempre insieme. Il nome è di Umberto: in stampa non esce mai (righeContoStampaHtml).
 function etichettaConto(c) {
-  return c.nome + ' · ' + String(TIPI_CONTO[c.tipo] || c.tipo).replace(/^\S+\s/, '') + ' · ' + c.valuta + ' · ' + ibanLeggibile(c.iban)
+  return c.nome + ' · ' + String(TIPI_CONTO[c.tipo] || c.tipo).replace(/^\S+\s/, '') + ' · ' + c.valuta + ' · ' + numeroConto(c)   // 104.8
 }
 function contoConIban(iban) {
   var n = ibanLeggibile(iban)
@@ -9507,10 +9535,11 @@ function contoSchermoHtml(f) {
     (c ? '<div class="dim">Il nome del conto lo vedi solo tu: sulla stampa escono IBAN, banca e intestatario.</div>'
        : '<div class="dim">Questo IBAN non è fra i «Conti della ditta».</div>') + '</div>'
 }
-function riempiTendinaConti(idSelect, valore) {
+function riempiTendinaConti(idSelect, valore, verso) {
   var sel = el(idSelect)
   if (!sel) return
-  var lista = (ibanRubrica || []).filter(function (c) { return c.attivo || c.id === valore })
+  // 104.8 — «Su quale conto entra»: mai una carta (non incassa). «Da quale conto esce»: sì (pagato con la carta).
+  var lista = (ibanRubrica || []).filter(function (c) { return (c.attivo || c.id === valore) && !(verso === 'entrata' && eCarta(c) && c.id !== valore) })
   sel.innerHTML = '<option value="">— non indicato —</option>' + lista.map(function (c) {
     return '<option value="' + esc(c.id) + '">' + esc(etichettaConto(c)) + '</option>'
   }).join('')
@@ -9538,7 +9567,7 @@ function contoPropostoEntrata(f) {
 }
 function tagContoPagamento(p) {
   var c = p.conto_id ? contoDaId(p.conto_id) : null
-  return c ? ' <span class="pag-rata-tag">🏦 ' + esc(c.nome) + ' — ' + esc(ibanLeggibile(c.iban)) + '</span>' : ''
+  return c ? ' <span class="pag-rata-tag">' + (eCarta(c) ? '💳 ' : '🏦 ') + esc(c.nome) + ' — ' + esc(numeroConto(c)) + '</span>' : ''   // 104.8
 }
 
 // ── Editor fattura: selezione IBAN ───────────────────────────────────────────
@@ -9549,7 +9578,7 @@ function buildEditorIbanOptions(currentIban) {
   var pref = contoPrincipale()
   var defMask = pref ? ': ' + pref.nome + ' — ' + ibanLeggibile(pref.iban) : (a.iban ? ' (' + ibanLeggibile(a.iban) + ')' : ' (non impostato)')
   var out = '<option value="">Conto preferito' + esc(defMask) + '</option>'
-  var attive = (ibanRubrica || []).filter(function (x) { return x.attivo })
+  var attive = (ibanRubrica || []).filter(function (x) { return x.attivo && !eCarta(x) })   // 104.8 — una carta non va mai sulla fattura
   for (var i = 0; i < attive.length; i++) {
     var e = attive[i]
     var sel = (currentIban && ibanNudo(e.iban) === ibanNudo(currentIban)) ? ' selected' : ''
@@ -9588,7 +9617,7 @@ function onIbanSaveToggle(checked) {
   var lbl = el('f-fat-iban-label')
   if (lbl) lbl.style.display = checked ? 'block' : 'none'
 }
-function updateEditorIbanState() { /* riservato: nessuna azione live necessaria */ }
+function updateEditorIbanState() { avvisoIbanManualeFattura() }   // 104.8 — l'avviso mentre si scrive
 
 // IBAN effettivo da salvare in tm_conta_fatture.iban.
 // 104 — '' su una fattura nuova: il principale di oggi, scritto sulla fattura. Su una già salvata senza IBAN resta vuoto.
@@ -9604,6 +9633,17 @@ function resolveEditorIban() {
   return v
 }
 
+// 104.8 (Umberto, 7.12) — «➕ Nuovo IBAN…» sulla fattura: è un conto della ditta, vale la stessa regola. Si ferma prima di salvare.
+function controllaIbanManualeFattura() {
+  var sel = el('f-fat-iban-select')
+  if (!sel || sel.value !== '__new__') return
+  var manual = el('f-fat-iban-manual') ? el('f-fat-iban-manual').value.trim() : ''
+  if (manual && erroreIbanConto(manual)) throw new Error('IBAN della fattura: ' + erroreIbanConto(manual).replace(/^⛔\s*/, '') + ' La fattura non è stata salvata.')
+}
+function avvisoIbanManualeFattura() {
+  var manual = el('f-fat-iban-manual') ? el('f-fat-iban-manual').value.trim() : ''
+  html('f-fat-iban-avviso', (manual && erroreIbanConto(manual)) ? '<div class="pag-nota conto-avviso">' + esc(erroreIbanConto(manual)) + '</div>' : '')
+}
 // Se "nuovo IBAN" + "salva in rubrica" spuntato: crea il conto (non bloccante)
 async function maybeSaveNewIbanToRubrica() {
   var sel = el('f-fat-iban-select')
@@ -9651,14 +9691,15 @@ function rigaContoHtml(e) {
       (e.attivo ? '' : ' ' + badge('warn', '🔒 non attivo')) +
     '</div>' +
     // FASE 18 — per intero: è l'elenco da cui si sceglie quale conto cambiare, e sbagliare riga si paga caro.
-    '<div class="iban-mask">' + esc(ibanLeggibile(e.iban)) + '</div>' +
+    '<div class="iban-mask">' + esc(numeroConto(e)) + '</div>' +   // 104.8 — la carta: solo le ultime 4
+    avvisoNonIbanHtml(e) +
     (e.qr_iban ? '<div class="dim">QR-IBAN: ' + esc(ibanLeggibile(e.qr_iban)) + '</div>' : '') +
     (e.banca ? '<div class="dim">Banca: ' + esc(e.banca) + '</div>' : '') +
     commesse +
     '<div class="conto-tasti">' +
-      ((e.attivo && e.tipo !== 'principale') ? '<button type="button" class="btn-primary conto-tasto" onclick="faiContoPreferito(\'' + e.id + '\')">⭐ Fai preferito</button>' : '') +
+      ((e.attivo && e.tipo !== 'principale' && !eCarta(e)) ? '<button type="button" class="btn-primary conto-tasto" onclick="faiContoPreferito(\'' + e.id + '\')">⭐ Fai preferito</button>' : '') +
       '<button type="button" class="btn-secondary conto-tasto" onclick="editIbanEntry(\'' + e.id + '\')">✏️ Modifica</button>' +
-      (e.attivo ? '<button type="button" class="btn-secondary conto-tasto" onclick="apriAssegnaConto(\'' + e.id + '\')">🏗️ Assegna a commessa</button>' : '') +
+      ((e.attivo && !eCarta(e)) ? '<button type="button" class="btn-secondary conto-tasto" onclick="apriAssegnaConto(\'' + e.id + '\')">🏗️ Assegna a commessa</button>' : '') +
       '<button type="button" class="btn-secondary conto-tasto" onclick="mostraStoricoConto(\'' + e.id + '\')">📜 Storico</button>' +
       (e.attivo
         ? (e.tipo === 'principale' ? '' : '<button type="button" class="btn-secondary conto-tasto" onclick="toggleIbanChiuso(\'' + e.id + '\', false)">🔒 Disattiva</button>')
@@ -9668,10 +9709,43 @@ function rigaContoHtml(e) {
   '</div>'
 }
 
+// 104.8 (Umberto, 7.12) — un conto salvato prima con qualcosa che non è un IBAN. Se sono solo cifre (una carta), il tasto
+// per trasformarlo in Carta con le ultime 4; se no, si corregge con «✏️ Modifica». La modifica la fa Umberto e va nello storico.
+function avvisoNonIbanHtml(e) {
+  if (!e || eCarta(e) || ibanCifraGiusta(e.iban)) return ''
+  if (!sembraCarta(e.iban)) return '<div class="pag-nota conto-avviso">⚠️ Non è un IBAN valido (forma o cifra di controllo): correggilo con «✏️ Modifica», se no la fattura non si fa pagare su questo conto.</div>'
+  var u4 = ultime4(e.iban)
+  return '<div class="pag-nota conto-avviso">⚠️ Non è un IBAN: è una carta? Nel campo IBAN ci sono solo cifre (…' + esc(u4) + ').' +
+    '<div class="conto-tasti"><button type="button" class="btn-primary conto-tasto" onclick="trasformaInCarta(\'' + esc(e.id) + '\')">💳 Trasforma in Carta (ultime 4: ' + esc(u4) + ')</button></div></div>'
+}
+async function trasformaInCarta(id) {
+  var c = contoDaId(id)
+  if (!c || eCarta(c)) return
+  var u4 = ultime4(c.iban)
+  if (u4.length !== 4) { showFattureBanner('iban-banner', 'err', 'Nel campo IBAN di «' + c.nome + '» non ci sono 4 cifre: correggilo con «✏️ Modifica».'); return }
+  if (c.tipo === 'principale') { showFattureBanner('iban-banner', 'err', '«' + c.nome + '» è il conto preferito: prima scegline un altro, poi trasformalo in Carta.'); return }
+  var aperte = commesseApertePerConto(id)
+  if (aperte.length) { showFattureBanner('iban-banner', 'err', '«' + c.nome + '» incassa per ' + aperte.map(function (a) { return cantiereLabel(a.cantiere_id) }).join(', ') + ': una carta non incassa. Prima premi «↩️ Torna al preferito».'); return }
+  if (!window.confirm('Il conto «' + c.nome + '» diventa una 💳 Carta con le ultime 4 cifre ' + u4 + '.\n\n' +
+      'Il campo IBAN si svuota. La carta non si potrà scegliere sulle fatture, come conto preferito o per una commessa: ' +
+      'resta per i pagamenti in uscita. Il cambio va nello storico del conto.\n\nContinuare?')) return
+  try {
+    const { data, error } = await sb.from('tm_conta_rubrica_conti').update({ tipo: 'carta', iban: null, qr_iban: null, carta_ultime4: u4 })
+      .eq('id', id).eq('azienda_id', currentAziendaId).select('id')
+    if (error) throw error
+    if (!data || !data.length) throw new Error('nessuna riga cambiata. Ricarica la pagina.')
+    await loadIbanRubrica(true)
+    await renderIbanRubrica()
+    showFattureBanner('iban-banner', 'ok', '«' + c.nome + '» adesso è una 💳 Carta (•••• ' + u4 + '). Il cambio è nello storico del conto.')
+  } catch (e) {
+    showFattureBanner('iban-banner', 'err', 'Trasformazione in Carta: ' + erroreConto(e))
+  }
+}
+
 // In cima alla Rubrica: qual è il preferito, e il tasto per cambiarlo. Lo cambia solo il titolare, quando vuole.
 function riquadroPreferitoHtml(lista) {
   var p = (lista || []).filter(function (c) { return c.tipo === 'principale' && c.attivo })[0]
-  var altri = (lista || []).filter(function (c) { return c.attivo && c.tipo !== 'principale' })
+  var altri = (lista || []).filter(function (c) { return c.attivo && c.tipo !== 'principale' && !eCarta(c) })   // 104.8 — una carta non è mai il preferito
   return '<div class="conto-preferito">' +
     '<div class="form-label">⭐ Il tuo conto preferito</div>' +
     (p ? '<div class="conto-preferito-nome">' + esc(p.nome) + '</div><div class="iban-mask">' + esc(ibanLeggibile(p.iban)) + '</div>'
@@ -9709,10 +9783,27 @@ async function renderIbanRubrica() {
     (list.length ? list.map(rigaContoHtml).join('') : '<div class="dim" style="padding:6px 0">Nessun conto registrato.</div>')
 }
 
+// 104.8 — il tipo Carta: niente IBAN né QR-IBAN, solo le ultime 4 cifre.
+function aggiornaFormTipoConto() {
+  var carta = getVal('iban-form-tipo') === 'carta'
+  ;['iban-form-iban-box', 'iban-form-qr-box'].forEach(function (id) { var b = el(id); if (b) b.style.display = carta ? 'none' : '' })
+  var cb = el('iban-form-carta-box'); if (cb) cb.style.display = carta ? '' : 'none'
+  if (carta) { setVal('iban-form-iban', ''); setVal('iban-form-qr', ''); html('iban-form-avviso', ''); html('iban-form-qr-avviso', '') }
+}
+// Più di 4 cifre: restano le ultime 4, subito, anche a schermo. Il numero intero non resta nel campo e non parte mai.
+function controllaUltime4() {
+  var c = el('iban-form-ultime4')
+  if (!c) return
+  var v = String(c.value || ''), cifre = v.replace(/[^0-9]/g, '')
+  var tagliato = cifre.length > 4
+  if (tagliato || cifre !== v) c.value = cifre.slice(-4)
+  html('iban-form-ultime4-avviso', tagliato
+    ? '<div class="pag-nota conto-avviso">✂️ Tengo solo le ultime 4 cifre (' + esc(cifre.slice(-4)) + '): il numero intero della carta non si salva mai.</div>' : '')
+}
 function controllaIbanForm() {
   var iban = getVal('iban-form-iban'), qr = getVal('iban-form-qr')
   html('iban-form-avviso',
-    ((iban && !ibanCifraGiusta(iban)) ? '<div class="pag-nota conto-avviso">' + esc(testoAvvisoIban(iban)) + '</div>' : '') +
+    ((iban && !ibanCifraGiusta(iban)) ? '<div class="pag-nota conto-avviso">' + esc(erroreIbanConto(iban)) + '</div>' : '') +
     ((iban && eQrIban(iban)) ? '<div class="pag-nota conto-avviso">⚠️ Questo è un QR-IBAN: qui va l\'IBAN normale, il QR-IBAN ha il suo campo.</div>' : ''))
   html('iban-form-qr-avviso', (qr && !(eQrIban(qr) && ibanCifraGiusta(qr)))
     ? '<div class="pag-nota conto-avviso">⚠️ Questo non è un QR-IBAN: non si salva. Le cifre 5-9 devono stare fra 30000 e 31999 e le cifre di controllo devono tornare.</div>' : '')
@@ -9724,6 +9815,9 @@ function riempiFormConto(e) {
   setVal('iban-form-qr', (e && e.qr_iban) ? ibanLeggibile(e.qr_iban) : '')
   setVal('iban-form-valuta', e ? e.valuta : 'CHF')
   setVal('iban-form-tipo', e ? e.tipo : 'cantiere')
+  setVal('iban-form-ultime4', (e && e.carta_ultime4) || '')   // 104.8
+  html('iban-form-ultime4-avviso', '')
+  aggiornaFormTipoConto()
   var ePreferito = !!(e && e.tipo === 'principale' && e.attivo)
   if (el('iban-form-tipo')) el('iban-form-tipo').disabled = ePreferito
   html('iban-form-tipo-nota', ePreferito ? '<div class="form-hint">È il conto preferito. Per cambiarlo premi «⭐ Fai preferito» su un altro conto.</div>' : '')
@@ -9772,22 +9866,39 @@ async function rileggiIbanAziendale() {
 }
 function erroreConto(e) {
   if (e && e.code === '23505') return 'C\'è già un conto preferito attivo: premi «⭐ Fai preferito» sul conto che vuoi.'
+  // 104.8 — prima di CONT_1048_carta il database non conosce la carta; dopo, rifiuta un IBAN che non è un IBAN.
+  var m = String((e && e.message) || '')
+  if ((e && e.code === '42703') || /carta_ultime4/.test(m) || /tipo_check/.test(m)) return 'il database non ha ancora il tipo «Carta» (serve l\'aggiornamento CONT_1048_carta, con l\'ok di Umberto). Niente è stato salvato.'
+  if (/rubrica_iban_vero|rubrica_iban_o_carta/.test(m)) return 'questo non è un IBAN valido: il database non lo salva. Una carta va col tipo «💳 Carta».'
   return (e && e.message) || String(e)
 }
 
 async function saveIbanEntry() {
   var nome = getVal('iban-form-etichetta')
-  var iban = ibanNudo(getVal('iban-form-iban'))
   var tipo = getVal('iban-form-tipo') || 'cantiere'
-  if (!nome || !iban) { showFattureBanner('iban-banner', 'err', 'Servono il nome del conto e l\'IBAN.'); return }
+  var carta = tipo === 'carta'   // 104.8
+  var iban = carta ? '' : ibanNudo(getVal('iban-form-iban'))
+  var u4 = carta ? ultime4(getVal('iban-form-ultime4')) : ''
+  if (carta) {
+    if (!nome || u4.length !== 4) { showFattureBanner('iban-banner', 'err', 'Per una carta servono il nome e le ultime 4 cifre.'); return }
+  } else {
+    if (!nome || !iban) { showFattureBanner('iban-banner', 'err', 'Servono il nome del conto e l\'IBAN.'); return }
+    // 104.8 (Umberto, 7.12) — solo un IBAN vero: forma + cifra di controllo. Prima era un avviso («Puoi salvarlo lo stesso»).
+    if (erroreIbanConto(iban)) { showFattureBanner('iban-banner', 'err', erroreIbanConto(iban)); controllaIbanForm(); return }
+  }
   if (!currentAziendaId) { showFattureBanner('iban-banner', 'err', 'Azienda non trovata.'); return }
   var prima = editingIbanId ? contoDaId(editingIbanId) : null
+  if (carta && prima && commesseApertePerConto(prima.id).length) {
+    showFattureBanner('iban-banner', 'err', '«' + prima.nome + '» incassa per una commessa: una carta non incassa. Prima premi «↩️ Torna al preferito».'); return
+  }
   var altro = contoPrincipale()
   var diventaPrincipale = tipo === 'principale' && !(prima && prima.tipo === 'principale' && prima.attivo)
   if (diventaPrincipale && altro && !window.confirm(testoCambioPreferito(altro.nome, nome))) return
   var campi = { nome: nome, banca: getVal('iban-form-banca') || null, iban: iban, qr_iban: ibanNudo(getVal('iban-form-qr')) || null, valuta: getVal('iban-form-valuta') || 'CHF',
                 // Il passaggio a principale lo fa la funzione, tutto insieme: l'indice ne vuole uno solo.
                 tipo: diventaPrincipale ? ((prima && prima.tipo) || 'cantiere') : tipo }
+  // 104.8 — la carta: niente IBAN, le ultime 4. (carta_ultime4 si manda SOLO per una carta: prima di CONT_1048_carta la colonna non c'è.)
+  if (carta) { campi.iban = null; campi.qr_iban = null; campi.carta_ultime4 = u4 }
   var btn = el('iban-form-save-btn'); if (btn) btn.disabled = true
   try {
     var id = editingIbanId
@@ -9806,15 +9917,14 @@ async function saveIbanEntry() {
       const { error: eP } = await sb.rpc('tm_conta_fai_principale', { p_conto: id })
       if (eP) throw eP
     }
-    var ibanCambiato = !!(prima && ibanNudo(prima.iban) !== iban)
+    var ibanCambiato = !!(prima && !carta && ibanNudo(prima.iban) !== iban)
     closeIbanForm()
     await loadIbanRubrica(true)
     await rileggiIbanAziendale()
     await renderIbanRubrica()
     var msg = 'Conto salvato alle ' + oraAdesso() + '.'
     if (ibanCambiato) msg += ' Le fatture già fatte tengono l\'IBAN di prima.'
-    if (!ibanCifraGiusta(iban)) showFattureBanner('iban-banner', 'warn', msg + ' ' + testoAvvisoIban(iban))
-    else showFattureBanner('iban-banner', 'ok', msg)
+    showFattureBanner('iban-banner', 'ok', msg + (carta ? ' 💳 Carta •••• ' + u4 + ': non si sceglie sulle fatture, solo per i pagamenti in uscita.' : ''))
   } catch (e) {
     showFattureBanner('iban-banner', 'err', 'Salvataggio del conto: ' + erroreConto(e))
   } finally {
@@ -9853,6 +9963,7 @@ function testoCambioPreferito(primaNome, dopoNome) {
 async function faiContoPreferito(id) {
   var c = contoDaId(id), prima = contoPrincipale()
   if (!c) return
+  if (eCarta(c)) { showFattureBanner('iban-banner', 'err', '«' + c.nome + '» è una carta: il conto preferito si stampa sulle fatture, deve avere un IBAN.'); return }   // 104.8
   if (prima && prima.id === id) { showFattureBanner('iban-banner', 'ok', '«' + c.nome + '» è già il conto preferito.'); return }
   if (!window.confirm(testoCambioPreferito(prima ? prima.nome : '—', c.nome))) return
   try {
@@ -9994,12 +10105,13 @@ async function mostraContiCancellati() {
 async function apriAssegnaConto(id) {
   var c = contoDaId(id)
   if (!c) return
+  if (eCarta(c)) { showFattureBanner('iban-banner', 'err', '«' + c.nome + '» è una carta: una carta non incassa, a una commessa si assegna un conto con IBAN.'); return }   // 104.8
   try { await loadCantieri() } catch (e) {
     showFattureBanner('iban-banner', 'err', 'Non riesco a leggere le commesse: ' + (e.message || e))
     return
   }
   contoInAssegnazione = id
-  html('conto-assegna-conto', '🏦 <strong>' + esc(c.nome) + '</strong> · ' + esc(ibanLeggibile(c.iban)))
+  html('conto-assegna-conto', '🏦 <strong>' + esc(c.nome) + '</strong> · ' + esc(numeroConto(c)))
   var commesse = (cantieriCache || []).slice().sort(function (a, b) {
     return (cantiereAttivo(a) ? 0 : 1) - (cantiereAttivo(b) ? 0 : 1) || String(a.nome || '').localeCompare(String(b.nome || ''))
   })
@@ -10072,7 +10184,7 @@ async function togliAssegnazioneConto(cantiereId) {
 }
 
 // ── Lo storico di un conto: le commesse con le date, e i cambi ───────────────
-var CAMPI_CONTO = { creato: 'Creato', cancellato: 'Cancellato', nome: 'Nome', banca: 'Banca', iban: 'IBAN', qr_iban: 'QR-IBAN', valuta: 'Valuta', tipo: 'Tipo', attivo: 'Attivo' }
+var CAMPI_CONTO = { creato: 'Creato', cancellato: 'Cancellato', nome: 'Nome', banca: 'Banca', iban: 'IBAN', qr_iban: 'QR-IBAN', valuta: 'Valuta', tipo: 'Tipo', attivo: 'Attivo', carta_ultime4: 'Ultime 4 cifre della carta' }
 function storicoContoHtml(assegnazioni, modifiche) {
   var a = assegnazioni.map(function (x) {
     return '<div class="conto-storico-riga">🏗️ <strong>' + esc(cantiereLabel(x.cantiere_id)) + '</strong> · dal ' + esc(fmtDate(x.dal)) +
@@ -23524,7 +23636,7 @@ async function apriModificaPagamento(idPagamento) {
     setVal('pag-importo', pg.importo == null ? '' : pg.importo)
     setVal('pag-metodo', pg.metodo || '')
     setVal('pag-riferimento', pg.riferimento || '')
-    riempiTendinaConti('pag-conto', pg.conto_id || '')   // 104
+    riempiTendinaConti('pag-conto', pg.conto_id || '', verso)   // 104 · 104.8 (carta solo in uscita)
     vestiFinestraPagamento(true, rimborso)
 
     // La rata: se questo pagamento ne salda una, il collegamento resta com'e'.
@@ -23650,7 +23762,7 @@ async function apriRegistraPagamento(tabella, id, importoDoc, verso, nome, opzio
   // 104 — da quale conto esce, su quale entra. Una proposta: si cambia, e si può lasciare vuoto.
   var fattConto = null
   if (tabella === 'tm_conta_fatture') { try { fattConto = await trovaDocumento(tabella, id) } catch (_) { /* resta il principale */ } }
-  riempiTendinaConti('pag-conto', verso === 'entrata' ? contoPropostoEntrata(fattConto) : contoPropostoUscita())
+  riempiTendinaConti('pag-conto', verso === 'entrata' ? contoPropostoEntrata(fattConto) : contoPropostoUscita(), verso)   // 104.8
   if (el('pag-conto-label')) el('pag-conto-label').textContent = verso === 'entrata' ? 'Su quale conto entra' : 'Da quale conto esce'
   html('pag-conto-avviso', ibanRubricaErrore ? '<div class="pag-nota conto-avviso">⚠️ «Conti della ditta» non leggibili: il conto resta vuoto.</div>' : '')
   setVal('pag-riferimento', (opzioni && opzioni.riferimento) || '')
