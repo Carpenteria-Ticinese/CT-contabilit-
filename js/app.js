@@ -305,8 +305,10 @@ function badgePagamento(verso, stato) {
 //   aperto   -> «🔵 Non incassato · 12.400,00 CHF»
 //   parziale -> «🟠 Incassato in parte — residuo 3.200,00 CHF»
 //   pagato   -> «✅ Incassato»
-function badgePagamentoConResiduo(verso, stato, tabella, id, totale) {
-  var vB = (typeof valutaDoc === 'function') ? valutaDoc(tabella, id) : 'CHF'   // 104.8 (controllo b) — la valuta del documento
+function badgePagamentoConResiduo(verso, stato, tabella, id, totale, valuta) {
+  // 104.8 (controllo b) — la valuta del documento. 104.8 (prova unica dei totali) — data da chi chiama quando il documento
+  // non è negli elenchi in memoria (Archivio): prima lì «Non incassato · 300.80 CHF» su una fattura in USD.
+  var vB = valuta ? String(valuta).toUpperCase() : ((typeof valutaDoc === 'function') ? valutaDoc(tabella, id) : 'CHF')
   // 61b — lo stato che si LEGGE tiene conto anche delle note di credito; quello
   // nel database resta del trigger, che conta solo i pagamenti.
   var statoVero = statoConStorno(tabella, id, totale, stato)
@@ -5130,9 +5132,13 @@ function riepilogoPrimo(d) {
   return !!((d && d.fuoriCambio && d.fuoriCambio.n) || (d && d.erroreCambi))
 }
 // 104.7 (controllo R4) — il CSV di una sezione con documenti fuori (es. acquisti.csv) ha la riga ATTENZIONE in cima.
-function aoaCsvConAvviso(d, sezione, da, a) {
+// 104.8 (Direttore, 7.12: prova unica dei totali) — lo stesso nei fogli dell'Excel (foglio = true): il foglio che ha un documento
+// fuori dal suo totale lo dice in cima, non solo il Riepilogo. Un foglio o un CSV senza documenti fuori resta uguale.
+function aoaCsvConAvviso(d, sezione, da, a, foglio) {
   var f = fuoriDellaSezione(d, sezione.nome)
   if (!f.n) return sezione.aoa
+  if (foglio) return [['ATTENZIONE: ' + testoAvvisoCambio(f, 'in questo foglio') + ' ' +
+                       (f.n > 1 ? 'Sono' : 'È') + ' nel foglio «Manca il cambio».']].concat(sezione.aoa)
   return [['ATTENZIONE: ' + testoAvvisoCambio(f, 'in questo file') + ' ' +
            (f.n > 1 ? 'Sono' : 'È') + ' nel file CT_export_' + da + '_' + a + '_manca-il-cambio.csv.']].concat(sezione.aoa)
 }
@@ -5330,7 +5336,7 @@ async function exportExcel() {
     var primo = riepilogoPrimo(d)
     if (primo) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetRiepilogo(d, sez, da, a)), 'Riepilogo')
     for (var i = 0; i < sezioni.length; i++) {
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sezioni[i].aoa), sezioni[i].nome)
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoaCsvConAvviso(d, sezioni[i], da, a, true)), sezioni[i].nome)   // 104.8
     }
     if (!primo) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetRiepilogo(d, sez, da, a)), 'Riepilogo')
     XLSX.writeFile(wb, exportFileName(da, a, 'xlsx'))
@@ -5740,7 +5746,7 @@ function fattureRowActions(f) {
   }
   // 52·E — l'ultimo pagamento si annulla dalla riga, con la stessa DELETE e la
   // stessa conferma della scheda.
-  if (f.stato === 'emessa') a += bottoneAnnullaUltimo('tm_conta_fatture', f.id)
+  if (f.stato === 'emessa') a += bottoneAnnullaUltimo('tm_conta_fatture', f.id, f.valuta)
   return a
 }
 
@@ -6026,7 +6032,7 @@ async function initArchivioPage() {
           (f.archivio_nascosto ? ' ' + badge('info', '🗄️ Archivio nascosto') : '') +
           (nota
             ? (daRimb > 0.005 ? ' ' + badge('warn', '↩️ da rimborsare ' + fmtNumIt(daRimb) + ' ' + String(f.valuta || 'CHF').toUpperCase()) : '')
-            : (f.stato === 'emessa' ? ' ' + badgePagamentoConResiduo('entrata', f.stato_pagamento, 'tm_conta_fatture', f.id, f.totale) : '')),
+            : (f.stato === 'emessa' ? ' ' + badgePagamentoConResiduo('entrata', f.stato_pagamento, 'tm_conta_fatture', f.id, f.totale, f.valuta) : '')),
         cantieri: cantieriDelDocumento('fattura', f.id)
       })
     })
@@ -6818,7 +6824,7 @@ function renderFattureTable() {
         (f.tipo === 'nota_credito'
           ? ' ' + badge('warn', '↩️ ' + esc(testoNotaStorna(f.id)))
           : (f.stato === 'emessa'
-              ? ' ' + badgePagamentoConResiduo('entrata', f.stato_pagamento, 'tm_conta_fatture', f.id, f.totale)
+              ? ' ' + badgePagamentoConResiduo('entrata', f.stato_pagamento, 'tm_conta_fatture', f.id, f.totale, f.valuta)
               : '')) +
         // 81 — la spia «PDF non nel pacchetto» non c'e' piu': il pacchetto
         // genera da se' il PDF di ogni fattura di vendita che non ne ha uno
@@ -10832,7 +10838,7 @@ function rigaStatoVenditaHtml(f) {
   if (c !== 'incassata' && c !== 'annullata') return ''
   return '<div class="stato-vendita-riga">' + (c === 'annullata'
     ? badge('err', '🚫 Annullata')
-    : badgePagamentoConResiduo('entrata', f.stato_pagamento, 'tm_conta_fatture', f.id, f.totale)) + '</div>'
+    : badgePagamentoConResiduo('entrata', f.stato_pagamento, 'tm_conta_fatture', f.id, f.totale, f.valuta)) + '</div>'
 }
 
 // Il riquadro che resta sulla scheda di un documento annullato: quando, e
@@ -11600,7 +11606,7 @@ function statoEAvvisoAcquisto(a) {
   var av = avvisoScadenzaFornitore(a.scadenza, statoVero)
   var cf = avvisoConfermaAcquisto(a)   // 79·1
   var bo = badgeOrdine(a)   // 89·7
-  return badgePagamentoConResiduo('uscita', a.stato_pagamento, 'tm_conta_fatture_acquisto', a.id, a.importo) +
+  return badgePagamentoConResiduo('uscita', a.stato_pagamento, 'tm_conta_fatture_acquisto', a.id, a.importo, a.valuta) +
     (bo ? ' ' + bo : '') +
     (av ? ' ' + av : '') +
     (cf ? ' ' + badge('err', '⚠️ ' + testoAvvisoConferma(cf, true)) : '')
@@ -11633,7 +11639,7 @@ function acquistiRowActions(a) {
       // v51 — l'icona da sola non diceva niente: ora ha la parola, come tutto.
       : '<button class="icon-btn incasso" title="Registra un pagamento su questa fattura" onclick="event.stopPropagation(); apriRegistraPagamento(\'tm_conta_fatture_acquisto\', \'' + a.id + '\', ' + (safeNum(a.importo) || 0) + ', \'uscita\', \'' + esc(String(a.fornitore || '').replace(/\x27/g, '')) + '\')">💳 Paga</button>') +
     // 52·E — come sulle fatture di vendita.
-    bottoneAnnullaUltimo('tm_conta_fatture_acquisto', a.id) +
+    bottoneAnnullaUltimo('tm_conta_fatture_acquisto', a.id, a.valuta) +
     '<button class="icon-btn danger" title="Elimina" onclick="event.stopPropagation(); deleteAcquisto(\'' + a.id + '\')">🗑️</button>'
 }
 
@@ -19666,6 +19672,13 @@ function fuoriDellaSezione(d, nomeSezione) {
   if (nomeSezione === 'Spese e movimenti') (fcd.spese || []).forEach(function (pr) {
     segnaFuoriCambio(f, pr.mov.origine_tipo + ':' + pr.mov.origine_id, pr.mov.valuta, pr.mov.importo, pr.mov.descrizione || pr.mov.ente || '', pr.mov.data)
   })
+  // 104.8 (prova unica dei totali) — anche i fogli «Perdite su debitori» e «Sconti di cassa»: prima senza ATTENZIONE.
+  if (nomeSezione === 'Perdite su debitori' || nomeSezione === 'Sconti di cassa') (fcd.stralci || []).forEach(function (p) {
+    var sc = p.tipo === 'sconto_cassa'
+    if (sc !== (nomeSezione === 'Sconti di cassa')) return
+    segnaFuoriCambio(f, 'stralcio:' + p.stralcio.id, p.fattura.valuta, p.importo,
+                     (sc ? 'Sconto di cassa fattura ' : 'Stralcio fattura ') + (p.fattura.numero || ''), p.stralcio.data)
+  })
   return f
 }
 // L'elenco dei documenti fuori: al massimo 10, poi «e altri N».
@@ -22766,12 +22779,14 @@ function costruisciWorkbookPacchetto(r, mappa, da, a) {
   var primo = riepilogoPrimo(d)
   if (primo) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetRiepilogo(d, sez, da, a)), 'Riepilogo')
 
-  if (d.vendite.length)  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetVendite(d.vendite, ds, false, mappa)), 'Vendite')
-  if (d.note.length)     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetVendite(d.note, ds, true, mappa)), 'Note di credito')
-  if (d.acquisti.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetAcquisti(d.acquisti, ds, mappa)), 'Acquisti')
-  if (d.spese.length)    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetSpese(d.spese, mappa)), 'Spese e movimenti')
-  if (d.perdite && d.perdite.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetPerdite(d.perdite)), 'Perdite su debitori')   // 84
-  if (d.sconti && d.sconti.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetSconti(d.sconti)), 'Sconti di cassa')   // 91
+  // 104.8 (prova unica dei totali) — ogni foglio con un documento fuori dal suo totale ha l'ATTENZIONE in cima (aoaCsvConAvviso, foglio).
+  function conAvviso(nome, aoa) { return aoaCsvConAvviso(d, { nome: nome, aoa: aoa }, da, a, true) }
+  if (d.vendite.length)  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(conAvviso('Vendite', buildSheetVendite(d.vendite, ds, false, mappa))), 'Vendite')
+  if (d.note.length)     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(conAvviso('Note di credito', buildSheetVendite(d.note, ds, true, mappa))), 'Note di credito')
+  if (d.acquisti.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(conAvviso('Acquisti', buildSheetAcquisti(d.acquisti, ds, mappa))), 'Acquisti')
+  if (d.spese.length)    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(conAvviso('Spese e movimenti', buildSheetSpese(d.spese, mappa))), 'Spese e movimenti')
+  if (d.perdite && d.perdite.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(conAvviso('Perdite su debitori', buildSheetPerdite(d.perdite))), 'Perdite su debitori')   // 84
+  if (d.sconti && d.sconti.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(conAvviso('Sconti di cassa', buildSheetSconti(d.sconti))), 'Sconti di cassa')   // 91
   if (d.fuoriCambio && d.fuoriCambio.n) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetMancaCambio(d, mappa)), 'Manca il cambio')   // 104.7
 
   // Le spese di cantiere stanno in un foglio SEPARATO e non si sommano mai agli
@@ -23045,17 +23060,19 @@ function ultimoPagamentoDi(tabella, id) {
 
 // Il bottone «Annulla ultimo» per la riga di un elenco. Vuoto se non c'e'
 // niente da annullare. Nomina gia' nel titolo QUALE pagamento toglierebbe.
-function bottoneAnnullaUltimo(tabella, id) {
+function bottoneAnnullaUltimo(tabella, id, valuta) {
   var u = ultimoPagamentoDi(tabella, id)
   if (!u) return ''
   var imp = fmtNumIt(u.importo), dt = fmtDate(u.data)
+  // 104.8 (prova unica dei totali) — il pagamento è nella valuta del documento (prima «2'000.03 CHF» su una fattura in EUR).
+  var vU = String(valuta || ((typeof valutaDoc === 'function') ? valutaDoc(tabella, id) : 'CHF')).toUpperCase()
   // E1 — «Annulla» sembrava «annulla l'ultima modifica». Quello che fa e'
   // cancellare un pagamento, e dice QUALE: importo e data stanno sul bottone,
   // sempre visibili — sul telefono il tooltip non esiste. Il cestino e'
   // l'icona di una cancellazione, ed e' una cancellazione.
-  return '<button class="icon-btn danger elimina-pag" title="Cancella il pagamento di ' + esc(imp) + ' CHF del ' + esc(dt) + '" ' +
+  return '<button class="icon-btn danger elimina-pag" title="Cancella il pagamento di ' + esc(imp) + ' ' + esc(vU) + ' del ' + esc(dt) + '" ' +
     'onclick="event.stopPropagation(); eliminaPagamento(\'' + esc(u.id) + '\', \'' + esc(imp) + '\', \'' + esc(dt) + '\')">' +
-    '🗑️ Elimina pagamento<span class="elimina-pag-dettaglio">' + esc(imp) + ' CHF · ' + esc(dt) + '</span></button>'
+    '🗑️ Elimina pagamento<span class="elimina-pag-dettaglio">' + esc(imp) + ' ' + esc(vU) + ' · ' + esc(dt) + '</span></button>'
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
