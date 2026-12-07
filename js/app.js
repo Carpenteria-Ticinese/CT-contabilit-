@@ -20205,7 +20205,9 @@ async function applicaTestoLettura(testo) {
     if (v.valuta)             setVal('a-valuta', v.valuta)
     aggiornaCampoCambio('a'); onCambioImporto('a')   // 104.8 — i campi del cambio seguono valuta e importo letti
     if (v.imponibile != null) setVal('a-imponibile', v.imponibile)
-    if (v.iva != null)        setVal('a-iva', v.iva)
+    // 104.8 (Direttore, 7.12.2026: «un'IVA sbagliata tocca i soldi») — sempre, come le tasse legali: senza IVA letta il campo
+    // si svuota. Prima restava l'IVA della lettura di prima (es. 8.10 su una fattura senza IVA). CHF, EUR e USD.
+    setVal('a-iva', v.iva == null ? '' : v.iva)
     setVal('a-tasse-legali', v.tasse == null ? '' : v.tasse)   // 102 — sempre: una lettura di prima non deve restare
   }
   var noteDescr = dati.descrizione ? String(dati.descrizione).trim() : ''
