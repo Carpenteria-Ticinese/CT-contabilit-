@@ -599,7 +599,7 @@
                   Importo <span class="req" aria-hidden="true">*</span>
                 </label>
                 <input
-                  type="text" inputmode="decimal" id="f-importo" class="form-input"
+                  type="text" inputmode="decimal" id="f-importo" class="form-input" oninput="onCambioImporto('m')"
                   required min="0.01" step="0.01"
                   placeholder="0.00"
                   onfocus="this.select()"
@@ -607,13 +607,25 @@
               </div>
               <div class="form-group" style="flex:1">
                 <label for="f-valuta" class="form-label">Valuta</label>
-                <select id="f-valuta" class="form-input">
+                <select id="f-valuta" class="form-input" onchange="aggiornaCampoCambio('m')">
                   <option value="CHF" selected>CHF</option>
                   <option value="EUR">EUR</option>
                   <option value="USD">USD</option>
                 </select>
               </div>
             </div>
+            <!-- 104.8 — il cambio (EUR/USD): si vede solo con una valuta diversa da CHF. Uno dei due campi calcola l'altro. -->
+            <div class="form-row cambio-riga" id="f-cambio-riga" style="display:none">
+              <div class="form-group" style="flex:1">
+                <label for="f-cambio" class="form-label">Cambio in CHF <span class="dim" id="f-cambio-unita">(franchi per 1 EUR)</span></label>
+                <input type="text" inputmode="decimal" id="f-cambio" class="form-input" placeholder="es. 0.94" autocomplete="off" oninput="onCambioInput('m', 'cambio')" />
+              </div>
+              <div class="form-group" style="flex:1">
+                <label for="f-cambio-chf" class="form-label">Franchi addebitati <span class="dim">(CHF)</span></label>
+                <input type="text" inputmode="decimal" id="f-cambio-chf" class="form-input" placeholder="0.00" autocomplete="off" oninput="onCambioInput('m', 'chf')" />
+              </div>
+            </div>
+            <div id="f-cambio-avviso" class="cambio-avviso"></div>
 
             <div class="form-row">
               <div class="form-group" style="flex:1">
@@ -1569,13 +1581,25 @@
             </div>
             <div class="form-group" style="flex:1">
               <label for="f-fat-valuta" class="form-label">Valuta</label>
-              <select id="f-fat-valuta" class="form-input">
+              <select id="f-fat-valuta" class="form-input" onchange="aggiornaCampoCambio('v')">
                 <option value="CHF" selected>CHF</option>
                 <option value="EUR">EUR</option>
                 <option value="USD">USD</option>
               </select>
             </div>
           </div>
+          <!-- 104.8 — il cambio (EUR/USD): si vede solo con una valuta diversa da CHF. Uno dei due campi calcola l'altro. -->
+          <div class="form-row cambio-riga" id="f-fat-cambio-riga" style="display:none">
+            <div class="form-group" style="flex:1">
+              <label for="f-fat-cambio" class="form-label">Cambio in CHF <span class="dim" id="f-fat-cambio-unita">(franchi per 1 EUR)</span></label>
+              <input type="text" inputmode="decimal" id="f-fat-cambio" class="form-input" placeholder="es. 0.94" autocomplete="off" oninput="onCambioInput('v', 'cambio')" />
+            </div>
+            <div class="form-group" style="flex:1">
+              <label for="f-fat-cambio-chf" class="form-label">Franchi incassati <span class="dim">(CHF)</span></label>
+              <input type="text" inputmode="decimal" id="f-fat-cambio-chf" class="form-input" placeholder="0.00" autocomplete="off" oninput="onCambioInput('v', 'chf')" />
+            </div>
+          </div>
+          <div id="f-fat-cambio-avviso" class="cambio-avviso"></div>
 
           <!-- FASE 27 — il termine è una condizione DI QUESTA FATTURA, non del
                cliente: sullo stesso cliente si fanno i giorni di base di norma e
@@ -2241,17 +2265,29 @@
           <div class="form-row">
             <div class="form-group" style="flex:2">
               <label for="a-importo" class="form-label">Importo <span class="req" aria-hidden="true">*</span></label>
-              <input type="text" inputmode="decimal" id="a-importo" class="form-input" min="0.01" step="0.01" placeholder="0.00" onfocus="this.select()" oninput="onAcquistoImportoChange(); avvisoSommaRighe()" />
+              <input type="text" inputmode="decimal" id="a-importo" class="form-input" min="0.01" step="0.01" placeholder="0.00" onfocus="this.select()" oninput="onAcquistoImportoChange(); avvisoSommaRighe(); onCambioImporto('a')" />
             </div>
             <div class="form-group" style="flex:1">
               <label for="a-valuta" class="form-label">Valuta</label>
-              <select id="a-valuta" class="form-input">
+              <select id="a-valuta" class="form-input" onchange="aggiornaCampoCambio('a')">
                 <option value="CHF" selected>CHF</option>
                 <option value="EUR">EUR</option>
                 <option value="USD">USD</option>
               </select>
             </div>
           </div>
+          <!-- 104.8 — il cambio (EUR/USD): si vede solo con una valuta diversa da CHF. Uno dei due campi calcola l'altro. -->
+          <div class="form-row cambio-riga" id="a-cambio-riga" style="display:none">
+            <div class="form-group" style="flex:1">
+              <label for="a-cambio" class="form-label">Cambio in CHF <span class="dim" id="a-cambio-unita">(franchi per 1 EUR)</span></label>
+              <input type="text" inputmode="decimal" id="a-cambio" class="form-input" placeholder="es. 0.94" autocomplete="off" oninput="onCambioInput('a', 'cambio')" />
+            </div>
+            <div class="form-group" style="flex:1">
+              <label for="a-cambio-chf" class="form-label">Franchi addebitati <span class="dim">(CHF)</span></label>
+              <input type="text" inputmode="decimal" id="a-cambio-chf" class="form-input" placeholder="0.00" autocomplete="off" oninput="onCambioInput('a', 'chf')" />
+            </div>
+          </div>
+          <div id="a-cambio-avviso" class="cambio-avviso"></div>
           <div class="form-group">
             <label for="a-codice-iva" class="form-label">Codice IVA <span class="dim">(opzionale — se vuoto si salva solo il totale)</span></label>
             <select id="a-codice-iva" class="form-input" onchange="onAcquistoIvaCodeChange()"></select>

@@ -3840,3 +3840,11 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 .pag-dove-registra { align-self: center; font-size: 15px; color: var(--text); margin-right: 8px; }
 /* 104.8 — al posto del tasto «✂️ Chiudi con lo sconto di cassa», il perché non c'è. */
 .sconto-tasto-nota { margin-top: 10px; font-size: 15px; }
+
+/* 104.8 — il cambio (EUR/USD) nei moduli: la riga sotto i due campi. Icona e parole, mai solo il colore. */
+.cambio-avviso:empty { display: none; }
+.cambio-avviso { margin: -4px 0 12px; }
+.cambio-nota { font-size: 15px; line-height: 1.45; padding: 6px 10px; border-radius: 6px; margin-top: 4px; }
+.cambio-nota.ok     { background: var(--ok-bg, #e8f5e9); border: 1px solid var(--ok, #2e7d32); }
+.cambio-nota.avviso { background: var(--warn-bg); border: 1px solid var(--warn); }
+.cambio-nota.err    { background: var(--err-bg); border: 1px solid var(--err); }

@@ -3831,6 +3831,7 @@ function fillFormFromValues(vals) {
   if (el('f-ente'))        el('f-ente').value = vals.ente || ''
   if (el('f-importo'))     el('f-importo').value = (vals.importo == null || vals.importo === '') ? '' : vals.importo
   if (el('f-valuta'))      el('f-valuta').value = vals.valuta || 'CHF'
+  impostaCambioModulo('m', vals.cambio_chf)   // 104.8 — il cambio del movimento (vuoto su un movimento nuovo)
   if (el('f-ricorrente'))  el('f-ricorrente').checked = !!vals.ricorrente
   togglePeriodicita(!!vals.ricorrente)
   if (el('f-periodicita')) el('f-periodicita').value = vals.periodicita || 'mensile'
@@ -3877,14 +3878,18 @@ async function startEditMovimento(id) {
     return
   }
   try {
-    const { data, error } = await sb
-      .from('tm_conta_movimenti_propri')
-      .select('id, data, descrizione, ente_fornitore, importo, valuta, ricorrente, periodicita,' +
+    // 104.8 — anche il cambio; se il database non ha ancora la colonna (SQL 104.8 non applicato), si rilegge senza.
+    var campiMov = 'id, data, descrizione, ente_fornitore, importo, valuta, ricorrente, periodicita,' +
               ' data_scadenza, stato_pagamento, data_pagamento, gruppo_codice, contatto_id,' +
-              ' cantiere_id')
-      .eq('id', id)
-      .eq('azienda_id', currentAziendaId)
-      .single()
+              ' cantiere_id'
+    var leggiMov = function (campi) { return sb.from('tm_conta_movimenti_propri').select(campi)
+      .eq('id', id).eq('azienda_id', currentAziendaId).single() }
+    var resMov = await leggiMov(colonnaCambioAssente.tm_conta_movimenti_propri ? campiMov : campiMov + ', cambio_chf')
+    if (resMov.error && !colonnaCambioAssente.tm_conta_movimenti_propri && erroreColonnaCambio(resMov.error)) {
+      colonnaCambioAssente.tm_conta_movimenti_propri = true
+      resMov = await leggiMov(campiMov)
+    }
+    const { data, error } = resMov
     if (error) throw error
 
     var vals = {
@@ -3900,7 +3905,8 @@ async function startEditMovimento(id) {
       data_pagamento:  data.data_pagamento || '',
       gruppo_codice:   data.gruppo_codice || '',
       contatto_id:     data.contatto_id || '',
-      cantiere_id:     data.cantiere_id || ''            // FASE 27
+      cantiere_id:     data.cantiere_id || '',           // FASE 27
+      cambio_chf:      data.cambio_chf == null ? null : data.cambio_chf   // 104.8
     }
     editingMovimentoId = id
     originalEditValues = vals
@@ -7275,6 +7281,8 @@ async function salvaCorrezione() {
   try {
     await richiediSessione('la correzione NON è stata salvata')
     var header = collectFatturaHeader()
+    var cambioCorr = cambioDalModulo('v')   // 104.8 — sbagliato (≤ 0) = non si salva niente
+    if (cambioCorr.errore) throw new Error(cambioCorr.errore)
     var righe = righeFatturaPayload(c.id)
     if (!righe.length) throw new Error('Una fattura senza righe non si salva.')
     var dopo = safeNum(header.totale) || 0
@@ -7294,6 +7302,18 @@ async function salvaCorrezione() {
       p_fattura_id: c.id, p_numero_conferma: c.numero, p_motivo: c.motivo,
       p_testata: header, p_righe: righe })
     if (error) throw error
+    // 104.8 — il cambio non è fra i campi fermi di una emessa: si scrive qui, a parte. Se non riesce lo si dice.
+    var avvisoCambioCorr = ''
+    if (!colonnaCambioAssente.tm_conta_fatture) {
+      const { error: eCamb } = await sb.from('tm_conta_fatture').update({ cambio_chf: cambioCorr.cambio })
+        .eq('id', c.id).eq('azienda_id', currentAziendaId).select('id')
+      if (eCamb && erroreColonnaCambio(eCamb)) colonnaCambioAssente.tm_conta_fatture = true
+      else if (eCamb) avvisoCambioCorr = 'Il cambio NON è stato salvato (' + (eCamb.message || eCamb) + '): riaprila e risalva.'
+      else scadeCache('valuteScadenze')
+    }
+    if (!avvisoCambioCorr && cambioCorr.cambio != null && colonnaCambioAssente.tm_conta_fatture) {
+      avvisoCambioCorr = 'Salvata SENZA il cambio (' + testoCambio(cambioCorr.cambio) + '): nel database manca ancora la colonna del cambio.'
+    }
     impostaModoCorrezione(null)
     // 93 — la rata può essere cambiata nel database: i contratti si rileggono,
     // così «Contratto e acconti» (qui e nella scheda del cantiere) rifà le cifre.
@@ -7303,6 +7323,7 @@ async function salvaCorrezione() {
     var rataOra = null
     try { await loadContrattiCantiere(); var tr93 = trovaAccontoPerFattura(c.id); if (tr93) rataOra = tr93.a } catch (_) { /* lo dice la scheda */ }
     var avvisi = avvisiDopoCorrezione(currentDetailFattura, versioniDetail)
+    if (avvisoCambioCorr) avvisi.push('💱 ' + avvisoCambioCorr)   // 104.8
     if (eccessoConTotale(c.id, dopo) > 0.005) avvisi.unshift('Pagato in eccesso CHF ' + fmtNumIt(eccessoConTotale(c.id, dopo)) + ': i pagamenti restano come sono. Se serve, si restituisce al cliente.')   // 104
     showFattureBanner('fatture-detail-banner', avvisi.length ? 'warn' : 'ok',
       'Fattura n. ' + c.numero + ' corretta: totale ' + fmtNumIt(c.totalePrima) + ' → ' + fmtNumIt(dopo) + ' ' +
@@ -7643,6 +7664,7 @@ async function newFattura(tipo) {
   el('f-cli-iva').value = ''
   el('f-fat-data').value = oggiISO()
   el('f-fat-valuta').value = 'CHF'
+  impostaCambioModulo('v', null)   // 104.8
   el('f-fat-note').value = ''
   // FASE 27 — cantiere: documento nuovo, campo pulito.
   try { await loadCantieri() } catch (e) { /* non bloccante */ }
@@ -7755,6 +7777,7 @@ async function editFattura(id, correzione) {
     if (!_scadenzaBozzaAperta) impostaTerminiFattura(giorniPropostiFattura(), null, true)
     aggiornaNotaTermine()
     el('f-fat-valuta').value = f.valuta || 'CHF'
+    impostaCambioModulo('v', f.cambio_chf)   // 104.8 — select('*'): c'è se c'è la colonna
     el('f-fat-note').value = f.note || ''
     // FASE 27 — cantiere della fattura, e avviso se e' gia' divisa.
     try { await loadCantieri() } catch (e) { /* non bloccante */ }
@@ -8087,6 +8110,7 @@ function recalcFatturaTotals() {
   if (el('fatture-tot-iva'))        el('fatture-tot-iva').textContent = fmtNum2(t.iva)
   if (el('fatture-tot-totale'))     el('fatture-tot-totale').textContent = fmtNum2(t.totale)
   updateNcRefInfo()
+  cambioTotaleFattura = t.totale; onCambioImporto('v')   // 104.8 — i franchi seguono il totale
   return { imponibile: t.imponibile, iva: t.iva, totale: t.totale, arrotondamento: t.arrotondamento, subtotale: t.subtotale,
            scontoDoc: t.scontoDoc, scontoDocTipo: t.scontoDocTipo, scontoDocValore: t.scontoDocValore }
 }
@@ -8451,20 +8475,28 @@ async function replaceRighe(fatturaId) {
   }
 }
 
+var _avvisoCambioBozza = ''   // 104.8 — «salvata senza il cambio» (colonna mancante), detto da saveBozza
 async function persistBozza() {
   // 83 — una correzione non passa mai di qui: salverebbe come bozza.
   if (editorCorrezione) throw new Error('Questa è la correzione di una fattura emessa: si salva con «💾 Salva la correzione».')
   await maybeSaveNewIbanToRubrica()   // se "nuovo IBAN" + "salva in rubrica"
   var header = collectFatturaHeader()
   header.stato = 'bozza'
+  // 104.8 — il cambio (EUR/USD) solo qui, nella bozza: la correzione di una emessa lo scrive a parte (salvaCorrezione).
+  var cambioBozza = metteCambioNelPayload('v', header).cambio
+  _avvisoCambioBozza = ''
   var fatturaId = editorFatturaId
   if (fatturaId) {
-    const { error } = await sb.from('tm_conta_fatture').update(header).eq('id', fatturaId).eq('azienda_id', currentAziendaId).select()
+    const { error, avvisoCambio } = await scriviConCambio('v', header, cambioBozza, function (pl) {
+      return sb.from('tm_conta_fatture').update(pl).eq('id', fatturaId).eq('azienda_id', currentAziendaId).select() })
     if (error) throw error
+    _avvisoCambioBozza = avvisoCambio || ''
   } else {
     header.created_by = currentUser ? currentUser.id : null
-    const { data, error } = await sb.from('tm_conta_fatture').insert(header).select()
+    const { data, error, avvisoCambio } = await scriviConCambio('v', header, cambioBozza, function (pl) {
+      return sb.from('tm_conta_fatture').insert(pl).select() })
     if (error) throw error
+    _avvisoCambioBozza = avvisoCambio || ''
     fatturaId = data && data[0] ? data[0].id : null
     editorFatturaId = fatturaId
   }
@@ -8504,6 +8536,7 @@ async function saveBozza() {
       html('fatture-edit-doppie', '')
     }
     if (_avvisoAccontoBozza) avvisiBozza.push(_avvisoAccontoBozza + '. Risalva per riprovare.')   // FASE 58
+    if (_avvisoCambioBozza) avvisiBozza.push(_avvisoCambioBozza)   // 104.8
     // 104.4 R3 — lo sconto scritto oltre il 10 % del totale: avviso (non blocca).
     var avvScB = avvisoScontoAlto(fatturaRighe, getVal('f-fat-note'), recalcFatturaTotals().totale)
     if (avvScB) avvisiBozza.push(avvScB)
@@ -11978,6 +12011,7 @@ function fillAcquistoForm(v) {
   setVal('a-data',      v.data)
   setVal('a-importo',   v.importo == null ? '' : v.importo)
   setVal('a-valuta',    v.valuta || 'CHF')
+  impostaCambioModulo('a', v.cambio_chf)   // 104.8 — il cambio del documento (vuoto su uno nuovo)
   setVal('a-scadenza',  v.scadenza || '')
   // FASE 8 — sola lettura: il valore arriva dal documento, che a sua volta lo
   // ha ricevuto dal trigger. Qui non si sceglie piu' niente.
@@ -12106,6 +12140,7 @@ async function editAcquisto(id) {
       offerta_id:    data.offerta_id || null,                      // FASE 29
       giustificativo_cartaceo:  !!data.giustificativo_cartaceo,     // 89·4
       giustificativo_posizione: data.giustificativo_posizione || '',
+      cambio_chf:    data.cambio_chf == null ? null : data.cambio_chf,   // 104.8 (con select('*'): c'è se c'è la colonna)
       righe:         righe                                         // 56·4a
     }
     acquistoOriginal = vals
@@ -12208,6 +12243,8 @@ async function saveAcquisto() {
   var btn = el('acq-save-btn'); if (btn) { btn.disabled = true; btn.textContent = '⏳ Salvataggio…' }
   try {
     var payload = collectAcquisto()
+    var cambioAcq = metteCambioNelPayload('a', payload).cambio   // 104.8 — sbagliato (≤ 0) = non si salva
+    var avvisoCambioAcq = ''
 
     // FASE 10B.4 — da dove viene il documento, e se qualcuno l'ha guardato.
     // Si scrivono SOLO alla creazione: in modifica lo stato di conferma non si
@@ -12248,12 +12285,16 @@ async function saveAcquisto() {
     var esitiAllegati = []
 
     if (editingAcquistoId) {
-      const { error } = await sb.from('tm_conta_fatture_acquisto').update(payload).eq('id', editingAcquistoId).eq('azienda_id', currentAziendaId).select()
+      const { error, avvisoCambio } = await scriviConCambio('a', payload, cambioAcq, function (pl) {
+        return sb.from('tm_conta_fatture_acquisto').update(pl).eq('id', editingAcquistoId).eq('azienda_id', currentAziendaId).select() })
       if (error) throw error
+      avvisoCambioAcq = avvisoCambio || ''
     } else {
       payload.created_by = currentUser ? currentUser.id : null
-      const { data, error } = await sb.from('tm_conta_fatture_acquisto').insert(payload).select()
+      const { data, error, avvisoCambio } = await scriviConCambio('a', payload, cambioAcq, function (pl) {
+        return sb.from('tm_conta_fatture_acquisto').insert(pl).select() })
       if (error) throw error
+      avvisoCambioAcq = avvisoCambio || ''
       editingAcquistoId = data && data[0] ? data[0].id : null
     }
     // 56·4a — le righe descrittive, adesso che il documento ha un id. Se la
@@ -12345,6 +12386,7 @@ async function saveAcquisto() {
       tipoBanner = 'warn'
       msgBanner += '\n⚠️ Attenzione: ' + differenzaRighe
     }
+    if (avvisoCambioAcq) { tipoBanner = 'warn'; msgBanner += '\n💱 ' + avvisoCambioAcq }   // 104.8
     // 89·4 — senza giustificativo è rimasta bozza: si dice, con cosa fare.
     var salvata = (acquistiList || []).filter(function (x) { return x.id === idSalvato })[0]
     if (inBozza(salvata)) {
@@ -12812,6 +12854,7 @@ function resetInserimentoForm() {
   html('f-contatto-legato', '')
   html('f-ente-suggest', '')
   impostaCantierePicker('m', null)     // FASE 27
+  impostaCambioModulo('m', null)       // 104.8 — valuta di nuovo CHF: i campi del cambio spariscono
   riempiSelectGruppi('f-gruppo', '')
   proponiStatoDaData()
 }
@@ -12907,15 +12950,16 @@ async function handleInserimentoSubmit(event) {
       // FASE 27 — il cantiere scelto alla registrazione. NULL = magazzino.
       cantiere_id:     valoreCantiere('m')
     }
+    // 104.8 — il cambio (EUR/USD). Sbagliato (≤ 0) = non si salva; vuoto si salva (avviso «manca il cambio»).
+    var cambioMov = metteCambioNelPayload('m', payload).cambio
+    var avvisoCambioMov = ''
 
     if (editingMovimentoId) {
-      const { error } = await sb
-        .from('tm_conta_movimenti_propri')
-        .update(payload)
-        .eq('id', editingMovimentoId)
-        .eq('azienda_id', currentAziendaId)
-        .select()
+      const { error, avvisoCambio } = await scriviConCambio('m', payload, cambioMov, function (pl) {
+        return sb.from('tm_conta_movimenti_propri').update(pl)
+          .eq('id', editingMovimentoId).eq('azienda_id', currentAziendaId).select() })
       if (error) throw error
+      avvisoCambioMov = avvisoCambio || ''
       esitiAllegati = await creaAllegatiDaForm('f-allegato', 'tm_conta_movimenti_propri', editingMovimentoId, btn)
       var allegatiMod = riassuntoEsitiAllegati(esitiAllegati)
       exitEditMode()
@@ -12927,11 +12971,10 @@ async function handleInserimentoSubmit(event) {
       }
     } else {
       payload.created_by = currentUser.id
-      const { data: creatoMov, error } = await sb
-        .from('tm_conta_movimenti_propri')
-        .insert(payload)
-        .select()
+      const { data: creatoMov, error, avvisoCambio } = await scriviConCambio('m', payload, cambioMov, function (pl) {
+        return sb.from('tm_conta_movimenti_propri').insert(pl).select() })
       if (error) throw error
+      avvisoCambioMov = avvisoCambio || ''
       esitiAllegati = await creaAllegatiDaForm('f-allegato', 'tm_conta_movimenti_propri',
         creatoMov && creatoMov[0] ? creatoMov[0].id : null, btn)
       var allegatiNuovo = riassuntoEsitiAllegati(esitiAllegati)
@@ -12972,6 +13015,8 @@ async function handleInserimentoSubmit(event) {
         showInserimentoBanner('ok', 'Movimento salvato alle ' + oraAdesso(), 'Ora compare nella lista «Da classificare».' + (allegatiNuovo.ok ? ' ' + allegatiNuovo.testo + '.' : ''))
       }
     }
+    // 104.8 — salvato, ma senza il cambio (la colonna nel database non c'è ancora): si dice, in giallo.
+    if (avvisoCambioMov && !pagamentoNo) showInserimentoBanner('warn', 'Movimento salvato alle ' + oraAdesso() + ', ma senza il cambio', avvisoCambioMov)
 
     // Aggiornamenti UI non bloccanti: il salvataggio è già andato a buon fine,
     // quindi un loro errore non deve trasformarsi in un banner di errore.
@@ -19121,6 +19166,135 @@ function fattoreChfDocumento(tabella, id, valutaRiga) {
 }
 // Una riga della vista v_conta_flussi (che non ha la valuta).
 function fattoreChfFlusso(r) { return fattoreChfDocumento(r.tabella_origine, r.id_origine) }
+
+// ══ 104.8 — IL CAMBIO NEI MODULI (EUR e USD) ═══════════════════════════════════════════════════════════════
+// Umberto (7.12.2026, colonna cambio_chf e Word punto 5): una spesa o una fattura in EUR o USD si registra nella
+// sua valuta; accanto si scrive il cambio, oppure i franchi addebitati davvero (estratto della carta o della banca)
+// e il cambio si calcola da solo: franchi ÷ importo. Si salva SOLO il cambio (colonna cambio_chf), con 10 decimali:
+// importo × cambio ridà i franchi al centesimo. Vuoto = cambio non scritto: il documento resta fuori dai totali in
+// franchi, con l'avviso «💱 Manca il cambio» (regola 104.7). Avviso, non blocco: il cambio può arrivare dopo.
+//   m = «Spese della ditta» (tm_conta_movimenti_propri) · v = fattura di vendita (tm_conta_fatture) · a = acquisto
+var CAMBIO_PREFISSO = { m: 'f-', v: 'f-fat-', a: 'a-' }
+var CAMBIO_VALUTA   = { m: 'f-valuta', v: 'f-fat-valuta', a: 'a-valuta' }
+var CAMBIO_TABELLA  = { m: 'tm_conta_movimenti_propri', v: 'tm_conta_fatture', a: 'tm_conta_fatture_acquisto' }
+var CAMBIO_SOLITO_MIN = 0.5, CAMBIO_SOLITO_MAX = 2
+var cambioFonte = { m: 'cambio', v: 'cambio', a: 'cambio' }   // quale dei due campi è stato scritto per ultimo
+var cambioTotaleFattura = null                                 // il totale della fattura nell'editor (da recalcFatturaTotals)
+// Il cambio letto dal documento, con tutti i suoi decimali: il campo ne mostra 6; se il campo non è stato toccato
+// si risalva quello pieno (con 0.807763 al posto di 0.8077634011, 100'000 USD sbaglierebbero di 4 centesimi).
+var cambioCaricato = { m: null, v: null, a: null }
+function valutaModulo(k) { return String(getVal(CAMBIO_VALUTA[k]) || 'CHF').trim().toUpperCase() || 'CHF' }
+function importoPerCambio(k) {
+  if (k === 'v') return safeNum(cambioTotaleFattura)
+  return safeNum(getVal(k === 'm' ? 'f-importo' : 'a-importo'))
+}
+function arrotondaCambio(c) { return Math.round(c * 1e10) / 1e10 }
+// Il cambio come si legge: al massimo 6 decimali, senza zeri in coda («0.94», «0.807763»).
+function testoCambio(c) { return c == null ? '' : String(Number(Number(c).toFixed(6))) }
+function nomeFranchiCambio(k) { return k === 'v' ? 'franchi incassati' : 'franchi addebitati' }
+// Il cambio scritto nel modulo. { cambio: numero o null, errore: frase o null, avviso: frase o '' }. Pura (legge solo i campi).
+function cambioDalModulo(k) {
+  var val = valutaModulo(k)
+  if (val === 'CHF') return { cambio: null, errore: null, avviso: '' }
+  var p = CAMBIO_PREFISSO[k], tC = getVal(p + 'cambio'), tF = getVal(p + 'cambio-chf')
+  var c = null
+  if (tF !== '' && (cambioFonte[k] === 'chf' || tC === '')) {
+    var fr = safeNum(tF), imp = importoPerCambio(k)
+    if (fr == null || !(fr > 0)) return { cambio: null, errore: 'I ' + nomeFranchiCambio(k) + ' devono essere un numero più grande di zero.', avviso: '' }
+    if (!(imp > 0)) return { cambio: null, errore: 'Per calcolare il cambio dai ' + nomeFranchiCambio(k) + ' serve prima l\'importo in ' + val + '.', avviso: '' }
+    c = arrotondaCambio(fr / imp)
+  } else if (tC !== '') {
+    c = (cambioCaricato[k] != null && tC === testoCambio(cambioCaricato[k])) ? cambioCaricato[k] : safeNum(tC)
+    if (c == null || !(c > 0)) return { cambio: null, errore: 'Il cambio in CHF dev\'essere un numero più grande di zero.', avviso: '' }
+  }
+  if (c == null) return { cambio: null, errore: null, avviso: '' }
+  var avv = (c < CAMBIO_SOLITO_MIN || c > CAMBIO_SOLITO_MAX)
+    ? 'Cambio ' + testoCambio(c) + ' CHF per 1 ' + val + ': fuori dal solito (fra 0.50 e 2.00). Controlla la cifra: si salva lo stesso.' : ''
+  return { cambio: c, errore: null, avviso: avv }
+}
+// La riga sotto i due campi: errore (rosso), avviso (giallo), o cosa vale il documento in franchi.
+function aggiornaAvvisoCambio(k) {
+  var p = CAMBIO_PREFISSO[k], val = valutaModulo(k)
+  if (val === 'CHF') { html(p + 'cambio-avviso', ''); return }
+  var r = cambioDalModulo(k), imp = importoPerCambio(k)
+  var riga = function (cls, icona, testo) { return '<div class="cambio-nota ' + cls + '"><span aria-hidden="true">' + icona + '</span> ' + esc(testo) + '</div>' }
+  if (r.errore) { html(p + 'cambio-avviso', riga('err', '❌', r.errore)); return }
+  if (r.cambio == null) {
+    html(p + 'cambio-avviso', riga('avviso', '💱', 'Manca il cambio: scrivi il cambio oppure i ' + nomeFranchiCambio(k) +
+      ' (dall\'estratto della carta o della banca). Senza, questo documento resta fuori dai totali in franchi. Si salva lo stesso.'))
+    return
+  }
+  var inChf = (imp > 0) ? ' ' + fmtNumIt(imp) + ' ' + val + ' = ' + fmtNumIt(round2(imp * r.cambio)) + ' CHF nei totali in franchi.' : ''
+  html(p + 'cambio-avviso', (r.avviso ? riga('avviso', '⚠️', r.avviso) : '') +
+    riga('ok', '✅', 'Cambio ' + testoCambio(r.cambio) + ' CHF per 1 ' + val + '.' + inChf))
+}
+// La valuta è cambiata: i due campi si vedono solo con EUR o USD.
+function aggiornaCampoCambio(k) {
+  var p = CAMBIO_PREFISSO[k], val = valutaModulo(k)
+  var rg = el(p + 'cambio-riga')
+  if (rg) rg.style.display = (val === 'CHF') ? 'none' : ''
+  var u = el(p + 'cambio-unita'); if (u) u.textContent = '(franchi per 1 ' + (val === 'CHF' ? 'EUR' : val) + ')'
+  aggiornaAvvisoCambio(k)
+}
+// Uno dei due campi scritto a mano: l'altro si calcola.
+function onCambioInput(k, quale) {
+  var p = CAMBIO_PREFISSO[k], imp = importoPerCambio(k)
+  cambioFonte[k] = quale
+  if (quale === 'chf') {
+    var fr = safeNum(getVal(p + 'cambio-chf'))
+    setVal(p + 'cambio', (fr > 0 && imp > 0) ? testoCambio(arrotondaCambio(fr / imp)) : '')
+  } else {
+    var tC = getVal(p + 'cambio')
+    var c = (cambioCaricato[k] != null && tC === testoCambio(cambioCaricato[k])) ? cambioCaricato[k] : safeNum(tC)   // tutti i decimali
+    setVal(p + 'cambio-chf', (c > 0 && imp > 0) ? round2(imp * c).toFixed(2) : '')
+  }
+  aggiornaAvvisoCambio(k)
+}
+// L'importo è cambiato: resta fermo il campo scritto a mano, si ricalcola l'altro.
+function onCambioImporto(k) {
+  if (valutaModulo(k) === 'CHF') return
+  var p = CAMBIO_PREFISSO[k]
+  if (cambioFonte[k] === 'chf' && getVal(p + 'cambio-chf') !== '') onCambioInput(k, 'chf')
+  else if (getVal(p + 'cambio') !== '') onCambioInput(k, 'cambio')
+  else aggiornaAvvisoCambio(k)
+}
+// All'apertura di un documento (nuovo o salvato): valuta e cambio dal documento.
+function impostaCambioModulo(k, cambio) {
+  var p = CAMBIO_PREFISSO[k]
+  cambioFonte[k] = 'cambio'
+  var c = safeNum(cambio)
+  cambioCaricato[k] = (c != null && c > 0) ? c : null
+  setVal(p + 'cambio', (c != null && c > 0) ? testoCambio(c) : '')
+  setVal(p + 'cambio-chf', '')
+  if (c != null && c > 0) onCambioInput(k, 'cambio')
+  aggiornaCampoCambio(k)
+}
+// Il cambio da salvare, messo nel payload. Lancia se il cambio è sbagliato (≤ 0, non è un numero).
+// Se si sa già che la colonna nel database non c'è, il campo non si manda (e il salvataggio lo dice).
+function metteCambioNelPayload(k, payload) {
+  var r = cambioDalModulo(k)
+  if (r.errore) throw new Error(r.errore)
+  if (!colonnaCambioAssente[CAMBIO_TABELLA[k]]) payload.cambio_chf = r.cambio
+  return r
+}
+// Scrive con il cambio; se il database non ha ancora la colonna (SQL 104.8 non applicato: 42703, o «cambio_chf»
+// nel messaggio) riscrive SENZA il cambio, e torna la frase da dire. `fare(payload)` fa la scrittura e torna { data, error }.
+async function scriviConCambio(k, payload, cambioScritto, fare) {
+  var tab = CAMBIO_TABELLA[k]
+  var res = await fare(payload)
+  if (res && res.error && Object.prototype.hasOwnProperty.call(payload, 'cambio_chf') && erroreColonnaCambio(res.error)) {
+    colonnaCambioAssente[tab] = true
+    var senza = Object.assign({}, payload); delete senza.cambio_chf
+    res = await fare(senza)
+  }
+  res = res || {}
+  if (!res.error) scadeCache('valuteScadenze')   // i totali in franchi rileggono valute e cambi
+  if (!res.error && cambioScritto != null && colonnaCambioAssente[tab]) {
+    res.avvisoCambio = 'Salvato SENZA il cambio (' + testoCambio(cambioScritto) + '): nel database manca ancora la colonna del cambio ' +
+      '(SQL della 104.8 non ancora applicato). Il documento resta fuori dai totali in franchi.'
+  }
+  return res
+}
 // La tabella di un movimento dell'export / della classificazione.
 var TABELLA_DI_ORIGINE = { fattura: 'tm_conta_fatture', acquisto: 'tm_conta_fatture_acquisto', proprio: 'tm_conta_movimenti_propri', spesa: 'spese', regia: 'regia' }
 
@@ -19141,10 +19315,16 @@ function testoImportiFuori(f) {
 // La frase dell'avviso, uguale a schermo e nel file. `dove` = di che totali si parla.
 function testoAvvisoCambio(f, dove) {
   if (!f || !f.n) return ''
+  // 104.8 — il campo del cambio adesso c'è (fatture, acquisti, spese della ditta). Le spese dell'App Cantieri
+  // (chiave «spesa:» / «regia:») non hanno il campo: la frase lo dice solo se ce n'è una fra quelle fuori.
+  var diCantiere = (f.righe || []).filter(function (x) { return /^(spesa|regia):/.test(x.chiave) }).length
+  var diContabilita = (f.righe || []).length - diCantiere
+  var rimedio = (diContabilita ? 'Il cambio si scrive nel documento, nel campo «Cambio in CHF» (oppure i franchi addebitati o incassati: il cambio si calcola da solo). ' : '') +
+    (diCantiere ? (diCantiere === 1 ? 'La spesa dell’App Cantieri non ha il campo del cambio. ' : 'Le spese dell’App Cantieri non hanno il campo del cambio. ') : '')
   return 'Manca il cambio: ' + (f.n === 1 ? '1 documento in valuta estera NON entra' : f.n + ' documenti in valuta estera NON entrano') +
-    ' ' + (dove || 'nei totali in franchi') + ' (' + testoImportiFuori(f) + '). Oggi l\'app non ha un campo per il cambio: ' +
-    (f.n === 1 ? 'questo documento resta fuori dal totale in franchi. Al commercialista va con l\'importo in valuta originale.'
-               : 'questi documenti restano fuori dal totale in franchi. Al commercialista vanno con l\'importo in valuta originale.')
+    ' ' + (dove || 'nei totali in franchi') + ' (' + testoImportiFuori(f) + '). ' + rimedio +
+    (f.n === 1 ? 'Finché manca, questo documento resta fuori dal totale in franchi. Al commercialista va con l\'importo in valuta originale.'
+               : 'Finché manca, questi documenti restano fuori dal totale in franchi. Al commercialista vanno con l\'importo in valuta originale.')
   // 104.7 (controllo R1) — niente rimedio «metti CHF»: cambiare la spesa non aggiorna il pagamento né la classificazione.
 }
 // «Nel file il documento c'è lo stesso» / «… i documenti ci sono lo stesso»: 1 o più documenti.
@@ -19724,13 +19904,20 @@ async function applicaTestoLettura(testo) {
   // mostrava USD lo stesso (restava com'era). Adesso, con una valuta che la lettura non registra: valuta su CHF, importi
   // NON scritti (sono dollari, non franchi) e una frase sola che dice cosa fare. L'importo letto va nelle note.
   var notaValuta = null, valutaFuori = null
-  if (dati.valuta && !v.valuta && !valutaEstera(dati.valuta)) {
+  if (dati.valuta && !v.valuta && valutaEstera(dati.valuta) === 'USD') {
+    // 104.8 (Umberto, Word punto 5) — l'USD adesso si registra: importi in dollari come sulla fattura, e accanto
+    // i franchi addebitati davvero; il cambio si calcola da solo (franchi ÷ dollari) e si salva con la fattura.
+    v.valuta = 'USD'
+    notaValuta = 'La fattura è in USD: ho scritto gli importi in dollari. Scrivi in «Franchi addebitati» i franchi addebitati davvero ' +
+      '(dall’estratto della carta o della banca): il cambio si calcola da solo e si salva con la fattura. ' +
+      'Senza, la fattura resta fuori dai totali in franchi.'
+  } else if (dati.valuta && !v.valuta && !valutaEstera(dati.valuta)) {
     // 104.7 (Fable F2) — valuta non capita: come prima, gli importi si scrivono; la valuta si controlla a mano.
     scartati.push('la valuta «' + dati.valuta + '» non è stata capita: controlla il campo «Valuta» guardando la fattura')
   } else if (dati.valuta && !v.valuta) {
     valutaFuori = valutaEstera(dati.valuta)
     var impFuori = validaImporto(dati.importo)
-    notaValuta = 'La fattura è in ' + valutaFuori + ': la lettura automatica registra solo CHF o EUR, perché non conosce il cambio. ' +
+    notaValuta = 'La fattura è in ' + valutaFuori + ': la lettura automatica registra solo CHF, EUR e USD (le valute del campo «Valuta»). ' +
       'Ho messo la valuta su CHF e non ho scritto gli importi letti: in «Importo» vanno i franchi addebitati davvero ' +
       '(li trovi sull\'estratto della carta o della banca).' +
       (impFuori != null ? ' Sulla fattura: ' + fmtNumIt(impFuori) + ' ' + valutaFuori + ' (scritto anche nelle note).' : '')
@@ -19820,6 +20007,7 @@ async function applicaTestoLettura(testo) {
   } else {
     if (v.importo != null)    setVal('a-importo', v.importo)
     if (v.valuta)             setVal('a-valuta', v.valuta)
+    aggiornaCampoCambio('a'); onCambioImporto('a')   // 104.8 — i campi del cambio seguono valuta e importo letti
     if (v.imponibile != null) setVal('a-imponibile', v.imponibile)
     if (v.iva != null)        setVal('a-iva', v.iva)
     setVal('a-tasse-legali', v.tasse == null ? '' : v.tasse)   // 102 — sempre: una lettura di prima non deve restare
