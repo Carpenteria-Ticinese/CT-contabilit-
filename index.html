@@ -2504,6 +2504,8 @@
                    placeholder="Dove sta? es. raccoglitore Fornitori 2026, ottobre" />
             <div class="form-hint">Senza file e senza questa spunta la fattura si salva, ma resta <strong>BOZZA</strong>: non entra in Situazione, cantieri, export e pacchetto finché manca la prova.</div>
           </div>
+          <!-- 104.8 (Umberto, 7.12) — gli avvisi del «💾 Salva» anche qui, accanto al tasto -->
+          <div id="acq-save-avviso" aria-live="assertive"></div>
           <div class="form-actions">
             <button type="button" class="btn-primary" id="acq-save-btn" onclick="saveAcquisto()">💾 Salva</button>
             <button type="button" class="btn-secondary" id="acq-annulla-btn" onclick="onAcquistoAnnulla()">Annulla</button>

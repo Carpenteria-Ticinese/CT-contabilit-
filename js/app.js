@@ -12494,7 +12494,7 @@ async function newAcquisto() {
   acquistoIvaManuale = false
   clearAcquistoFileInput()    // PRIMA di mostrare il form: mai dopo (cancellerebbe la scelta)
   if (el('acquisti-edit-title')) el('acquisti-edit-title').textContent = 'Nuova fattura d\'acquisto'
-  html('acquisti-edit-banner', '')
+  html('acquisti-edit-banner', ''); html('acq-save-avviso', '')
   showAcquistiView('edit')
   await ensureContiIva()      // per il menu Codice IVA
   await loadAziendaInfo()     // per la nota "non soggetto IVA"
@@ -12526,7 +12526,7 @@ async function editAcquisto(id) {
   if (!currentAziendaId) return
   doppioneAccettato = false
   lettaDaAI = false
-  html('acquisti-edit-banner', '')
+  html('acquisti-edit-banner', ''); html('acq-save-avviso', '')
   try {
     const { data, error } = await sb.from('tm_conta_fatture_acquisto').select('*').eq('id', id).eq('azienda_id', currentAziendaId).single()
     if (error) throw error
@@ -12629,7 +12629,7 @@ function collectAcquisto() {
 // «+ Registra pagamento», dove data/metodo/riferimento restano modificabili.
 
 async function saveAcquisto() {
-  html('acquisti-edit-banner', '')
+  html('acquisti-edit-banner', ''); html('acq-save-avviso', '')   // 104.8
   // Il file va letto SUBITO, prima di qualunque await: un re-render successivo
   // non deve poter far sparire la scelta dell'utente.
   // 59·A — i file stanno nella coda del campo, non nell'input.
@@ -12643,8 +12643,8 @@ async function saveAcquisto() {
   if (spunta94 && spunta94.checked && !(box94 && box94.style.display === 'none')) {
     var manca95a = mancaDatoPagamento(getVal('a-pag-data'), getVal('a-pag-metodo'))
     if (manca95a) {
-      showFattureBanner('acquisti-edit-banner', 'err', 'Fattura NON salvata. ' + manca95a +
-        ' Compilali nel riquadro «già pagata», oppure togli la spunta se non è ancora pagata.')
+      bannerAcquistoVicino('err', 'Fattura NON salvata. ' + manca95a +
+        ' Compilali nel riquadro «già pagata», oppure togli la spunta se non è ancora pagata.')   // 104.8 — anche accanto a «Salva»
       return
     }
   }
@@ -12671,6 +12671,7 @@ async function saveAcquisto() {
     // FASE 9B — il doppione. Si controlla PRIMA di scrivere, e non blocca:
     // avvisa, dice quale fattura, e lascia decidere. Chi ha gia' deciso
     // («Salva lo stesso») passa oltre.
+    var doppioneNonFatto = ''   // 104.8 — il controllo non riuscito si DICE (prima solo console.warn)
     if (!doppioneAccettato) {
       var altra = null
       try {
@@ -12679,10 +12680,14 @@ async function saveAcquisto() {
       } catch (eDop) {
         // Se il controllo non si puo' fare, il salvataggio non si ferma: un
         // avviso mancato e' meglio di una fattura che non si riesce a salvare.
+        // 104.8 (Direttore, 7.12) — ma si dice, in giallo, con cosa fare.
+        doppioneNonFatto = 'Controllo doppioni non fatto: ' + (eDop.message || eDop) +
+          '. La fattura è salvata lo stesso: guarda nell\'elenco che non ci sia già (stesso fornitore e numero).'
         console.warn('Controllo doppione non riuscito:', eDop.message || eDop)
       }
       if (altra) {
         html('acquisti-edit-banner', avvisoDoppioneHtml(altra, payload))
+        avvisoVicinoSalvaAcquisto(avvisoDoppioneVicinoHtml(altra))   // 104.8 — anche accanto a «💾 Salva»
         if (btn) { btn.disabled = false; btn.textContent = '💾 Salva' }
         return
       }
@@ -12796,6 +12801,7 @@ async function saveAcquisto() {
       msgBanner += '\n⚠️ Attenzione: ' + differenzaRighe
     }
     if (avvisoCambioAcq) { tipoBanner = 'warn'; msgBanner += '\n💱 ' + avvisoCambioAcq }   // 104.8
+    if (doppioneNonFatto) { tipoBanner = 'warn'; msgBanner += '\n⚠️ ' + doppioneNonFatto }   // 104.8
     // 89·4 — senza giustificativo è rimasta bozza: si dice, con cosa fare.
     var salvata = (acquistiList || []).filter(function (x) { return x.id === idSalvato })[0]
     if (inBozza(salvata)) {
@@ -12809,7 +12815,7 @@ async function saveAcquisto() {
     // 75·5 — l'ora, sempre: un «salvata» senza ora non si distingue da uno vecchio.
     showFattureBanner('acquisti-list-banner', tipoBanner, 'Salvata alle ' + oraAdesso() + '. ' + msgBanner)
   } catch (e) {
-    showFattureBanner('acquisti-edit-banner', 'err', 'Salvataggio: ' + (eErroreSql89(e) ? MSG_SQL89 : (e.message || e)))
+    bannerAcquistoVicino('err', 'Salvataggio: ' + (eErroreSql89(e) ? MSG_SQL89 : (e.message || e)))   // 104.8 — anche accanto a «Salva»
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '💾 Salva' }
   }
@@ -12819,7 +12825,7 @@ function onAcquistoAnnulla() {
   if (editingAcquistoId && acquistoOriginal) {
     fillAcquistoForm(acquistoOriginal)   // ripristina i valori originali
     clearAcquistoFileInput()             // "Annulla" annulla anche il file scelto
-    html('acquisti-edit-banner', '')
+    html('acquisti-edit-banner', ''); html('acq-save-avviso', '')
   } else {
     acquistiBackToList()
   }
@@ -28162,7 +28168,8 @@ function normalizzaFornitore(s) {
 }
 
 function normalizzaNumeroFattura(s) {
-  return String(s || '').toLowerCase().replace(/\s+/g, '').trim()
+  // 104.8 (Direttore, 7.12: 13 fatture Amazon) — via anche trattini, punti, barre: «RE-123», «RE 123», «re123» sono lo stesso numero.
+  return String(s || '').toLowerCase().replace(/[^0-9a-zà-ÿ]/g, '')
 }
 
 // La chiave del confronto. null = non confrontabile (numero vuoto).
@@ -28220,10 +28227,8 @@ function spiaDoppione(a) {
 }
 
 // ── Il controllo al salvataggio ─────────────────────────────────────────────
-// Query mirata: si filtra sul numero, che e' la parte selettiva, e si confronta
-// il fornitore normalizzato sulle pochissime righe che tornano. Filtrare il
-// fornitore nel database vorrebbe dire normalizzarlo li', e «Softution SAGL» e
-// «softution  sagl» non si equivalgono per un confronto SQL.
+// 104.8 — si leggono le fatture d'acquisto della ditta e si confrontano fornitore e numero NORMALIZZATI qui:
+// «Softution SAGL» = «softution  sagl», «RE-123» = «re123». Nel database il confronto sarebbe uguale preciso.
 // 89·5 — due strade: stesso fornitore e stesso numero, oppure stesso
 // fornitore, stesso importo e stessa data (il numero può mancare, o essere
 // letto male). Torna la prima trovata, con il perché (_motivo) e quante sono.
@@ -28239,19 +28244,19 @@ async function cercaDoppione(fornitore, numero, escludiId, importo, data) {
       trovati.push(Object.assign({ _motivo: motivo }, r))
     })
   }
-  var n = String(numero || '').trim()
-  if (n) {
-    const { data: d1, error: e1 } = await sb.from('tm_conta_fatture_acquisto').select(COL)
-      .eq('azienda_id', currentAziendaId).eq('numero_fornitore', n)
-    if (e1) throw e1
-    prendi(d1, 'stesso fornitore e stesso numero')
-  }
+  // 104.8 (Direttore, 7.12) — prima il numero si cercava uguale preciso nel database: «RE-123» non trovava «re123».
+  // Ora si leggono le fatture d'acquisto della ditta (poche colonne, tabella piccola) e si confronta normalizzato qui.
+  // Un errore di lettura non è «nessun doppione»: si lancia, e chi chiama lo dice a schermo.
+  await richiediAccesso('cercaDoppione')
+  const { data: tutte, error: eT } = await leggiTutto(function () { return sb.from('tm_conta_fatture_acquisto').select(COL)
+    .eq('azienda_id', currentAziendaId).order('id') })
+  if (eT) throw eT
+  var n = normalizzaNumeroFattura(numero)
+  if (n) prendi((tutte || []).filter(function (r) { return normalizzaNumeroFattura(r.numero_fornitore) === n }), 'stesso fornitore e stesso numero')
   var imp = safeNum(importo)
   if (imp != null && data) {
-    const { data: d2, error: e2 } = await sb.from('tm_conta_fatture_acquisto').select(COL)
-      .eq('azienda_id', currentAziendaId).eq('importo', imp).eq('data', data)
-    if (e2) throw e2
-    prendi(d2, 'stesso fornitore, stesso importo e stessa data')
+    prendi((tutte || []).filter(function (r) { return r.data === data && safeNum(r.importo) != null && Math.abs(round2(safeNum(r.importo)) - round2(imp)) < 0.005 }),
+           'stesso fornitore, stesso importo e stessa data')
   }
   if (!trovati.length) return null
   trovati[0]._quante = trovati.length
@@ -28296,6 +28301,34 @@ function avvisoDoppioneHtml(altra, nuova) {
       '</div>' +
     '</div>' +
   '</div>'
+}
+
+// 104.8 (Umberto, 7.12) — lo stesso avviso, corto, ACCANTO al tasto «💾 Salva», con i due tasti: si vede senza scorrere.
+// Il confronto campo per campo resta in cima (avvisoDoppioneHtml).
+function avvisoDoppioneVicinoHtml(altra) {
+  return '<div class="fase-banner warn doppione-vicino" role="alert">' +
+    '<span class="icon" aria-hidden="true">⚠️</span>' +
+    '<div class="msg"><strong>Sembra un doppione</strong> (' + esc(altra._motivo || 'stesso fornitore e stesso numero') + '): ' +
+      esc(altra.fornitore || '—') + (altra.numero_fornitore ? ' n. ' + esc(altra.numero_fornitore) : '') +
+      (altra.data ? ' del ' + esc(fmtDate(altra.data)) : '') +
+      (altra.importo != null ? ', ' + esc(fmtNumIt(altra.importo)) + ' ' + esc(altra.valuta || 'CHF') : '') + ', già registrata. ' +
+      'Il confronto campo per campo è in cima alla pagina.' +
+      '<div class="form-actions doppione-vicino-tasti">' +
+        '<button type="button" class="btn-secondary" onclick="scartaDoppioneAcquisto()">🗑️ È un doppione: non la salvo</button>' +
+        '<button type="button" class="btn-primary" onclick="salvaAcquistoComunque()">💾 Sono due fatture diverse: salva</button>' +
+      '</div>' +
+    '</div></div>'
+}
+// Un avviso del Salva degli Acquisti: in cima E accanto al tasto, e il riquadro accanto al tasto si porta in vista.
+function avvisoVicinoSalvaAcquisto(htmlVicino) {
+  html('acq-save-avviso', htmlVicino || '')
+  var v = el('acq-save-avviso')
+  if (htmlVicino && v && typeof v.scrollIntoView === 'function') { try { v.scrollIntoView({ block: 'center' }) } catch (_) { v.scrollIntoView() } }
+}
+function bannerAcquistoVicino(tipo, testo) {
+  showFattureBanner('acquisti-edit-banner', tipo, testo)
+  var icona = tipo === 'err' ? '❌' : (tipo === 'warn' ? '⚠️' : '✅')
+  avvisoVicinoSalvaAcquisto('<div class="fase-banner ' + esc(tipo) + '" role="alert"><span class="icon" aria-hidden="true">' + icona + '</span><div class="msg">' + escRighe(testo) + '</div></div>')
 }
 
 // Chi preme «Salva lo stesso» ha visto l'avviso e ha deciso: si salta il
@@ -29022,7 +29055,19 @@ async function confermaAcquisto(id) {
   // 89 — da confermare ci si arriva dalla lettura AI O da un allegato arrivato
   // su una bozza: in tutti e due i casi si guarda il file prima di dire sì.
   var nAll = contaAllegati('tm_conta_fatture_acquisto', id)
-  if (!window.confirm('Confermare questa fattura?\n\n' +
+  // 104.8 (Direttore, 7.12) — anche la conferma passa dal controllo dei doppioni (prima solo il «💾 Salva»).
+  var aC = (acquistiList || []).filter(function (x) { return x.id === id })[0] || null
+  var dopC = '', nonFattoC = ''
+  try {
+    var altraC = aC ? await cercaDoppione(aC.fornitore, aC.numero_fornitore, id, aC.importo, aC.data) : null
+    if (altraC) dopC = '⚠️ SEMBRA UN DOPPIONE (' + (altraC._motivo || '') + '): ' + (altraC.fornitore || '—') +
+      (altraC.numero_fornitore ? ' n. ' + altraC.numero_fornitore : '') + (altraC.data ? ' del ' + fmtDate(altraC.data) : '') +
+      (altraC.importo != null ? ', ' + fmtNumIt(altraC.importo) + ' ' + (altraC.valuta || 'CHF') : '') + ' è già registrata.\n' +
+      'Se è la stessa fattura premi Annulla.\n\n'
+  } catch (eC) {
+    nonFattoC = 'Controllo doppioni non fatto: ' + (eC.message || eC) + '.'
+  }
+  if (!window.confirm(dopC + (nonFattoC ? '⚠️ ' + nonFattoC + '\n\n' : '') + 'Confermare questa fattura?\n\n' +
       'Da adesso entra nei totali, nelle scadenze e nell\'export per il commercialista.\n' +
       'Controlla che il giustificativo allegato' + (nAll ? ' (' + nAll + (nAll === 1 ? ' file' : ' file') + ')' : '') +
       ' sia quello giusto, e che data e importo tornino: l\'AI sbaglia le date e legge male gli importi sulle foto storte.')) return
@@ -29041,7 +29086,8 @@ async function confermaAcquisto(id) {
       var ap = el('acquisti-detail-view')
       if (ap && ap.style.display !== 'none') await viewAcquisto(id)
     } catch (_) {}
-    showFattureBanner('acquisti-list-banner', 'ok', 'Fattura confermata: da adesso entra nei totali.')
+    showFattureBanner('acquisti-list-banner', nonFattoC ? 'warn' : 'ok', 'Fattura confermata: da adesso entra nei totali.' +
+      (nonFattoC ? ' ' + nonFattoC + ' Guarda nell\'elenco che non ci sia già.' : ''))   // 104.8
   } catch (e) {
     showFattureBanner('acquisti-list-banner', 'err', 'Non confermata: ' + (e.message || e))
   }
