@@ -306,18 +306,19 @@ function badgePagamento(verso, stato) {
 //   parziale -> «🟠 Incassato in parte — residuo 3.200,00 CHF»
 //   pagato   -> «✅ Incassato»
 function badgePagamentoConResiduo(verso, stato, tabella, id, totale) {
+  var vB = (typeof valutaDoc === 'function') ? valutaDoc(tabella, id) : 'CHF'   // 104.8 (controllo b) — la valuta del documento
   // 61b — lo stato che si LEGGE tiene conto anche delle note di credito; quello
   // nel database resta del trigger, che conta solo i pagamenti.
   var statoVero = statoConStorno(tabella, id, totale, stato)
   // 84 — una fattura stralciata: la parola e la perdita, nient'altro.
   if (statoVero === 'stralciata') {
     var stB = stralcioAttivo(id)
-    return badge('warn', '📉 Stralciata — perdita ' + fmtNumIt(stB ? (safeNum(stB.importo) || 0) : 0) + ' CHF' +
+    return badge('warn', '📉 Stralciata — perdita ' + fmtNumIt(stB ? (safeNum(stB.importo) || 0) : 0) + ' ' + vB +
       (stB && stB.data ? ' dal ' + fmtDate(stB.data) : ''))
   }
   // 91 — incassata con lo sconto di cassa: si dice, con la cifra.
   if (statoVero === 'pagato' && tabella === 'tm_conta_fatture' && cacheOk('stralci') && scontoCassaAttivo(id)) {
-    return badge('ok', '✅ Pagata con sconto — sconto di cassa ' + fmtNumIt(safeNum(scontoCassaAttivo(id).importo) || 0) + ' CHF')   // 103 · 104.4
+    return badge('ok', '✅ Pagata con sconto — sconto di cassa ' + fmtNumIt(safeNum(scontoCassaAttivo(id).importo) || 0) + ' ' + vB)   // 103 · 104.4
   }
   // 104.4 — pagata in tempo con lo scontato: «pagata con sconto», non «in parte». Resta da chiudere con ✂️.
   if (statoVero === 'parziale' && tabella === 'tm_conta_fatture') {
@@ -337,7 +338,7 @@ function badgePagamentoConResiduo(verso, stato, tabella, id, totale) {
   }
   // 104 — pagato più del dovuto: si dice, con la cifra. Vale anche per la nota di credito che copre più del resto.
   if (tabella === 'tm_conta_fatture' && statoVero === 'pagato' && residuoPronto() && eccedenzaFattura(id, totale) > 0.005) {
-    return badge('warn', '⚠️ Pagato in eccesso CHF ' + fmtNumIt(eccedenzaFattura(id, totale)))
+    return badge('warn', '⚠️ Pagato in eccesso ' + vB + ' ' + fmtNumIt(eccedenzaFattura(id, totale)))
   }
   var e = etichettaPagamento(verso, statoVero)
   var cifra = ''
@@ -345,7 +346,7 @@ function badgePagamentoConResiduo(verso, stato, tabella, id, totale) {
   // Mai uno zero al posto di un dato che non c'e'.
   if (statoVero !== 'pagato' && cacheOk('pagamenti')) {
     var residuo = residuoDocumento(tabella, id, totale)
-    cifra = (statoVero === 'parziale' ? ' — residuo ' : ' · ') + fmtNumIt(residuo) + ' CHF'
+    cifra = (statoVero === 'parziale' ? ' — residuo ' : ' · ') + fmtNumIt(residuo) + ' ' + vB
   }
   // 61b — quando a chiudere il conto e' stata una nota di credito, lo si dice:
   // «Incassato» su una fattura incassata a meta' sarebbe incomprensibile.
@@ -6005,7 +6006,7 @@ async function initArchivioPage() {
         stato: statoFatturaBadge(f.stato, f.annullata_motivo) +
           (f.archivio_nascosto ? ' ' + badge('info', '🗄️ Archivio nascosto') : '') +
           (nota
-            ? (daRimb > 0.005 ? ' ' + badge('warn', '↩️ da rimborsare ' + fmtNumIt(daRimb) + ' CHF') : '')
+            ? (daRimb > 0.005 ? ' ' + badge('warn', '↩️ da rimborsare ' + fmtNumIt(daRimb) + ' ' + String(f.valuta || 'CHF').toUpperCase()) : '')
             : (f.stato === 'emessa' ? ' ' + badgePagamentoConResiduo('entrata', f.stato_pagamento, 'tm_conta_fatture', f.id, f.totale) : '')),
         cantieri: cantieriDelDocumento('fattura', f.id)
       })
@@ -7145,7 +7146,7 @@ function impostaModoCorrezione(c) {
   html('fatture-correzione-ref', on
     ? '<div class="fase-banner warn"><span class="icon" aria-hidden="true">✏️</span><div class="msg">' +
         'Stai correggendo la fattura <strong>n. ' + esc(editorCorrezione.numero) + '</strong> ' +
-        '(totale di adesso ' + esc(fmtNumIt(editorCorrezione.totalePrima)) + ' CHF). ' +
+        '(totale di adesso ' + esc(fmtNumIt(editorCorrezione.totalePrima)) + ' ' + esc(editorCorrezione.valutaPrima || 'CHF') + '). ' +
         'Motivo: «' + esc(editorCorrezione.motivo) + '». ' +
         'Salvando, la versione di adesso va nello storico della fattura e non si cancella.' +
         (editorCorrezione.rata
@@ -7183,12 +7184,13 @@ function motivoNoCorrezione(f, pagamenti, note) {
 }
 
 // 104 — l'avviso prima di riaprire: quello che è già registrato. I pagamenti non si toccano.
-function testoPagamentiCorrezione(pagamenti, note) {
+function testoPagamentiCorrezione(pagamenti, note, valuta) {   // 104.8 (controllo b) — valuta della fattura (se no CHF)
+  var vP = String(valuta || 'CHF').toUpperCase()
   var righe = []
   if (pagamenti && pagamenti.length) {
     var somma = round2(pagamenti.reduce(function (x, p) { return x + (safeNum(p.importo) || 0) }, 0))
-    righe.push('Pagamenti già registrati, per ' + fmtNumIt(somma) + ' CHF (non si toccano):\n' + pagamenti.slice().sort(function (x, y) { return String(x.data).localeCompare(String(y.data)) })
-      .map(function (p) { return '   · ' + fmtDate(p.data) + ' — ' + fmtNumIt(safeNum(p.importo) || 0) + ' CHF' }).join('\n'))
+    righe.push('Pagamenti già registrati, per ' + fmtNumIt(somma) + ' ' + vP + ' (non si toccano):\n' + pagamenti.slice().sort(function (x, y) { return String(x.data).localeCompare(String(y.data)) })
+      .map(function (p) { return '   · ' + fmtDate(p.data) + ' — ' + fmtNumIt(safeNum(p.importo) || 0) + ' ' + vP }).join('\n'))
   }
   var vive = (note || []).filter(function (n) { return n.stato !== 'annullata' })
   if (vive.length) righe.push((vive.length === 1 ? 'Nota di credito' : 'Note di credito') + ' collegate (restano): n. ' + vive.map(function (n) { return n.numero || 'bozza' }).join(', ') + '.')
@@ -7232,7 +7234,7 @@ async function riapriPerCorreggere(id) {
       'Riaprire e correggere la fattura n. ' + f.numero + ' di ' + fmtNumIt(safeNum(f.totale) || 0) + ' ' + (f.valuta || 'CHF') + '?\n\n' +
       'Restano lo stesso numero e la stessa data di emissione. La versione di adesso va nello ' +
       'storico della fattura, con il motivo, e non si cancella.' +
-      testoPagamentiCorrezione(pag || [], noteCreditoDi(id)) +   // 104
+      testoPagamentiCorrezione(pag || [], noteCreditoDi(id), f.valuta) +   // 104 · 104.8 valuta
       (rata ? '\n\nÈ la fattura della rata «' + rata.descrizione + '»: se cambi l\'imponibile ' +
               '(oggi ' + fmtNumIt(safeNum(f.totale_imponibile) || 0) + ' CHF), la rata lo segue, insieme alla fattura.' : '') +   // 93
       '\n\nScrivi PERCHÉ la correggi (obbligatorio, resta nello storico):', '')
@@ -7252,6 +7254,7 @@ async function riapriPerCorreggere(id) {
     await editFattura(id, {
       id: id, numero: f.numero, motivo: motivo,
       totalePrima: safeNum(f.totale) || 0,
+      valutaPrima: String(f.valuta || 'CHF').toUpperCase(),   // 104.8 (controllo b) — la valuta della fattura di adesso
       // 93 — la rata collegata: non blocca più l'imponibile, lo segue (SQL_FASE93).
       rata: rata ? { descrizione: rata.descrizione, ordine: rata.ordine, importo: safeNum(rata.importo) || 0 } : null
     })
@@ -7295,7 +7298,7 @@ async function salvaCorrezione() {
         'Totale: ' + fmtNumIt(c.totalePrima) + ' → ' + fmtNumIt(dopo) + ' ' + (header.valuta || 'CHF') + '\n' +
         (rataCambia ? 'Rata «' + c.rata.descrizione + '»: ' + fmtNumIt(c.rata.importo) + ' → ' + fmtNumIt(impDopo) +
                       ' CHF (IVA esclusa), insieme alla fattura.\n' : '') +
-        (eccessoConTotale(c.id, dopo) > 0.005 ? 'Pagato in eccesso CHF ' + fmtNumIt(eccessoConTotale(c.id, dopo)) + ': il nuovo totale è sotto quanto è già stato pagato. I pagamenti non si toccano.\n' : '') +   // 104
+        (eccessoConTotale(c.id, dopo) > 0.005 ? 'Pagato in eccesso ' + String(header.valuta || 'CHF').toUpperCase() + ' ' + fmtNumIt(eccessoConTotale(c.id, dopo)) + ': il nuovo totale è sotto quanto è già stato pagato. I pagamenti non si toccano.\n' : '') +   // 104
         'Motivo: «' + c.motivo + '»\n\n' +
         'Numero e data di emissione restano. La versione di prima va nello storico della fattura e non si cancella.')) return
     await maybeSaveNewIbanToRubrica()
@@ -7351,7 +7354,7 @@ async function salvaCorrezione() {
     var avvisi = avvisiDopoCorrezione(currentDetailFattura, versioniDetail)
     if (avvisoCambioCorr) avvisi.push((/NON è stato salvato/.test(avvisoCambioCorr) ? '❌ 💱 ' : '💱 ') + avvisoCambioCorr)   // 104.8
     if (avvisoScontoCorr) avvisi.push((/NON è stato salvato/.test(avvisoScontoCorr) ? '❌ ✂️ ' : '✂️ ') + avvisoScontoCorr)   // 104.8
-    if (eccessoConTotale(c.id, dopo) > 0.005) avvisi.unshift('Pagato in eccesso CHF ' + fmtNumIt(eccessoConTotale(c.id, dopo)) + ': i pagamenti restano come sono. Se serve, si restituisce al cliente.')   // 104
+    if (eccessoConTotale(c.id, dopo) > 0.005) avvisi.unshift('Pagato in eccesso ' + String(header.valuta || 'CHF').toUpperCase() + ' ' + fmtNumIt(eccessoConTotale(c.id, dopo)) + ': i pagamenti restano come sono. Se serve, si restituisce al cliente.')   // 104
     // 104.8 (Fable F5) — cambio o sconto non scritti: la scheda è ROSSA (errore), non verde né gialla.
     showFattureBanner('fatture-detail-banner', erroreCorrParte ? 'err' : avvisi.length ? 'warn' : 'ok',
       'Fattura n. ' + c.numero + ' corretta: totale ' + fmtNumIt(c.totalePrima) + ' → ' + fmtNumIt(dopo) + ' ' +
@@ -7578,7 +7581,7 @@ function boxStralcioHtml(f) {
   var scAtt = eScontoCassa(att)   // 91
   var testa = scAtt
     ? '<div class="card-title">✂️ Chiusa con lo sconto di cassa</div>' +
-      '<div class="stralcio-cifra">Sconto concesso di <strong>' + esc(fmtNumIt(safeNum(att.importo) || 0)) + ' CHF</strong> il ' +
+      '<div class="stralcio-cifra">Sconto concesso di <strong>' + esc(fmtNumIt(safeNum(att.importo) || 0)) + ' ' + esc(String(f.valuta || 'CHF').toUpperCase()) + '</strong> il ' +
         esc(fmtDate(att.data)) + ' · conto ' + esc(conto ? conto.codice_conto + ' · ' + conto.descrizione : att.conto_codice) + '</div>' +
       '<div class="annullata-motivo">' + esc(att.motivo) + '</div>' +
       '<div class="form-hint" style="margin-top:8px">La fattura è saldata: incasso più sconto. Il totale resta quello emesso; ' +
@@ -7586,7 +7589,7 @@ function boxStralcioHtml(f) {
         'Se era sbagliato, o il cliente paga la differenza: «↩️ Togli lo sconto».</div>'
     : att
     ? '<div class="card-title">📉 Stralciata come perdita</div>' +
-      '<div class="stralcio-cifra">Perdita di <strong>' + esc(fmtNumIt(safeNum(att.importo) || 0)) + ' CHF</strong> dal ' +
+      '<div class="stralcio-cifra">Perdita di <strong>' + esc(fmtNumIt(safeNum(att.importo) || 0)) + ' ' + esc(String(f.valuta || 'CHF').toUpperCase()) + '</strong> dal ' +
         esc(fmtDate(att.data)) + ' · conto ' + esc(conto ? conto.codice_conto + ' · ' + conto.descrizione : att.conto_codice) + '</div>' +
       '<div class="annullata-motivo">' + esc(att.motivo) + '</div>' +
       '<div class="form-hint" style="margin-top:8px">La fattura resta emessa e il ricavo resta. Esce da Scadenze, ' +
@@ -7596,7 +7599,7 @@ function boxStralcioHtml(f) {
   var tolti = tutti.filter(function (s) { return s.tolto_il })
   var storia = tolti.length
     ? '<div class="stralcio-storia">' + tolti.map(function (s) {
-        return '<div>↩️ ' + (eScontoCassa(s) ? 'Sconto di cassa' : 'Stralcio') + ' del ' + esc(fmtDate(s.data)) + ' (' + esc(fmtNumIt(safeNum(s.importo) || 0)) + ' CHF) tolto il ' +
+        return '<div>↩️ ' + (eScontoCassa(s) ? 'Sconto di cassa' : 'Stralcio') + ' del ' + esc(fmtDate(s.data)) + ' (' + esc(fmtNumIt(safeNum(s.importo) || 0)) + ' ' + esc(String(f.valuta || 'CHF').toUpperCase()) + ') tolto il ' +
           esc(fmtDateTime(s.tolto_il)) + ': «' + esc(s.tolto_motivo || '') + '»</div>'
       }).join('') + '</div>'
     : ''
@@ -7624,7 +7627,7 @@ async function stralciaFattura(id) {
     var motivo = window.prompt(
       'Stralciare come perdita la fattura n. ' + f.numero + ' di ' + (f.cliente_nome || '—') + '?\n\n' +
       'Resta emessa col suo numero e il ricavo resta. In più si scrive una PERDITA di ' +
-      fmtNumIt(perdita) + ' CHF (quello che resta da incassare) sul conto ' + nomeConto + '.\n' +
+      fmtNumIt(perdita) + ' ' + String(f.valuta || 'CHF').toUpperCase() + ' (quello che resta da incassare) sul conto ' + nomeConto + '.\n' +
       'Esce da Scadenze, solleciti e «da incassare». Non è un pagamento: la cassa non cambia.\n\n' +
       'Finché lo stralcio c\'è la fattura è ferma: niente incassi, note di credito, correzioni né annullamento. ' +
       'Se il cliente paga dopo, si toglie lo stralcio e si registra il pagamento.\n\n' +
@@ -7641,7 +7644,7 @@ async function stralciaFattura(id) {
       window.alert('Non stralciata: la data della perdita non può venire prima della fattura (' + fmtDate(f.data_emissione) + ').')
       return
     }
-    if (!window.confirm('Confermi lo stralcio?\n\nFattura n. ' + f.numero + ' · perdita ' + fmtNumIt(perdita) + ' CHF al ' +
+    if (!window.confirm('Confermi lo stralcio?\n\nFattura n. ' + f.numero + ' · perdita ' + fmtNumIt(perdita) + ' ' + String(f.valuta || 'CHF').toUpperCase() + ' al ' +
         fmtDate(data) + ' · conto ' + nomeConto + '\nMotivo: «' + motivo + '»')) return
     html('fatture-detail-banner', loadingRow('Stralcio…'))
     const { error } = await sb.from('tm_conta_stralci').insert({
@@ -7653,7 +7656,7 @@ async function stralciaFattura(id) {
     try { await refreshScadenzeCount() } catch (_) {}
     await viewFattura(f.id)
     showFattureBanner('fatture-detail-banner', 'ok', 'Fattura n. ' + f.numero + ' stralciata: perdita di ' +
-      fmtNumIt(perdita) + ' CHF al ' + fmtDate(data) + '. Il ricavo resta; la fattura è ferma finché lo stralcio c\'è.')
+      fmtNumIt(perdita) + ' ' + String(f.valuta || 'CHF').toUpperCase() + ' al ' + fmtDate(data) + '. Il ricavo resta; la fattura è ferma finché lo stralcio c\'è.')
   } catch (e) {
     showFattureBanner('fatture-detail-banner', 'err', 'Stralcio non fatto: ' + messaggioStralcio(e))
   }
@@ -7668,7 +7671,7 @@ async function togliStralcio(id) {
     var st = stralcioAttivo(id)
     if (!st) { window.alert('Questa fattura non è stralciata.'); return }
     var motivo = window.prompt('Togliere lo stralcio della fattura n. ' + f.numero + ' (perdita di ' +
-      fmtNumIt(safeNum(st.importo) || 0) + ' CHF dal ' + fmtDate(st.data) + ')?\n\n' +
+      fmtNumIt(safeNum(st.importo) || 0) + ' ' + String(f.valuta || 'CHF').toUpperCase() + ' dal ' + fmtDate(st.data) + ')?\n\n' +
       'La perdita sparisce dai conti e la fattura torna da incassare: poi si registra il pagamento. ' +
       'Lo stralcio non si cancella: resta nello storico della fattura, con il perché.\n\n' +
       'Scrivi PERCHÉ lo togli (obbligatorio):', '')
@@ -10351,13 +10354,15 @@ function contiStampaTornano(f, ivaOn) {
 // caricata si stampa lei e vale la sua riga («La polizza QR è nella pagina seguente.»).
 function coordinateSenzaQrHtml(f) {
   var riga = function (et, v) { return '<div class="inv-pay-row"><span class="inv-pay-lbl">' + et + '</span><span>' + esc(v) + '</span></div>' }
-  var rf = null
+  var rf = null, qrIban = false
   if (typeof QRF !== 'undefined' && f && f.numero) {
     try { rf = QRF.rfDaNumero(f.numero) } catch (_) { rf = null }
     var ib = (f.iban && String(f.iban).trim()) ? f.iban : (aziendaInfo && aziendaInfo.iban)
-    if (rf && ib && QRF.eQrIban(ib)) rf = null   // con un QR-IBAN il riferimento RF non vale: resta la comunicazione
+    if (ib && QRF.eQrIban(ib)) { rf = null; qrIban = true }   // con un QR-IBAN il riferimento RF non vale: resta la comunicazione
   }
-  var h = (rf ? riga('Riferimento', QRF.aGruppi(rf)) : '') + ((f && f.numero) ? riga('Comunicazione', 'Fattura n. ' + f.numero) : '')
+  var h = (rf ? riga('Riferimento', QRF.aGruppi(rf)) : '') + ((f && f.numero) ? riga('Comunicazione', 'Fattura n. ' + f.numero) : '') +
+    // 104.8 (Direttore, 7.12) — l'IBAN scritto sopra è un QR-IBAN: senza QR un bonifico normale la banca lo rifiuta. Lo si dice.
+    (qrIban ? '<div class="inv-qriban-nota">Questo IBAN accetta solo pagamenti con QR: usare il QR o chiedere un altro conto.</div>' : '')
   return h ? '<div class="inv-senzaqr">' + h + '</div>' : ''
 }
 function qrAppPrevistoInStampa(f, righe) {
@@ -10693,7 +10698,7 @@ function motivoNoAnnullamento(f, pagamenti) {
     var somma = pagamenti.reduce(function (s, p) { return s + (safeNum(p.importo) || 0) }, 0)
     return 'Su questo documento ci sono ' +
       (pagamenti.length === 1 ? 'un pagamento registrato' : pagamenti.length + ' pagamenti registrati') +
-      ', per ' + fmtNumIt(somma) + ' CHF in tutto.\n\n' +
+      ', per ' + fmtNumIt(somma) + ' ' + String((f && f.valuta) || 'CHF').toUpperCase() + ' in tutto.\n\n' +
       'Un documento annullato esce da tutte le somme: quei soldi resterebbero ' +
       'attaccati a un documento che non conta più, e non si ritroverebbero.\n\n' +
       'Prima togli i pagamenti dal riquadro Pagamenti (uno per uno, con «🗑️ Elimina»), poi annulla.'
@@ -10745,7 +10750,7 @@ async function annullaDocumento(id) {
         if (fr) {
           rifNum = fr.numero || '—'
           conseguenze = '\n\nQuesta nota storna la fattura n. ' + rifNum + ': annullandola, ' +
-            'quei ' + fmtNumIt(safeNum(f.totale) || 0) + ' CHF tornano da incassare su quella fattura.'
+            'quei ' + fmtNumIt(safeNum(f.totale) || 0) + ' ' + String(f.valuta || 'CHF').toUpperCase() + ' tornano da incassare su quella fattura.'
         }
       }
     } else {
@@ -11940,7 +11945,7 @@ async function aggiornaGiaPagata(idAcquisto, importoDoc) {
     avviso.innerHTML = '💳 Pagato <strong>' + esc(fmtNumIt(gia)) + '</strong> di <strong>' +
       esc(fmtNumIt(safeNum(importoDoc) || 0)) + '</strong>.' +
       '<ul class="pag-modulo">' + listaPag.map(function (pg) {
-        return '<li>' + esc(fmtDate(pg.data)) + ' · ' + esc(fmtNumIt(pg.importo)) + ' CHF · ' +
+        return '<li>' + esc(fmtDate(pg.data)) + ' · ' + esc(fmtNumIt(pg.importo)) + ' ' + esc(valutaDoc('tm_conta_fatture_acquisto', idAcquisto)) + ' · ' +
           esc(pg.metodo || 'metodo non indicato') +
           ' <button type="button" class="icon-btn" onclick="apriModificaPagamento(\'' + esc(pg.id) + '\')">✏️ Cambia metodo o data</button></li>'
       }).join('') + '</ul>'
@@ -20242,8 +20247,9 @@ async function applicaTestoLettura(testo) {
   v.imponibile = divisa.imponibile
   v.iva = divisa.iva
   var noteIva = divisa.note.slice()
+  var vLet = String(valutaFuori || v.valuta || getVal('a-valuta') || 'CHF').toUpperCase()   // 104.8 (controllo b) — gli importi letti sono in questa valuta
   if (ivaSospetta(v.imponibile, v.iva)) {
-    noteIva.push('L\'IVA letta (' + fmtNumIt(v.iva) + ' CHF) è il ' + fmtNumIt(round2(v.iva / v.imponibile * 100)) +
+    noteIva.push('L\'IVA letta (' + fmtNumIt(v.iva) + ' ' + vLet + ') è il ' + fmtNumIt(round2(v.iva / v.imponibile * 100)) +
       ' % dell\'imponibile: non è un\'aliquota IVA. Se sono «tasse legali» di un\'assicurazione, spostala nel campo «Tasse legali». ' +
       'Con più aliquote sulla stessa fattura può essere giusta: guarda il documento.')
   }
@@ -20297,11 +20303,11 @@ async function applicaTestoLettura(testo) {
     var sommaLetta = round2(v.imponibile + (v.iva || 0) + (v.tasse || 0))
     var scarto = Math.abs(sommaLetta - v.importo)
     if (scarto > 0.05) {
-      avvisoScarto = 'Imponibile ' + fmtNumIt(v.imponibile) + ' CHF + IVA ' + fmtNumIt(v.iva || 0) +
-        (v.tasse != null ? ' CHF + tasse legali ' + fmtNumIt(v.tasse) : '') +
-        ' CHF fa ' + fmtNumIt(sommaLetta) + ' CHF, ma il totale letto è ' +
-        fmtNumIt(v.importo) + ' CHF: ballano ' + fmtNumIt(scarto) +
-        ' CHF. Controlla sulla fattura quale dei tre è sbagliato.'
+      avvisoScarto = 'Imponibile ' + fmtNumIt(v.imponibile) + ' ' + vLet + ' + IVA ' + fmtNumIt(v.iva || 0) +
+        (v.tasse != null ? ' ' + vLet + ' + tasse legali ' + fmtNumIt(v.tasse) : '') +
+        ' ' + vLet + ' fa ' + fmtNumIt(sommaLetta) + ' ' + vLet + ', ma il totale letto è ' +
+        fmtNumIt(v.importo) + ' ' + vLet + ': ballano ' + fmtNumIt(scarto) +
+        ' ' + vLet + '. Controlla sulla fattura quale dei tre è sbagliato.'
     }
   }
 
@@ -23321,8 +23327,9 @@ function testoEccedenzaNota(idNota) {
   if (ecc <= 0.005) return ''
   var n = notaCreditoById(idNota)
   var f = n && (fattureList || []).filter(function (x) { return x.id === n.rif_fattura_id })[0]
+  var vE = String((n && n.valuta) || (f && f.valuta) || 'CHF').toUpperCase()   // 104.8 (controllo b) — la valuta della nota
   return 'Con questa nota la fattura n. ' + ((f && f.numero) || '—') + ' risulta pagata ' +
-    fmtNumIt(ecc) + ' CHF in più. Eccedenza ' + fmtNumIt(ecc) + ' CHF: registra il rimborso al cliente.'
+    fmtNumIt(ecc) + ' ' + vE + ' in più. Eccedenza ' + fmtNumIt(ecc) + ' ' + vE + ': registra il rimborso al cliente.'
 }
 
 // La finestra del pagamento, aperta in modo RIMBORSO. Il modo si passa come
@@ -23342,6 +23349,7 @@ function apriRegistraRimborso(idNota) {
 // informativo della 61c: la nota continua a NON incassarsi, ma si può
 // rimborsare — l'altra metà della stessa regola.
 function boxRimborsiHtml(nota) {
+  var vN = String(nota.valuta || 'CHF').toUpperCase()   // 104.8 (controllo b) — una nota in EUR dice EUR, non CHF
   var totale = safeNum(nota.totale) || 0
   var reso = rimborsiDiNota(nota.id)
   var lista = pagamentiDi('tm_conta_fatture', nota.id)
@@ -23351,7 +23359,7 @@ function boxRimborsiHtml(nota) {
     ? lista.map(function (p) {
         return '<div class="pag-elenco-riga">' +
           '<span class="pag-data">' + esc(fmtDate(p.data)) + '</span>' +
-          '<span class="pag-imp">' + esc(fmtNumIt(p.importo)) + ' CHF</span>' +
+          '<span class="pag-imp">' + esc(fmtNumIt(p.importo)) + ' ' + esc(vN) + '</span>' +
           '<span class="pag-meta">' + esc([p.metodo, p.riferimento].filter(Boolean).join(' · ') || '—') + '</span>' +
           '<button type="button" class="azione-rapida" onclick="apriModificaPagamento(\'' + esc(p.id) + '\')">✏️ Modifica</button>' +
           '<button type="button" class="azione-rapida" onclick="eliminaPagamento(\'' + esc(p.id) + '\', \'' +
@@ -23367,9 +23375,9 @@ function boxRimborsiHtml(nota) {
           esc(avviso) + '</span></div>'
       : '') +
     '<div class="pag-sommario" style="margin-top:10px">' +
-      rigaPag('Nota di credito', totale) +
-      rigaPag('Già rimborsato al cliente', reso) +
-      (ecc > 0.005 ? rigaPag('Da rimborsare (eccedenza sulla fattura)', ecc, true) : '') +
+      rigaPag('Nota di credito', totale, false, vN) +
+      rigaPag('Già rimborsato al cliente', reso, false, vN) +
+      (ecc > 0.005 ? rigaPag('Da rimborsare (eccedenza sulla fattura)', ecc, true, vN) : '') +
     '</div>' +
     righe +
     '<div class="form-actions" style="margin-top:12px">' +
@@ -23534,6 +23542,13 @@ async function apriRegistraPagamento(tabella, id, importoDoc, verso, nome, opzio
     return
   }
 
+  // 104.8 (controllo b) — la valuta del documento: riepilogo, avviso e rate la dicono (prima sempre CHF).
+  var docVal = null
+  try { docVal = await trovaDocumento(tabella, id) } catch (_) { docVal = null }
+  docPagamentoCorrente.valuta = String((docVal && docVal.valuta) || 'CHF').toUpperCase()
+  var vP = docPagamentoCorrente.valuta
+  var labImp = document.querySelector('label[for="pag-importo"] .dim')
+  if (labImp) labImp.textContent = '(' + vP + ')'
   var gia = totalePagatoDi(tabella, id)
   // 61b — lo stesso residuo dell'elenco e della scheda, note di credito
   // comprese: l'importo proposto qui non puo' dire un'altra cifra.
@@ -23547,9 +23562,9 @@ async function apriRegistraPagamento(tabella, id, importoDoc, verso, nome, opzio
   if (rimborso) {
     var eccR = eccedenzaDaNota(id)
     html('pag-riepilogo',
-      rigaPag('Nota di credito', docPagamentoCorrente.importo) +
-      rigaPag('Già rimborsato al cliente', gia) +
-      rigaPag('Eccedenza da rimborsare', eccR, true))
+      rigaPag('Nota di credito', docPagamentoCorrente.importo, false, vP) +
+      rigaPag('Già rimborsato al cliente', gia, false, vP) +
+      rigaPag('Eccedenza da rimborsare', eccR, true, vP))
     proposta = eccR
   } else {
     // 79·1 — su una fattura d'acquisto, l'avviso della conferma. Si rilegge
@@ -23575,14 +23590,14 @@ async function apriRegistraPagamento(tabella, id, importoDoc, verso, nome, opzio
         var s91 = f91 ? scontoCassaFattura(f91) : null
         if (s91 && residuo > s91.sconto + 0.005) {
           rigaSc91 = rigaPag('Con lo sconto di cassa (' + descrizioneScontoRata(s91.pct != null ? { pct: s91.pct } : { importo: s91.importoFisso }) +
-            (s91.entro ? ', entro il ' + fmtDate(s91.entro) : '') + ')', round2(residuo - s91.sconto))
+            (s91.entro ? ', entro il ' + fmtDate(s91.entro) : '') + ')', round2(residuo - s91.sconto), false, vP)
         }
       } catch (_) { /* lo si ricontrolla dopo la scrittura */ }
     }
     html('pag-riepilogo',
-      rigaPag('Importo del documento', docPagamentoCorrente.importo) +
-      rigaPag('Già ' + etichettaPagamento(docPagamentoCorrente.verso, 'pagato').testo.toLowerCase(), gia) +
-      rigaPag('Residuo', residuo, true) + rigaSc91)
+      rigaPag('Importo del documento', docPagamentoCorrente.importo, false, vP) +
+      rigaPag('Già ' + etichettaPagamento(docPagamentoCorrente.verso, 'pagato').testo.toLowerCase(), gia, false, vP) +
+      rigaPag('Residuo', residuo, true, vP) + rigaSc91)
     proposta = residuo
   }
 
@@ -23611,7 +23626,7 @@ async function apriRegistraPagamento(tabella, id, importoDoc, verso, nome, opzio
     sel.innerHTML = '<option value="">— nessuna rata —</option>' +
       nonPagate.map(function (r) {
         return '<option value="' + esc(r.id) + '">Rata ' + r.numero_rata + ' — ' + esc(quandoRata(r)) +
-               ' — ' + esc(fmtNumIt(r.importo_previsto)) + ' CHF</option>'   // 104
+               ' — ' + esc(fmtNumIt(r.importo_previsto)) + ' ' + esc(vP) + '</option>'   // 104 · 104.8 valuta
       }).join('')
     if (opzioni && opzioni.rata) sel.value = opzioni.rata   // 94 — dalle Scadenze: la rata che si salda
   }
@@ -23694,12 +23709,13 @@ function controllaImportoPagamento() {
   // nota di credito comparirebbe un avviso di sforamento che non c'e'.
   var residuo = residuoDocumento(docPagamentoCorrente.tabella, docPagamentoCorrente.id,
                                  docPagamentoCorrente.importo)
+  var vC = String(docPagamentoCorrente.valuta || 'CHF').toUpperCase()   // 104.8 (controllo b)
   if (imp != null && imp > residuo + 0.005) {
     html('pag-avviso',
       '<div class="lettura-nota avviso"><span aria-hidden="true">⚠️</span><span>' +
-      'Stai registrando <strong>' + esc(fmtNumIt(imp)) + ' CHF</strong> su un residuo di <strong>' +
-      esc(fmtNumIt(residuo)) + ' CHF</strong>: sono <strong>' + esc(fmtNumIt(imp - residuo)) +
-      ' CHF</strong> in più. Può essere giusto (interessi, spese bancarie): puoi salvare lo stesso.' +
+      'Stai registrando <strong>' + esc(fmtNumIt(imp)) + ' ' + esc(vC) + '</strong> su un residuo di <strong>' +
+      esc(fmtNumIt(residuo)) + ' ' + esc(vC) + '</strong>: sono <strong>' + esc(fmtNumIt(imp - residuo)) +
+      ' ' + esc(vC) + '</strong> in più. Può essere giusto (interessi, spese bancarie): puoi salvare lo stesso.' +
       '</span></div>')
   } else {
     html('pag-avviso', '')
@@ -23791,9 +23807,9 @@ var SOGLIA_ECCEDENZA_CHF = 5.00
 // Il numero e' incolonnato a destra: in una finestra di conferma il carattere
 // non e' a spaziatura fissa, quindi l'allineamento e' approssimato — ma una
 // cifra per riga si legge comunque, cinque su una riga sola no.
-function testoCifrePagamento(totale, gia, residuo, imp, eccedenza) {
+function testoCifrePagamento(totale, gia, residuo, imp, eccedenza, valuta) {   // 104.8 (controllo b) — valuta del documento
   function riga(et, v) {
-    var n = fmtNumIt(v) + ' CHF'
+    var n = fmtNumIt(v) + ' ' + String(valuta || 'CHF').toUpperCase()
     while ((et + n).length < 34) et += ' '
     return et + n
   }
@@ -23895,10 +23911,11 @@ async function scriviPagamento(d, valori, idModifica, opzioni) {
     var residuo = round2(totaleNetto - giaPagato)
     var eccedenza = round2(giaPagato + imp - totaleNetto)
     if (eccedenza > 0.005) {
-      var cifre = testoCifrePagamento(totaleNetto, giaPagato, residuo, imp, eccedenza) +
+      var vS = String(d.valuta || 'CHF').toUpperCase()   // 104.8 (controllo b) — la soglia resta 5 nella valuta del documento
+      var cifre = testoCifrePagamento(totaleNetto, giaPagato, residuo, imp, eccedenza, vS) +
         (stornato > 0.005
-          ? '\n(totale del documento ' + fmtNumIt(totaleDoc) + ' CHF, meno ' +
-            fmtNumIt(stornato) + ' CHF di note di credito non ancora rimborsate)'
+          ? '\n(totale del documento ' + fmtNumIt(totaleDoc) + ' ' + vS + ', meno ' +
+            fmtNumIt(stornato) + ' ' + vS + ' di note di credito non ancora rimborsate)'
           : '')
       if (eccedenza > SOGLIA_ECCEDENZA_CHF) {
         throw new Error('Pagamento NON registrato: supera il totale del documento.\n\n' + cifre)
@@ -24175,7 +24192,8 @@ async function eliminaPagamento(idPagamento, importoTesto, dataTesto) {
   var contesto = quanti > 1
     ? '\n\nQuesto è l\'ultimo di ' + quanti + ' pagamenti registrati su questo documento: gli altri restano.'
     : ''
-  if (!window.confirm('Eliminare il pagamento di ' + fmtNumIt(importoTesto) + ' CHF del ' + dataTesto + '?' + contesto + '\n\n' +
+  var vEl = pg ? valutaDoc(pg.tabella_origine, pg.id_origine) : 'CHF'   // 104.8 (controllo b)
+  if (!window.confirm('Eliminare il pagamento di ' + fmtNumIt(importoTesto) + ' ' + vEl + ' del ' + dataTesto + '?' + contesto + '\n\n' +
       'Lo stato del documento viene ricalcolato: se era «pagato» torna a «pagato in parte» o «non pagato». ' +
       'Una rata collegata torna da pagare.')) return
   try {
@@ -25862,6 +25880,14 @@ function docInMemoria(tabella, idDoc) {
     return (acquistiList || []).filter(function (x) { return x.id === idDoc })[0]
   }
   return (recentiList || []).filter(function (x) { return x.id === idDoc })[0]
+}
+
+// 104.8 (controllo b, seguito di Rb3) — la valuta di un documento in memoria (fattura, nota di credito, acquisto,
+// spesa): per le cifre scritte vicino a quel documento. Se il documento non è in memoria: CHF, come prima.
+function valutaDoc(tabella, idDoc) {
+  var d = null
+  try { d = docInMemoria(tabella, idDoc) } catch (_) { d = null }
+  return String((d && d.valuta) || 'CHF').toUpperCase()
 }
 
 async function trovaDocumento(tabella, idDoc) {
@@ -29771,17 +29797,18 @@ function valutaScontoCassa(s, residuoPrima, pag) {
 
 // Perché il bottone «✂️ Chiudi con lo sconto di cassa» non c'è. null = c'è.
 function motivoNoScontoCassa(f, s, residuo, ultimo) {
+  var vM = String((f && f.valuta) || 'CHF').toUpperCase() + ' '   // 104.8 (controllo b) — la valuta della fattura
   if (!f || f.tipo === 'nota_credito' || f.stato !== 'emessa') return 'Lo sconto di cassa si scrive solo su una fattura emessa.'
   // 104.8 (Umberto, 07.12) — vale anche per lo sconto scritto nel testo: la frase dice dove si cerca.
   if (!s) return TESTO_NESSUNO_SCONTO
   if (stralcioAttivo(f.id)) return testoFermaFattura(f.id)
   if (residuo <= 0.005) return 'Su questa fattura non resta niente da incassare.'
   if (residuo > s.sconto + 0.005) {
-    return 'Mancano CHF ' + fmtNumIt(residuo) + ': più dello sconto (CHF ' + fmtNumIt(s.sconto) + '). Prima va registrato l\'incasso.'
+    return 'Mancano ' + vM + fmtNumIt(residuo) + ': più dello sconto (' + vM + fmtNumIt(s.sconto) + '). Prima va registrato l\'incasso.'
   }
   if (!ultimo) return 'Nessun incasso registrato.'
   if (!s.entro || ultimo.data > s.entro) {
-    return 'Pagato oltre il termine dello sconto, mancano CHF ' + fmtNumIt(residuo) + '.' +
+    return 'Pagato oltre il termine dello sconto, mancano ' + vM + fmtNumIt(residuo) + '.' +
       (s.entro ? ' Lo sconto valeva fino al ' + fmtDate(s.entro) + ', l\'ultimo incasso è del ' + fmtDate(ultimo.data) + '.' : '')
   }
   return null
@@ -29807,7 +29834,7 @@ function statoTastoScontoCassa(f) {
   var ultimo = ultimoPagamentoDi('tm_conta_fatture', f.id)
   if (!ultimo) return vuoto   // non incassata: niente tasto (Direttore, 7.12.2026)
   var frase = !scontoCassaConTesto(f)
-    ? TESTO_NESSUNO_SCONTO + ' Il tasto ' + NOME_TASTO_SCONTO + ' chiude lo stesso i CHF ' + fmtNumIt(res) + ' che mancano, dopo una conferma. ' +
+    ? TESTO_NESSUNO_SCONTO + ' Il tasto ' + NOME_TASTO_SCONTO + ' chiude lo stesso i ' + String(f.valuta || 'CHF').toUpperCase() + ' ' + fmtNumIt(res) + ' che mancano, dopo una conferma. ' +
       'Se non è uno sconto: «↩️ Crea nota di credito»' +
       (f.data_scadenza ? ', oppure, dopo la scadenza (' + fmtDate(f.data_scadenza) + '), «📉 Stralcia come perdita».' : '.')
     : ''
@@ -29846,7 +29873,7 @@ function rigaScontoCassaHtml(f) {
     var res = residuoDocumento('tm_conta_fatture', f.id, f.totale)
     var no = motivoNoScontoCassa(f, s, res, ultimoPagamentoDi('tm_conta_fatture', f.id))
     // 104.8 — si dice anche DOVE è il tasto.
-    if (!no) testo += ' Pagato in tempo, mancano CHF ' + fmtNumIt(res) + ': ' + NOME_TASTO_SCONTO + ', in alto fra i tasti della scheda.'
+    if (!no) testo += ' Pagato in tempo, mancano ' + String(f.valuta || 'CHF').toUpperCase() + ' ' + fmtNumIt(res) + ': ' + NOME_TASTO_SCONTO + ', in alto fra i tasti della scheda.'
     else if (/oltre il termine/.test(no)) testo += ' ' + no + ' Il tasto ' + NOME_TASTO_SCONTO + ' chiude lo stesso, dopo una conferma che lo dice.'
   }
   return '<div class="sol-stato-riga">' + esc(testo) + '</div>'
@@ -29876,13 +29903,14 @@ async function scriviScontoCassa(f, s, pag, differenza) {
       '(uno sconto è un ricavo in meno). Correggilo da «📖 Codici dei conti». Poi ' + doveTastoSconto(f))
   }
   // 104.8 — lo sconto può mancare, o non essere uguale al residuo, o il pagamento essere tardi: chiuso dopo la conferma, e il motivo lo dice.
+  var vK = String(f.valuta || 'CHF').toUpperCase() + ' '   // 104.8 (controllo b) — il motivo salvato dice la valuta vera
   var motivo = s
     ? 'Sconto di cassa ' + descrizioneScontoRata(s.pct != null ? { pct: s.pct } : { importo: s.importoFisso }) +
-      ': pagato CHF ' + fmtNumIt(pag.importo) + ' il ' + fmtDate(pag.data) + (s.entro ? ', termine ' + fmtDate(s.entro) : '') +
-      (Math.round(s.sconto * 100) !== Math.round(differenza * 100) ? '; chiusi CHF ' + fmtNumIt(differenza) + ' (sconto CHF ' + fmtNumIt(s.sconto) + '), confermato a mano' : '') +
+      ': pagato ' + vK + fmtNumIt(pag.importo) + ' il ' + fmtDate(pag.data) + (s.entro ? ', termine ' + fmtDate(s.entro) : '') +
+      (Math.round(s.sconto * 100) !== Math.round(differenza * 100) ? '; chiusi ' + vK + fmtNumIt(differenza) + ' (sconto ' + vK + fmtNumIt(s.sconto) + '), confermato a mano' : '') +
       ((!s.entro || pag.data > s.entro) ? '; pagato oltre il termine, confermato a mano' : '')
-    : 'Sconto di cassa senza sconto salvato nella fattura: pagato CHF ' + fmtNumIt(pag.importo) + ' il ' + fmtDate(pag.data) +
-      ', chiusi CHF ' + fmtNumIt(differenza) + ', confermato a mano'
+    : 'Sconto di cassa senza sconto salvato nella fattura: pagato ' + vK + fmtNumIt(pag.importo) + ' il ' + fmtDate(pag.data) +
+      ', chiusi ' + vK + fmtNumIt(differenza) + ', confermato a mano'
   const { error } = await sb.from('tm_conta_stralci').insert({
     azienda_id: currentAziendaId, fattura_id: f.id, data: pag.data, importo: round2(differenza), motivo: motivo,
     conto_codice: CONTO_SCONTO_CASSA, tipo: 'sconto_cassa', pagamento_id: pag.id
@@ -29923,23 +29951,24 @@ async function dopoIncassoScontoCassa(prep, creato) {
   var v = valutaScontoCassa(prep.s, prep.residuo, creato)
   if (!v) return
   var f = prep.f, s = prep.s
+  var vD = String(f.valuta || 'CHF').toUpperCase() + ' '   // 104.8 (controllo b) — la valuta della fattura
   if (v.caso === 'fuori') {
-    window.alert('Pagato oltre il termine dello sconto, mancano CHF ' + fmtNumIt(v.differenza) + '.\n\n' +
+    window.alert('Pagato oltre il termine dello sconto, mancano ' + vD + fmtNumIt(v.differenza) + '.\n\n' +
       (s.entro ? 'Lo sconto valeva fino al ' + fmtDate(s.entro) + '; il pagamento è del ' + fmtDate(creato.data) + '. ' : '') +
       'La fattura n. ' + (f.numero || '—') + ' resta aperta per la differenza.')
     return
   }
-  if (!window.confirm('Il cliente ha pagato CHF ' + fmtNumIt(creato.importo) + ' il ' + fmtDate(creato.data) +
+  if (!window.confirm('Il cliente ha pagato ' + vD + fmtNumIt(creato.importo) + ' il ' + fmtDate(creato.data) +
       ', entro il termine dello sconto di cassa (' + descrizioneScontoRata(s.pct != null ? { pct: s.pct } : { importo: s.importoFisso }) +
       ' fino al ' + fmtDate(s.entro) + ').\n\n' +
-      'Mancano CHF ' + fmtNumIt(v.differenza) + '. Chiudere la fattura n. ' + (f.numero || '—') + ' come saldata, ' +
-      'con CHF ' + fmtNumIt(v.differenza) + ' di sconto concesso sul conto ' + CONTO_SCONTO_CASSA + ' «Sconti di cassa concessi»?\n\n' +
+      'Mancano ' + vD + fmtNumIt(v.differenza) + '. Chiudere la fattura n. ' + (f.numero || '—') + ' come saldata, ' +
+      'con ' + vD + fmtNumIt(v.differenza) + ' di sconto concesso sul conto ' + CONTO_SCONTO_CASSA + ' «Sconti di cassa concessi»?\n\n' +
       'OK = chiusa con lo sconto · Annulla = resta aperta per la differenza')) return
   try {
     await scriviScontoCassa(f, s, creato, v.differenza)
   } catch (e) {
     window.alert('Pagamento registrato. Lo sconto NON è stato scritto: ' + (eErroreSql91(e) ? MSG_SQL91 : (e.message || e)) +
-      '.\n\nLa fattura resta aperta per CHF ' + fmtNumIt(v.differenza) + '.')
+      '.\n\nLa fattura resta aperta per ' + vD + fmtNumIt(v.differenza) + '.')
   }
 }
 
@@ -29987,9 +30016,9 @@ async function togliScontoCassa(id) {
     await loadStralci(true)
     var sc = scontoCassaAttivo(id)
     if (!sc) { window.alert('Questa fattura non è chiusa con lo sconto di cassa.'); return }
-    var motivo = window.prompt('Togliere lo sconto di cassa della fattura n. ' + f.numero + ' (CHF ' +
+    var motivo = window.prompt('Togliere lo sconto di cassa della fattura n. ' + f.numero + ' (' + String(f.valuta || 'CHF').toUpperCase() + ' ' +
       fmtNumIt(safeNum(sc.importo) || 0) + ' dal ' + fmtDate(sc.data) + ')?\n\n' +
-      'Lo sconto esce dai conti e la fattura torna aperta per CHF ' + fmtNumIt(safeNum(sc.importo) || 0) + '. ' +
+      'Lo sconto esce dai conti e la fattura torna aperta per ' + String(f.valuta || 'CHF').toUpperCase() + ' ' + fmtNumIt(safeNum(sc.importo) || 0) + '. ' +
       'Non si cancella: resta nello storico della fattura, con il perché.\n\n' +
       'Scrivi PERCHÉ lo togli (obbligatorio):', '')
     if (motivo === null) return

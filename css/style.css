@@ -1242,6 +1242,8 @@ textarea.cell-desc {
 .inv-pay-row { display: flex; gap: 10px; justify-content: space-between; padding: 2px 0; color: #333; }
 .inv-scad { font-weight: 700; color: var(--ink); }
 .inv-qrnote { margin-top: 6px; font-size: 11px; color: #777; font-style: italic; }
+/* 104.8 (Direttore, 7.12) — sotto le coordinate senza QR, quando l'IBAN e' un QR-IBAN */
+.inv-qriban-nota { margin-top: 4px; font-size: 11px; font-weight: 600; }
 /* FASE 28 — la riga «la polizza e' nella pagina seguente» esiste solo per la
    stampa, e solo quando la polizza finisce davvero su una pagina sua. A
    schermo non si vede mai: nella scheda sarebbe una frase senza contesto. */
