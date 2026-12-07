@@ -4670,7 +4670,7 @@ function buildSheetMancaCambio(d, mappaAllegati) {
 // Le righe d'avviso in cima al Riepilogo (e nel CSV del Riepilogo).
 function righeAvvisoCambioFile(d) {
   var out = []
-  if (d.erroreCambi) out.push(['ATTENZIONE: valute e cambi non letti (' + d.erroreCambi + '). Un documento in EUR o USD senza cambio letto è fuori dai totali.', '', ''])
+  if (d.erroreCambi) out.push(['ATTENZIONE: ' + testoValuteNonLette(d.erroreCambi, true, 'nei totali in franchi di questo file') + ' Il file va rifatto quando le valute si leggono.', '', ''])   // 104.7 (Fable F5) — la stessa frase dell'anteprima
   if (d.fuoriCambio && d.fuoriCambio.n) {
     out.push(['ATTENZIONE: ' + testoAvvisoCambio(d.fuoriCambio, 'nei totali in franchi di questo file'), '', ''])
     elencoFuoriCambio(d.fuoriCambio, 1000).forEach(function (t) { out.push(['  ' + t, '', '']) })
@@ -5097,6 +5097,13 @@ function sezioniDaEsportare(d, sez, ds) {
 }
 // 104.7 (controllo R4) — Excel si apre sul primo foglio: con documenti senza cambio (o valute non lette) il primo è il Riepilogo.
 // Senza niente di fuori l'ordine resta quello di prima (file di soli franchi uguale).
+// 104.7 (Fable F5) — il messaggio verde dell'Excel nomina l'avviso che c'è davvero nel Riepilogo.
+function avvisiDelFile(d) {
+  var l = []
+  if (d && d.erroreCambi) l.push('«Valute e cambi non letti»')
+  if (d && d.fuoriCambio && d.fuoriCambio.n) l.push('«Manca il cambio»')
+  return l.join(' e ')
+}
 function riepilogoPrimo(d) {
   return !!((d && d.fuoriCambio && d.fuoriCambio.n) || (d && d.erroreCambi))
 }
@@ -5233,7 +5240,7 @@ async function updateExportPreview() {
     for (var i = 0; i < d.classificatiTutti.length; i++) if (d.classificatiTutti[i].cls.stato === 'bloccato') nBlocc++
 
     prev.innerHTML =
-      avvisoCambioHtml(d.fuoriCambio, 'nei totali in franchi qui sotto e del file', d.erroreCambi, codaNelFile(d.fuoriCambio, 'nel foglio «Manca il cambio»')) +   // 104.7 — sopra i totali
+      avvisoCambioHtml(d.fuoriCambio, 'nei totali in franchi qui sotto e del file', d.erroreCambi, codaNelFile(d.fuoriCambio, 'nel foglio «Manca il cambio»'), true) +   // 104.7 — sopra i totali (F5: valute non lette = fuori, come nel file)
       riga(sez.vendite,  '📃 Fatture di vendita', d.vendite.length,  t.vendite) +
       riga(sez.note,     '↩️ Note di credito',    d.note.length,     t.note) +
       riga(sez.acquisti, '📥 Fatture d\'acquisto', d.acquisti.length, t.acquisti) +
@@ -5302,7 +5309,7 @@ async function exportExcel() {
     if (!primo) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetRiepilogo(d, sez, da, a)), 'Riepilogo')
     XLSX.writeFile(wb, exportFileName(da, a, 'xlsx'))
     var nomi = sezioni.map(function (s) { return s.nome }).join(', ')
-    showExportBanner('ok', 'Excel generato con i fogli: ' + (primo ? 'Riepilogo (primo, con l’avviso «Manca il cambio»), ' + nomi : nomi + ' + Riepilogo') + '. Controlla i download del browser.')
+    showExportBanner('ok', 'Excel generato con i fogli: ' + (primo ? 'Riepilogo (primo, con l’avviso ' + avvisiDelFile(d) + '), ' + nomi : nomi + ' + Riepilogo') + '. Controlla i download del browser.')
   } catch (e) {
     showExportBanner('err', 'Export Excel: ' + (e.message || e))
   } finally {
@@ -16623,7 +16630,7 @@ function renderRicaviPerGruppo(p) {
   }
   if (!p.da || !p.a || p.da > p.a) { cont.innerHTML = '<div class="cru-vuoto">Scegli un periodo valido (da / a).</div>'; return }
   var r = calcolaRicaviPerGruppo(perContoDataset, p.da, p.a)
-  var avvisoCambioRG = avvisoCambioHtml(r.fuoriCambio, 'nei ricavi in franchi qui sotto', r.erroreCambi)   // 104.7
+  var avvisoCambioRG = avvisoCambioHtml(r.fuoriCambio, 'nei ricavi in franchi qui sotto', r.erroreCambi, '', true)   // 104.7 (F5: numeri come il file)
   if (!r.gruppi.length) {
     cont.innerHTML = avvisoCambioRG + '<div class="cru-vuoto">' + (r.fuoriCambio.n ? 'Nessun ricavo in franchi in questo periodo.' : 'Nessun ricavo in questo periodo.') + '</div>'
     return
@@ -19023,6 +19030,13 @@ var valuteScadenze = null   // 'tabella:id' → 'CHF' | 'EUR' | …
 // riprova senza, una volta sola per sessione, e ogni riga in EUR o USD resta «manca il cambio».
 var cambiDocumenti = {}            // 'tabella:id' → cambio salvato nella riga
 var colonnaCambioAssente = {}      // tabella → true quando la colonna non c'è
+// 104.7 (Fable F2) — «la colonna non c'è»: il codice di PostgreSQL 42703 (undefined_column), oppure il nome della colonna
+// nel testo. Si riconosce dal codice anche se il testo del server cambia. Un altro errore resta un errore (a voce alta).
+// Se la colonna che manca fosse un'altra (es. «valuta»), la seconda lettura senza cambio_chf sbaglia di nuovo e si dice.
+function erroreColonnaCambio(err) {
+  if (!err) return false
+  return String(err.code || '') === '42703' || /cambio_chf/.test(String(err.message || ''))
+}
 async function loadValuteScadenze(force) {
   if (valuteScadenze && cacheOk('valuteScadenze') && !force) return valuteScadenze
   await richiediAccesso('loadValuteScadenze')
@@ -19033,7 +19047,7 @@ async function loadValuteScadenze(force) {
     var conCambio = !colonnaCambioAssente[tab]
     var leggi = function (campi) { return leggiTutto(function () { return sb.from(tab).select(campi).eq('azienda_id', currentAziendaId).order('id') }) }
     var res = await leggi(conCambio ? 'id, valuta, cambio_chf' : 'id, valuta')
-    if (res.error && conCambio && /cambio_chf/.test(String(res.error.message || ''))) {
+    if (res.error && conCambio && erroreColonnaCambio(res.error)) {
       colonnaCambioAssente[tab] = true
       res = await leggi('id, valuta')
     }
@@ -19126,11 +19140,20 @@ function elencoFuoriCambio(f, max) {
   return testi
 }
 // L'avviso a schermo: icona E parole, stessa scritta delle altre note della pagina.
-function avvisoCambioHtml(f, dove, erroreValute, coda) {
+// 104.7 (Fable F5) — valute non lette: la frase dice quello che succede DAVVERO a quei numeri, uguale a schermo e nel file.
+//   comeIlFile = true  → numeri fatti come il file del commercialista (Consegna, «per conto», ricavi per gruppo): lì la valuta
+//                        viene dalla riga e i cambi non letti sono vuoti → un documento in EUR o USD è FUORI dai totali.
+//   comeIlFile = false → Situazione e cantieri: senza valute lette ogni documento sembra in franchi → CONTATO come franchi.
+function testoValuteNonLette(errore, comeIlFile, dove) {
+  return comeIlFile
+    ? 'Valute e cambi non letti (' + errore + '): un documento in EUR o USD NON entra ' + dove + ', anche se ha il cambio.'
+    : 'Valute non lette (' + errore + '): un documento in EUR o USD ' + dove + ' verrebbe contato come franchi.'
+}
+function avvisoCambioHtml(f, dove, erroreValute, coda, comeIlFile) {
   var parti = []
   if (erroreValute) {
     parti.push('<div class="nota-cruscotto avviso avviso-cambio" role="alert"><span aria-hidden="true">⚠️</span><span>' +
-      '<b>Valute non lette</b> (' + esc(erroreValute) + '): un documento in EUR o USD qui sotto verrebbe contato come franchi. ' +
+      '<b>' + esc(testoValuteNonLette(erroreValute, !!comeIlFile, comeIlFile ? dove : 'qui sotto')) + '</b> ' +
       'Ricarica la pagina prima di usare questi numeri.</span></div>')
   }
   if (f && f.n) {
@@ -22217,7 +22240,7 @@ async function testoLeggimi(r, da, a, allegatiInclusi, allegatiMancanti, pdfGene
   // 104.7 — documenti in EUR/USD senza cambio: fuori dai totali qui sopra, detti con le parole.
   // (controllo R5) dopo le righe degli allegati, così «-> vedi DOCUMENTI_MANCANTI.txt» resta sotto «Allegati mancanti»;
   // una parentesi sola; «il documento c'è» / «i documenti ci sono».
-  if (r.d.erroreCambi) righe.push('', 'ATTENZIONE: valute e cambi non letti (' + r.d.erroreCambi + ').')
+  if (r.d.erroreCambi) righe.push('', 'ATTENZIONE: ' + testoValuteNonLette(r.d.erroreCambi, true, 'nei totali in franchi qui sopra') + ' Il pacchetto va rifatto quando le valute si leggono.')   // 104.7 (Fable F5)
   ;[[r.d.fuoriCambio, 'nei totali in franchi qui sopra', 'nel foglio «Manca il cambio» dell\'Excel'],
     [fuoriSpeseCant, 'nel totale delle spese di cantiere qui sopra', 'nel foglio «Spese cantiere» dell\'Excel, con la valuta']].forEach(function (x) {
     if (!x[0] || !x[0].n) return
@@ -25627,7 +25650,7 @@ function renderPerConto(p) {
   }
   if (!p.da || !p.a || p.da > p.a) { cont.innerHTML = '<div class="cru-vuoto">Scegli un periodo valido (da / a).</div>'; return }
   var r = calcolaPerConto(perContoDataset, p.da, p.a)
-  var avvisoCambioPC = avvisoCambioHtml(r.d.fuoriCambio, 'in queste due tabelle', r.d.erroreCambi)   // 104.7
+  var avvisoCambioPC = avvisoCambioHtml(r.d.fuoriCambio, 'in queste due tabelle', r.d.erroreCambi, '', true)   // 104.7 (F5: numeri come il file)
 
   // ── IVA in testa, confrontata con la Differenza IVA sullo stesso periodo
   var dIva = calcolaDifferenzaIva(flussiCache || [], p.da, p.a)
