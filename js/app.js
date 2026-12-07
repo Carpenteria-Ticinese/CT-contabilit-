@@ -9351,7 +9351,7 @@ function ultime4(testo) { return String(testo == null ? '' : testo).replace(/[^0
 // Come si legge un conto a schermo: l'IBAN per intero, la carta con le sole ultime 4 cifre.
 function numeroConto(c) {
   if (!c) return ''
-  return eCarta(c) ? 'carta •••• ' + (c.carta_ultime4 || '????') : ibanLeggibile(c.iban)
+  return eCarta(c) ? 'carta •••• ' + (c.carta_ultime4 || '????') : mascheraNumeroCarta(ibanLeggibile(c.iban))   // 104.8 (Rc7)
 }
 // Solo cifre, 4 oppure 12–19: è il numero (o la fine del numero) di una carta, non un IBAN.
 function sembraCarta(testo) {
@@ -9685,7 +9685,7 @@ function rigaContoHtml(e) {
   }).join('')
   return '<div class="conto-riga' + (e.attivo ? '' : ' chiuso') + '">' +
     '<div class="conto-testa">' +
-      '<span class="iban-etichetta">' + esc(e.nome) + '</span>' +
+      '<span class="iban-etichetta">' + esc(mascheraNumeroCarta(e.nome)) + '</span>' +   // 104.8 (Rc7)
       '<span class="conto-tipo">' + esc(TIPI_CONTO[e.tipo] || e.tipo) + '</span>' +
       '<span class="conto-tipo">' + esc(e.valuta) + '</span>' +
       (e.attivo ? '' : ' ' + badge('warn', '🔒 non attivo')) +
@@ -9705,8 +9705,18 @@ function rigaContoHtml(e) {
         ? (e.tipo === 'principale' ? '' : '<button type="button" class="btn-secondary conto-tasto" onclick="toggleIbanChiuso(\'' + e.id + '\', false)">🔒 Disattiva</button>')
         : '<button type="button" class="btn-secondary conto-tasto" onclick="toggleIbanChiuso(\'' + e.id + '\', true)">↩️ Riattiva</button>') +
     '</div>' +
+    '<div id="conto-esito-' + esc(e.id) + '" role="status" aria-live="polite"></div>' +   // 104.8 (Rc2) — i messaggi di questo conto, qui
     '<div id="conto-storico-' + e.id + '"></div>' +
   '</div>'
+}
+
+// 104.8 (controllo c, Rc2) — il messaggio di un tasto della riga del conto, nella riga, portato in vista.
+// Se la riga non c'è (conto sparito dall'elenco), in cima come prima.
+function esitoConto(id, tipo, msg) {
+  var box = el('conto-esito-' + id)
+  if (!box) { showFattureBanner('iban-banner', tipo, msg); box = el('iban-banner') }
+  else showFattureBanner('conto-esito-' + id, tipo, msg)
+  if (box && typeof box.scrollIntoView === 'function') { try { box.scrollIntoView({ block: 'center' }) } catch (_) { box.scrollIntoView() } }
 }
 
 // 104.8 (Umberto, 7.12) — un conto salvato prima con qualcosa che non è un IBAN. Se sono solo cifre (una carta), il tasto
@@ -9722,10 +9732,10 @@ async function trasformaInCarta(id) {
   var c = contoDaId(id)
   if (!c || eCarta(c)) return
   var u4 = ultime4(c.iban)
-  if (u4.length !== 4) { showFattureBanner('iban-banner', 'err', 'Nel campo IBAN di «' + c.nome + '» non ci sono 4 cifre: correggilo con «✏️ Modifica».'); return }
-  if (c.tipo === 'principale') { showFattureBanner('iban-banner', 'err', '«' + c.nome + '» è il conto preferito: prima scegline un altro, poi trasformalo in Carta.'); return }
+  if (u4.length !== 4) { esitoConto(id, 'err', 'Nel campo IBAN di «' + c.nome + '» non ci sono 4 cifre: correggilo con «✏️ Modifica».'); return }
+  if (c.tipo === 'principale') { esitoConto(id, 'err', '«' + c.nome + '» è il conto preferito: prima scegline un altro, poi trasformalo in Carta.'); return }
   var aperte = commesseApertePerConto(id)
-  if (aperte.length) { showFattureBanner('iban-banner', 'err', '«' + c.nome + '» incassa per ' + aperte.map(function (a) { return cantiereLabel(a.cantiere_id) }).join(', ') + ': una carta non incassa. Prima premi «↩️ Torna al preferito».'); return }
+  if (aperte.length) { esitoConto(id, 'err', '«' + c.nome + '» incassa per ' + aperte.map(function (a) { return cantiereLabel(a.cantiere_id) }).join(', ') + ': una carta non incassa. Prima premi «↩️ Torna al preferito».'); return }
   if (!window.confirm('Il conto «' + c.nome + '» diventa una 💳 Carta con le ultime 4 cifre ' + u4 + '.\n\n' +
       'Il campo IBAN si svuota. La carta non si potrà scegliere sulle fatture, come conto preferito o per una commessa: ' +
       'resta per i pagamenti in uscita. Il cambio va nello storico del conto.\n\nContinuare?')) return
@@ -9736,9 +9746,10 @@ async function trasformaInCarta(id) {
     if (!data || !data.length) throw new Error('nessuna riga cambiata. Ricarica la pagina.')
     await loadIbanRubrica(true)
     await renderIbanRubrica()
-    showFattureBanner('iban-banner', 'ok', '«' + c.nome + '» adesso è una 💳 Carta (•••• ' + u4 + '). Il cambio è nello storico del conto.')
+    esitoConto(id, 'ok', '«' + c.nome + '» adesso è una 💳 Carta (•••• ' + u4 + '). Il cambio è nello storico del conto.')   // 104.8 (Rc2)
   } catch (e) {
-    showFattureBanner('iban-banner', 'err', 'Trasformazione in Carta: ' + erroreConto(e))
+    var mC = erroreConto(e)
+    esitoConto(id, 'err', /^Il database non ha ancora la Carta/.test(mC) ? mC : 'Trasformazione in Carta non fatta: ' + mC)   // 104.8 (Rc2)
   }
 }
 
@@ -9839,11 +9850,13 @@ function mostraModuloConto() {
 }
 function openIbanForm() {
   editingIbanId = null
+  html('iban-form-salva-avviso', '')   // 104.8 (Rc7)
   if (el('iban-form-save-btn')) el('iban-form-save-btn').textContent = '💾 Salva il conto'
   riempiFormConto(null)
 }
 function closeIbanForm() {
   editingIbanId = null
+  html('iban-form-salva-avviso', '')   // 104.8 (Rc7)
   var f = el('iban-form'); if (f) f.style.display = 'none'
 }
 function editIbanEntry(id) {
@@ -9851,6 +9864,7 @@ function editIbanEntry(id) {
   if (!e) return
   editingIbanId = id
   if (el('iban-form-save-btn')) el('iban-form-save-btn').textContent = '💾 Aggiorna il conto'
+  html('iban-form-salva-avviso', '')   // 104.8 (Rc7)
   riempiFormConto(e)
   controllaIbanForm()
 }
@@ -9868,13 +9882,36 @@ function erroreConto(e) {
   if (e && e.code === '23505') return 'C\'è già un conto preferito attivo: premi «⭐ Fai preferito» sul conto che vuoi.'
   // 104.8 — prima di CONT_1048_carta il database non conosce la carta; dopo, rifiuta un IBAN che non è un IBAN.
   var m = String((e && e.message) || '')
-  if ((e && e.code === '42703') || /carta_ultime4/.test(m) || /tipo_check/.test(m)) return 'il database non ha ancora il tipo «Carta» (serve l\'aggiornamento CONT_1048_carta, con l\'ok di Umberto). Niente è stato salvato.'
-  if (/rubrica_iban_vero|rubrica_iban_o_carta/.test(m)) return 'questo non è un IBAN valido: il database non lo salva. Una carta va col tipo «💳 Carta».'
+  if ((e && (e.code === '42703' || e.code === 'PGRST204')) || /carta_ultime4/.test(m) || /tipo_check/.test(m))
+    return 'Il database non ha ancora la Carta: serve l\'aggiornamento CONT_1048_carta, con l\'ok di Umberto. Il conto è rimasto com\'era.'
+  // 104.8 (controllo c, Rc9) — dopo l'SQL un conto con delle cifre nel campo IBAN non si rinomina né si disattiva: si dice cosa fare.
+  if (/rubrica_iban_vero|rubrica_iban_o_carta/.test(m)) return 'nel campo IBAN di questo conto non c\'è un IBAN valido: il database non salva il cambio. ' +
+    'Se è una carta premi «💳 Trasforma in Carta»; se è un conto in banca scrivi l\'IBAN giusto con «✏️ Modifica». Il conto è rimasto com\'era.'
   return (e && e.message) || String(e)
 }
 
+// 104.8 (controllo c, Rc7) — 13–19 cifre di fila (anche con spazi, trattini o punti) = il numero intero di una carta.
+var RE_NUMERO_CARTA = /(?:[0-9][ .\-]?){12,18}[0-9]/g
+function mascheraNumeroCarta(t) {
+  if (t == null) return t
+  var x = String(t)
+  if (ibanCifraGiusta(x)) return x   // un IBAN vero resta com'è
+  return x.replace(RE_NUMERO_CARTA, function (m) { return '•••• ' + m.replace(/[^0-9]/g, '').slice(-4) })
+}
+
 async function saveIbanEntry() {
+  html('iban-form-salva-avviso', '')   // 104.8 (Rc7)
   var nome = getVal('iban-form-etichetta')
+  // 104.8 (controllo c, Rc7) — il numero intero di una carta scritto nel nome: non si salva. Si tengono le ultime 4, si dice
+  // accanto al tasto e si aspetta un secondo «💾 Salva il conto» (così si vede il nome che si salva).
+  var nomeM = mascheraNumeroCarta(nome)
+  if (nomeM !== nome) {
+    setVal('iban-form-etichetta', nomeM)
+    showFattureBanner('iban-form-salva-avviso', 'warn', '✂️ Nel nome c\'era il numero intero di una carta: tengo solo le ultime 4 cifre («' + nomeM +
+      '»). Il numero intero non si salva mai. Controlla il nome e premi di nuovo «💾 Salva il conto».')
+    var av = el('iban-form-salva-avviso'); if (av && typeof av.scrollIntoView === 'function') { try { av.scrollIntoView({ block: 'center' }) } catch (_) { av.scrollIntoView() } }
+    return
+  }
   var tipo = getVal('iban-form-tipo') || 'cantiere'
   var carta = tipo === 'carta'   // 104.8
   var iban = carta ? '' : ibanNudo(getVal('iban-form-iban'))
@@ -10184,15 +10221,17 @@ async function togliAssegnazioneConto(cantiereId) {
 }
 
 // ── Lo storico di un conto: le commesse con le date, e i cambi ───────────────
-var CAMPI_CONTO = { creato: 'Creato', cancellato: 'Cancellato', nome: 'Nome', banca: 'Banca', iban: 'IBAN', qr_iban: 'QR-IBAN', valuta: 'Valuta', tipo: 'Tipo', attivo: 'Attivo', carta_ultime4: 'Ultime 4 cifre della carta' }
+var CAMPI_CONTO = { creato: 'Creato', cancellato: 'Cancellato', nome: 'Nome', banca: 'Banca', iban: 'IBAN', qr_iban: 'QR-IBAN', valuta: 'Valuta', tipo: 'Tipo', attivo: 'Attivo', carta_ultime4: 'Ultime 4 cifre della carta', nota: 'Nota' }
 function storicoContoHtml(assegnazioni, modifiche) {
   var a = assegnazioni.map(function (x) {
     return '<div class="conto-storico-riga">🏗️ <strong>' + esc(cantiereLabel(x.cantiere_id)) + '</strong> · dal ' + esc(fmtDate(x.dal)) +
       (x.al ? ' al ' + esc(fmtDate(x.al)) : ' · <strong>in corso</strong>') + (x.note ? ' · ' + esc(x.note) : '') + '</div>'
   }).join('')
   var m = modifiche.map(function (x) {
-    var due = (x.prima != null ? esc(x.prima) : '—') + ' → ' + (x.dopo != null ? esc(x.dopo) : '—')
-    var conto = x.conto_iban ? ' · ' + esc(ibanLeggibile(x.conto_iban)) + (x.conto_banca ? ' · ' + esc(x.conto_banca) : '') +
+    // 104.8 (Rc8): la riga «nota» la scrive un aggiornamento del database (es. CONT_1048_maschera_carta_storia), non un cambio del conto
+    if (x.campo === 'nota') return '<div class="conto-storico-riga">📝 ' + esc(fmtDateTime(x.quando)) + ' · ' + esc(mascheraNumeroCarta(x.dopo || '')) + '</div>'
+    var due = (x.prima != null ? esc(mascheraNumeroCarta(x.prima)) : '—') + ' → ' + (x.dopo != null ? esc(mascheraNumeroCarta(x.dopo)) : '—')   // 104.8 (Rc7)
+    var conto = x.conto_iban ? ' · ' + esc(String(x.conto_iban).indexOf('•') >= 0 ? x.conto_iban : mascheraNumeroCarta(ibanLeggibile(x.conto_iban))) + (x.conto_banca ? ' · ' + esc(x.conto_banca) : '') +
       (x.conto_qr_iban ? ' · QR-IBAN ' + esc(ibanLeggibile(x.conto_qr_iban)) : '') : ''
     return '<div class="conto-storico-riga">✏️ ' + esc(fmtDateTime(x.quando)) + ' · ' + esc(CAMPI_CONTO[x.campo] || x.campo) + ': ' + due + conto + '</div>'
   }).join('')
@@ -12814,7 +12853,7 @@ async function saveAcquisto() {
       msgBanner += '\n⏳ Da confermare: guarda che l\'allegato sia quello giusto e premi «✅ Conferma». Finché non confermi non conta.'
     }
     // 75·5 — l'ora, sempre: un «salvata» senza ora non si distingue da uno vecchio.
-    showFattureBanner('acquisti-list-banner', tipoBanner, 'Salvata alle ' + oraAdesso() + '. ' + msgBanner)
+    bannerAcquistiInVista(tipoBanner, 'Salvata alle ' + oraAdesso() + '. ' + msgBanner)   // 104.8 (Rc1) — in vista
   } catch (e) {
     showFattureBanner('acquisti-edit-banner', 'err', 'Salvataggio: ' + (eErroreSql89(e) ? MSG_SQL89 : (e.message || e)))
     copiaAvvisoVicinoSalva()   // 104.8 — anche accanto a «Salva»
@@ -28171,13 +28210,24 @@ function normalizzaFornitore(s) {
 
 function normalizzaNumeroFattura(s) {
   // 104.8 (Direttore, 7.12: 13 fatture Amazon) — via anche trattini, punti, barre: «RE-123», «RE 123», «re123» sono lo stesso numero.
-  return String(s || '').toLowerCase().replace(/[^0-9a-zà-ÿ]/g, '')
+  // 104.8 (controllo c, Rc6) — via anche gli accenti («RÉ» = «RE»), le parole davanti («Nr.», «N.», «No», «Num.», «Numero», «n°»)
+  // e gli zeri davanti alle cifre di ogni gruppo («RE-0123» = «RE-123»; «2026-012» = «2026-12»).
+  var t = String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+  t = t.replace(/^(numero|num|nr|no|n)\s*[.:°º#]?\s*(?=[0-9a-z])/, function (m) { return /[.:°º#\s]/.test(m) ? '' : m })
+  t = t.replace(/(^|[^0-9])0+(?=[0-9])/g, '$1')
+  return t.replace(/[^0-9a-z]/g, '')
+}
+
+// 104.8 (controllo c, Rc5) — il fornitore per il controllo dei doppioni: senza accenti, punti, trattini e spazi.
+// «Amazon EU S.à r.l.» = «Amazon EU Sarl»; «Ferramenta-PROVA Sagl.» = «Ferramenta PROVA Sagl».
+function chiaveFornitore(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^0-9a-z]/g, '')
 }
 
 // La chiave del confronto. null = non confrontabile (numero vuoto).
 function chiaveDoppione(fornitore, numero) {
   var n = normalizzaNumeroFattura(numero)
-  var f = normalizzaFornitore(fornitore)
+  var f = chiaveFornitore(fornitore)   // 104.8 (Rc5)
   if (!n || !f) return null
   return f + '|' + n
 }
@@ -28235,13 +28285,13 @@ function spiaDoppione(a) {
 // fornitore, stesso importo e stessa data (il numero può mancare, o essere
 // letto male). Torna la prima trovata, con il perché (_motivo) e quante sono.
 async function cercaDoppione(fornitore, numero, escludiId, importo, data) {
-  var f = normalizzaFornitore(fornitore)
+  var f = chiaveFornitore(fornitore)   // 104.8 (Rc5) — senza punti, trattini, spazi, accenti
   if (!f) return null
   var COL = 'id, fornitore, numero_fornitore, data, importo, valuta, stato_pagamento, created_at'
   var trovati = [], visti = {}
-  function prendi(righe, motivo) {
+  function prendi(righe, motivo, qualsiasiFornitore) {
     ;(righe || []).forEach(function (r) {
-      if (r.id === escludiId || visti[r.id] || normalizzaFornitore(r.fornitore) !== f) return
+      if (r.id === escludiId || visti[r.id] || (!qualsiasiFornitore && chiaveFornitore(r.fornitore) !== f)) return
       visti[r.id] = true
       trovati.push(Object.assign({ _motivo: motivo }, r))
     })
@@ -28259,6 +28309,12 @@ async function cercaDoppione(fornitore, numero, escludiId, importo, data) {
   if (imp != null && data) {
     prendi((tutte || []).filter(function (r) { return r.data === data && safeNum(r.importo) != null && Math.abs(round2(safeNum(r.importo)) - round2(imp)) < 0.005 }),
            'stesso fornitore, stesso importo e stessa data')
+  }
+  // 104.8 (controllo c, Rc5) — il fornitore scritto in un altro modo («… SAGL (Bellinzona)»): stesso numero pulito E stesso importo
+  // bastano. Due fornitori diversi con lo stesso numero e lo stesso importo al centesimo sono rari: un avviso in più costa un clic.
+  if (n && imp != null) {
+    prendi((tutte || []).filter(function (r) { return normalizzaNumeroFattura(r.numero_fornitore) === n && safeNum(r.importo) != null &&
+      Math.abs(round2(safeNum(r.importo)) - round2(imp)) < 0.005 }), 'stesso numero e stesso importo, fornitore scritto in un altro modo', true)
   }
   if (!trovati.length) return null
   trovati[0]._quante = trovati.length
@@ -28328,6 +28384,13 @@ function avvisoVicinoSalvaAcquisto(htmlVicino) {
   if (htmlVicino && v && typeof v.scrollIntoView === 'function') { try { v.scrollIntoView({ block: 'center' }) } catch (_) { v.scrollIntoView() } }
 }
 // Il messaggio appena scritto in cima, copiato accanto al tasto «💾 Salva».
+// 104.8 (controllo c, Rc1) — dopo «💾 Salva» il modulo si chiude e il messaggio va in cima all'elenco. La pagina era scesa fino
+// al tasto: il messaggio restava fuori schermo. Si porta in vista, sempre.
+function bannerAcquistiInVista(tipo, msg) {
+  showFattureBanner('acquisti-list-banner', tipo, msg)
+  var b = el('acquisti-list-banner')
+  if (b && typeof b.scrollIntoView === 'function') { try { b.scrollIntoView({ block: 'center' }) } catch (_) { b.scrollIntoView() } }
+}
 function copiaAvvisoVicinoSalva() {
   var b = el('acquisti-edit-banner')
   avvisoVicinoSalvaAcquisto(b ? b.innerHTML : '')
@@ -29061,7 +29124,15 @@ async function confermaAcquisto(id) {
   var aC = (acquistiList || []).filter(function (x) { return x.id === id })[0] || null
   var dopC = '', nonFattoC = ''
   try {
-    var altraC = aC ? await cercaDoppione(aC.fornitore, aC.numero_fornitore, id, aC.importo, aC.data) : null
+    // 104.8 (controllo c, Rc11) — se l'elenco non ha la fattura (non caricato), la si legge: mai saltare il controllo senza dirlo.
+    if (!aC) {
+      const { data: aL, error: eL } = await sb.from('tm_conta_fatture_acquisto').select('id, fornitore, numero_fornitore, data, importo, valuta')
+        .eq('id', id).eq('azienda_id', currentAziendaId).maybeSingle()
+      if (eL) throw eL
+      if (!aL) throw new Error('la fattura non si legge (ricarica la pagina)')
+      aC = aL
+    }
+    var altraC = await cercaDoppione(aC.fornitore, aC.numero_fornitore, id, aC.importo, aC.data)
     if (altraC) dopC = '⚠️ SEMBRA UN DOPPIONE (' + (altraC._motivo || '') + '): ' + (altraC.fornitore || '—') +
       (altraC.numero_fornitore ? ' n. ' + altraC.numero_fornitore : '') + (altraC.data ? ' del ' + fmtDate(altraC.data) : '') +
       (altraC.importo != null ? ', ' + fmtNumIt(altraC.importo) + ' ' + (altraC.valuta || 'CHF') : '') + ' è già registrata.\n' +
@@ -29099,9 +29170,9 @@ async function confermaAcquisto(id) {
 // lì l'elenco è nascosto e il messaggio nell'elenco non si vedeva. Si scrive nell'elenco E, se la scheda è aperta,
 // dove c'era il tasto, portato in vista.
 function esitoConfermaAcquisto(tipo, msg) {
-  showFattureBanner('acquisti-list-banner', tipo, msg)
   var ap = el('acquisti-detail-view'), cont = el('acquisti-detail-conferma')
-  if (!ap || ap.style.display === 'none' || !cont) return
+  if (!ap || ap.style.display === 'none' || !cont) { bannerAcquistiInVista(tipo, msg); return }   // 104.8 (Rc1) — dall'elenco: in vista
+  showFattureBanner('acquisti-list-banner', tipo, msg)
   var vecchio = el('acquisti-conferma-esito'); if (vecchio && vecchio.parentNode) vecchio.parentNode.removeChild(vecchio)
   cont.insertAdjacentHTML('afterbegin', '<div id="acquisti-conferma-esito" role="status" aria-live="polite" style="margin-bottom:12px"></div>')
   showFattureBanner('acquisti-conferma-esito', tipo, msg)
@@ -29524,7 +29595,7 @@ async function ordineNonPartito(id) {
 // ── 89·5 — i doppioni: anche senza numero, stesso importo e stessa data ─────
 var chiaviDoppioniImporto = {}   // fornitore|importo|data -> [righe]
 function chiaveDoppioneImporto(fornitore, importo, data) {
-  var f = normalizzaFornitore(fornitore), imp = safeNum(importo)
+  var f = chiaveFornitore(fornitore), imp = safeNum(importo)   // 104.8 (Rc5)
   if (!f || imp == null || !data) return null
   return f + '|' + round2(imp).toFixed(2) + '|' + data
 }
@@ -29548,7 +29619,7 @@ function scartaDoppioneAcquisto() {
   lettaDaAI = false
   moduloPulito('acquisto')
   acquistiBackToList()
-  showFattureBanner('acquisti-list-banner', 'ok', eraNuova
+  bannerAcquistiInVista('ok', eraNuova   // 104.8 (Rc1) — in vista
     ? 'Non salvata: era un doppione di una fattura già registrata. Niente è stato scritto.'
     : 'Modifiche non salvate: era un doppione. La fattura è rimasta com\'era.')
 }
