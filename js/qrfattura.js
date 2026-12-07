@@ -617,7 +617,9 @@
     indirizzo(4, 'Creditore', true)
     if (c.slice(11, 18).some(function (x) { return x !== '' })) err.push('Creditore finale: deve restare vuoto')
     if (c[18] !== '') {
-      if (!/^\d{1,9}\.\d{2}$/.test(c[18])) err.push('Importo: «' + c[18] + '» non è nel formato 1234.50')
+      // 104.8 (controllo separato R5) — un importo troppo grande lo dice, invece di «non è nel formato».
+      if (/^\d{10,}\.\d{2}$/.test(c[18])) err.push('Importo ' + c[18] + ' troppo grande: il QR svizzero arriva al massimo a 999999999.99')
+      else if (!/^\d{1,9}\.\d{2}$/.test(c[18])) err.push('Importo: «' + c[18] + '» non è nel formato 1234.50')
       else if (Number(c[18]) < 0.01 || Number(c[18]) > 999999999.99) err.push('Importo fuori da 0.01–999999999.99')
     }
     if (c[19] !== 'CHF' && c[19] !== 'EUR') err.push('Valuta: «' + c[19] + '» (solo CHF o EUR)')

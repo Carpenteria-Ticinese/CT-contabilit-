@@ -2592,6 +2592,7 @@ tr.riga-fuori-cantiere td {
 .lettura-nota.avviso {
   background: var(--warn-bg);
   border-color: var(--warn);
+  font-size: 15px;   /* 104.8 (R2) — gli avvisi gialli della lettura (valuta, note) toccano i soldi: non più piccoli di 15 px */
 }
 .lettura-nota strong { font-weight: 700; }
 .lettura-nota ul { margin: 5px 0 0 18px; }
@@ -3856,6 +3857,11 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
    In stampa: un foglio suo DOPO la fattura (una sola sezione pagamento per pagina, regole SIX), senza margini
    come il foglio della polizza; la sezione in fondo (210 × 105 mm), la frase grande subito sopra. */
 @media print {
+  /* 104.8 (controllo separato R1, 7.12.2026) — il posto del secondo QR è DOPO .inv, che con il QR in fondo è alta un
+     foglio esatto: anche vuoto, Chrome gli dava un foglio suo e il PDF usciva con un foglio bianco in coda (stampa,
+     «📄 Scarica PDF», PDF al cliente; anche senza QR). Nella 104.7 il posto non c'era e il foglio vuoto no.
+     Vuoto = non esiste in stampa. */
+  #fatture-print #fatture-qrpage2:empty { display: none; }
   #fatture-print .inv-qrpage2 {
     page: polizza;
     break-before: page;

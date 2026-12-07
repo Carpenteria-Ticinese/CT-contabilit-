@@ -20033,6 +20033,8 @@ async function applicaRispostaAI() {
 
 // LA validazione. Prende un testo — da dovunque venga — e o compila un modulo
 // coerente, o non tocca niente. Restituisce { ok: true/false }.
+// 104.8 (R3) — la nota scritta dall'ultima lettura: quella si può svuotare, una scritta a mano no.
+var _noteDaLettura = null
 async function applicaTestoLettura(testo) {
   var dati
   try {
@@ -20109,7 +20111,14 @@ async function applicaTestoLettura(testo) {
       'Senza, la fattura resta fuori dai totali in franchi.'
   } else if (dati.valuta && !v.valuta && !valutaEstera(dati.valuta)) {
     // 104.7 (Fable F2) — valuta non capita: come prima, gli importi si scrivono; la valuta si controlla a mano.
-    scartati.push('la valuta «' + dati.valuta + '» non è stata capita: controlla il campo «Valuta» guardando la fattura')
+    // 104.8 (controllo separato R2) — il campo «Valuta» resta com'è (anche EUR o USD scelti a mano) e l'avviso giallo lo dice.
+    notaValuta = 'La valuta scritta sulla fattura («' + dati.valuta + '») non è stata capita: il campo «Valuta» è rimasto «' +
+      (getVal('a-valuta') || 'CHF') + '». Controlla sulla fattura: gli importi sono scritti in quella valuta.'
+  } else if (!dati.valuta || !String(dati.valuta).trim()) {
+    // 104.8 (controllo separato R2: tocca i soldi) — la lettura non dice la valuta: niente CHF messo in silenzio.
+    // Il campo resta com'è (EUR o USD scelti a mano restano) e l'avviso giallo lo dice.
+    notaValuta = 'La fattura letta non dice la valuta: il campo «Valuta» è rimasto «' + (getVal('a-valuta') || 'CHF') + '». ' +
+      'Controlla sulla fattura: gli importi sono scritti in quella valuta.'
   } else if (dati.valuta && !v.valuta) {
     valutaFuori = valutaEstera(dati.valuta)
     var impFuori = validaImporto(dati.importo)
@@ -20192,8 +20201,9 @@ async function applicaTestoLettura(testo) {
   // ── Scrittura nel modulo ────────────────────────────────────────────────
   // 104.8 (Direttore, 7.12.2026) — ogni campo si scrive SEMPRE: se la lettura non trova il dato, il campo si svuota
   // (prima restava quello della lettura di prima, es. il fornitore o la data di un'altra fattura). Come le tasse legali (102).
-  // Eccezione (104.7 R6): i franchi scritti a mano restano — l'Importo quando la valuta non si registra, e i campi
-  // «Franchi addebitati» / «Cambio in CHF», che la lettura non tocca.
+  // Eccezioni: i franchi scritti a mano restano (104.7 R6) — l'Importo quando la valuta non si registra, e i campi
+  // «Franchi addebitati» / «Cambio in CHF», che la lettura non tocca; la «Valuta» non letta resta com'è, con l'avviso
+  // giallo (controllo separato R2); la nota scritta a mano resta se la fattura non ha descrizione (R3).
   setVal('a-fornitore', v.fornitore || '')
   setVal('a-numero', v.numero || '')
   setVal('a-data', v.data || '')
@@ -20206,7 +20216,7 @@ async function applicaTestoLettura(testo) {
     setVal('a-imponibile', ''); setVal('a-iva', ''); setVal('a-tasse-legali', '')
   } else {
     setVal('a-importo', v.importo == null ? '' : v.importo)
-    setVal('a-valuta', v.valuta || 'CHF')   // nessuna valuta letta (o non capita): il valore di base del campo, CHF
+    if (v.valuta) setVal('a-valuta', v.valuta)   // R2 — non letta o non capita: resta com'è (notaValuta lo dice)
     aggiornaCampoCambio('a'); onCambioImporto('a')   // 104.8 — i campi del cambio seguono valuta e importo letti
     setVal('a-imponibile', v.imponibile == null ? '' : v.imponibile)
     // 104.8 (Direttore, 7.12.2026: «un'IVA sbagliata tocca i soldi») — sempre, come le tasse legali: senza IVA letta il campo
@@ -20218,7 +20228,18 @@ async function applicaTestoLettura(testo) {
   if (valutaFuori && validaImporto(dati.importo) != null) {
     noteDescr = (noteDescr ? noteDescr + ' · ' : '') + 'Importo sulla fattura: ' + fmtNumIt(validaImporto(dati.importo)) + ' ' + valutaFuori
   }
-  setVal('a-note', noteDescr)   // 104.8 — senza descrizione letta le note si svuotano
+  // 104.8 (controllo separato R3) — le note: con la descrizione letta si scrive lei. Senza: si svuota solo la nota
+  // messa da una lettura di prima; una nota scritta a mano resta. Se la descrizione prende il posto di una nota scritta
+  // a mano, l'avviso giallo lo dice (con la nota di prima, da rimettere se serve).
+  var noteOra = getVal('a-note'), notaNote = null
+  var aMano = !!noteOra && noteOra !== _noteDaLettura
+  if (noteDescr) {
+    if (aMano && noteOra !== noteDescr) notaNote = 'La nota scritta a mano è stata sostituita dalla descrizione letta. Era: «' + noteOra + '».'
+    setVal('a-note', noteDescr)
+  } else if (!aMano) {
+    setVal('a-note', '')
+  }
+  _noteDaLettura = noteDescr || null
 
   // 104.7 — sempre: con l'IVA scritta il suo codice, senza IVA il codice vuoto (anche se prima ce n'era uno scelto).
   if (el('a-codice-iva')) el('a-codice-iva').innerHTML = buildIvaOptions(codIva ? codIva.id : null)
@@ -20236,15 +20257,22 @@ async function applicaTestoLettura(testo) {
   updateAcquistoIvaSummary()   // 102 — la somma qui sotto dice quello che è stato letto
   // 104.7 — con una valuta che non si registra gli importi non sono scritti: niente frasi sui loro conti «in CHF».
   renderNoteLettura(dati.note_lettura, scartati, valutaFuori ? null : avvisoScarto, conto, notaScadenza,
-    valutaFuori ? [] : noteIva, notaValuta)
+    valutaFuori ? [] : noteIva, notaValuta, notaNote)
   moduloModificato('acquisto')   // 75·5 — i campi li ha scritti la lettura
   return { ok: true }
 }
 
 // Riquadro sopra il modulo: cosa ha segnalato la lettura, cosa e' stato scartato
 // e cosa non torna. Tutto in parole, con l'icona sempre accompagnata dal testo.
-function renderNoteLettura(noteLettura, scartati, avvisoScarto, conto, notaScadenza, noteIva, notaValuta) {
+function renderNoteLettura(noteLettura, scartati, avvisoScarto, conto, notaScadenza, noteIva, notaValuta, notaNote) {
   var pezzi = ''
+
+  // 104.8 (R3) — la nota scritta a mano sostituita dalla descrizione letta.
+  if (notaNote) {
+    pezzi += '<div class="lettura-nota avviso" id="lettura-nota-note">' +
+      '<span aria-hidden="true">📝</span><span><strong>Note:</strong> ' + esc(notaNote) + '</span>' +
+    '</div>'
+  }
 
   // 104.7 — la valuta che non si registra: per prima, perché dice cosa scrivere nell'importo.
   if (notaValuta) {
@@ -26795,13 +26823,18 @@ function creditoreQr() {
   return x
 }
 // Il cliente dal testo «Indirizzo» della fattura (quello stampato). Se non si capisce, «Pagabile da» resta da scrivere a mano.
+// 104.8 (controllo separato R4) — anche senza il paese del cliente: niente «CH» messo d'ufficio (München diventava CH).
+// Le regole SIX vogliono il paese in un indirizzo «S»; senza paese il blocco «Pagabile da» resta vuoto (ammesso) e
+// il riquadro lo dice (paeseClienteMancaQr).
 function debitoreQr(f) {
   if (!f || !String(f.cliente_nome || '').trim()) return null
+  if (paeseClienteMancaQr(f)) return null
   var testo = String(f.cliente_indirizzo || '').split(/\r?\n/).map(function (r) { return QRF.pulisciTesto(r) }).join('\n')
-  var x = QRF.indirizzoStrutturato(QRF.pulisciTesto(f.cliente_nome), testo, f.cliente_paese || 'CH')
+  var x = QRF.indirizzoStrutturato(QRF.pulisciTesto(f.cliente_nome), testo, String(f.cliente_paese).trim())
   if (!x || x.nome.length > 70 || x.via.length > 70 || x.civico.length > 16 || x.npa.length > 16 || x.localita.length > 35) return null
   return x
 }
+function paeseClienteMancaQr(f) { return !!f && !!String(f.cliente_nome || '').trim() && !String(f.cliente_paese || '').trim() }
 // Perche' una fattura NON ha il QR (non e' un errore: non e' previsto). '' = previsto.
 function motivoSenzaQr(f) {
   if (!f) return 'nessuna fattura aperta'
@@ -26810,7 +26843,9 @@ function motivoSenzaQr(f) {
   if (f.stato === 'bozza' || !f.numero) return 'Bozza: il QR si fa quando la fattura è emessa, perché il riferimento RF viene dal numero della fattura.'
   var v = String(f.valuta || 'CHF').toUpperCase()
   if (v !== 'CHF' && v !== 'EUR') return 'Fattura in ' + v + ': niente QR (il QR svizzero vale solo per CHF ed EUR).'
-  if (!(round2(safeNum(f.totale) || 0) > 0)) return 'Totale zero: niente QR.'
+  var totQr = round2(safeNum(f.totale) || 0)
+  if (totQr < 0) return 'Totale negativo (' + fmtNum2(totQr) + ' ' + v + '): niente QR, non c\'è niente da incassare.'   // 104.8 R5
+  if (!(totQr > 0)) return 'Totale zero: niente QR.'
   return ''
 }
 // Lo stato del QR di una fattura, SENZA la rilettura (che e' asincrona): controlli 1, 2, 4 e il testo secondo le regole SIX.
@@ -26829,11 +26864,17 @@ function statoQrFattura(f, righe) {
   var conto = st.iban ? contoPerIban(st.iban) : null
   st.conto = conto
   if (ibanRubricaErrore) controllo(2, 'Conto della ditta', false, '«🏦 Conti della ditta» non letti (' + ibanRubricaErrore + '): non so se il conto è attivo. Ricarica la pagina.')
+  else if (!st.iban) controllo(2, 'Conto della ditta', false, 'manca l’IBAN: né la fattura né i dati della ditta ne hanno uno. Scegli il conto nella fattura.')   // 104.8 R5
   else if (!conto) controllo(2, 'Conto della ditta', false, 'l’IBAN ' + ibanLeggibile(st.iban) + ' non è fra i «🏦 Conti della ditta». Aggiungilo lì, oppure scegli un altro conto nella fattura.')
   else if (!conto.attivo) controllo(2, 'Conto della ditta', false, 'il conto «' + conto.nome + '» non è attivo in «🏦 Conti della ditta».')
   else controllo(2, 'Conto della ditta', true, '«' + conto.nome + '», attivo.')
   if (conto && conto.valuta && String(conto.valuta).toUpperCase() !== String(f.valuta || 'CHF').toUpperCase()) {
     st.avvisi.push('Il conto «' + conto.nome + '» è in ' + conto.valuta + ', la fattura in ' + (f.valuta || 'CHF') + ': la banca del cliente pagherà in ' + (f.valuta || 'CHF') + ' e la tua banca cambierà.')
+  }
+  // 104.8 (R4) — senza il paese del cliente «Pagabile da» resta vuoto: si dice, non si inventa.
+  if (paeseClienteMancaQr(f)) {
+    st.avvisi.push('La fattura non ha il paese del cliente: nel QR «Pagabile da» resta vuoto (lo scrive a mano chi paga). ' +
+      'Il QR vale lo stesso: conto, importo e riferimento ci sono. Il paese si sceglie nella fattura, campo «Paese».')
   }
   // 4 — il totale della fattura torna ed e' quello di adesso
   var ivaOn = isSoggettoIva() || fatturaHaIva(f, righe || [])
@@ -27074,13 +27115,27 @@ async function disegnaBoxQrApp(f) {
       (pol ? '<div class="fase-banner warn"><span class="icon" aria-hidden="true">⚠️</span><div class="msg">A questa fattura è allegata la «🏦 Polizza QR della banca»: ' +
                'si stampa quella, non il QR dell’app. Per usare il QR dell’app, togli la polizza qui sotto.</div></div>'
            : st.stampa
-             ? '<div class="fase-banner ok"><span class="icon" aria-hidden="true">✅</span><div class="msg">I 4 controlli sono a posto: la sezione pagamento con il QR si stampa in fondo alla fattura.</div></div>'
+             ? '<div class="fase-banner ok"><span class="icon" aria-hidden="true">✅</span><div class="msg">I 4 controlli sono a posto: ' + esc(doveSezionePagamento()) + '</div></div>'
              : '<div class="fase-banner err"><span class="icon" aria-hidden="true">❌</span><div class="msg">' + esc(fraseQrNonStampato(st)) + '</div></div>') +
       (st.svg ? '<div class="form-label" style="margin:10px 0 6px">Anteprima della sezione pagamento (in stampa: 210 × 105 mm)</div>' +
                 '<div class="qrapp-anteprima' + (st.stampa ? '' : ' qrapp-anteprima-no') + '">' + st.svg + '</div>' : '') +
       (pol ? '' : boxQrScontoHtml(f, st.sconto))
   }
   html('fatture-qrapp', '<div class="card"><div class="card-title">🏦 QR di pagamento (fatto dall’app)</div>' + corpo + '</div>')
+}
+
+// 104.8 (controllo separato R6) — dove va la sezione pagamento, con la stessa misura e la stessa regola della stampa
+// (collocaSezionePagamento): in fondo all'ultima pagina se ci sta, altrimenti su un foglio suo dopo la fattura.
+function sezionePagamentoCiSta() {
+  var altezza = altezzaFatturaMm()
+  if (altezza == null) return null
+  return altezza + POLIZZA_ALTEZZA_MM + POLIZZA_ARIA_MM + 8 <= PAGINA_UTILE_MM
+}
+function doveSezionePagamento() {
+  var ci = sezionePagamentoCiSta()
+  if (ci === true) return 'la sezione pagamento con il QR si stampa in fondo alla fattura, sullo stesso foglio.'
+  if (ci === false) return 'la fattura è lunga: la sezione pagamento con il QR si stampa su un foglio suo, dopo la fattura (sulla fattura è scritto «è nella pagina seguente»).'
+  return 'la sezione pagamento con il QR si stampa in fondo alla fattura, oppure su un foglio suo se la fattura è lunga.'
 }
 
 // 104.8 C — nel riquadro: il secondo QR (importo scontato), con il suo esito.
@@ -27522,7 +27577,7 @@ async function disegnaBoxPolizza(idFattura) {
   } else {
     corpo = '<div class="form-hint" style="margin-top:0">' +
       'Riserva fino al ' + fmtDate(POLIZZA_RISERVA_FINO) + ', poi si toglie: di solito il QR lo fa l’app (riquadro «🏦 QR di pagamento» qui sopra). ' +
-      'Carica qui la polizza della banca solo se il QR dell’app non va: si stampa in fondo alla fattura al posto del QR dell’app, ' +
+      'Carica qui la polizza della banca solo se il QR dell’app non va: si stampa al posto del QR dell’app (in fondo alla fattura, o su un foglio suo se la fattura è lunga), ' +
       'a grandezza reale. Senza polizza la fattura si stampa con il QR dell’app (se i suoi 4 controlli sono a posto).</div>'
   }
 
