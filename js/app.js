@@ -4407,6 +4407,9 @@ async function loadExportDataset(force) {
   await ensureContiIva()
   await loadCantieri()
   await loadAziendaInfo()
+  // 104.7 — i cambi salvati nelle righe (e le valute). Se non si leggono: i documenti in EUR/USD restano fuori dai totali, e lo si dice.
+  var erroreCambi = null
+  try { await loadValuteScadenze(true) } catch (eV) { erroreCambi = eV.message || String(eV); cambiDocumenti = {} }
 
   // FASE 26 — anche il DETTAGLIO delle righe, non solo la sintesi: l'export
   // deve poter scrivere una riga per classificazione.
@@ -4424,7 +4427,7 @@ async function loadExportDataset(force) {
 
   exportDataset = { fatture: fatture, acquisti: acquisti, movimentiAll: movimentiAll,
                     classMap: classMap, classRighe: idx ? idx.righe : {}, numeroById: numeroById,
-                    stralci: stralci, orfane: orfane, erroriAppCantieri: erroriApp }
+                    stralci: stralci, orfane: orfane, erroriAppCantieri: erroriApp, erroreCambi: erroreCambi }
   return exportDataset
 }
 
@@ -4521,9 +4524,159 @@ function docsPeriodo(ds, da, a) {
   var tutteChiusure = perditeDelPeriodo(ds, da, a)
   var perdite = tutteChiusure.filter(function (p) { return p.tipo !== 'sconto_cassa' })
   var sconti = tutteChiusure.filter(function (p) { return p.tipo === 'sconto_cassa' })
-  return { vendite: vendite, note: note, acquisti: acquisti, spese: spese, perdite: perdite, sconti: sconti, regia: regia,
+  return applicaCambiPeriodo({ vendite: vendite, note: note, acquisti: acquisti, spese: spese, perdite: perdite, sconti: sconti, regia: regia,
            classificatiTutti: classificatiTutti, righeClassificate: righeClassificate,
-           scartatiDaConfermare: scartatiDaConfermare }
+           scartatiDaConfermare: scartatiDaConfermare }, ds)
+}
+
+// ══ 104.7 — I TOTALI DELL'EXPORT IN FRANCHI ══════════════════════════════════════════════════════════════
+// Tutti i totali dell'export (anteprima, Riepilogo, per conto, per codice IVA, file del commercialista, e la
+// Situazione «per conto» / «ricavi per gruppo», che usano le stesse funzioni) nascono da queste liste. Qui:
+//   · CHF: il documento resta com'è (stesso oggetto: niente cambia per chi ha solo franchi);
+//   · EUR/USD con il cambio salvato nella riga: una COPIA con gli importi in franchi, valuta CHF, e
+//     _valutaDoc / _cambio / _totaleDoc per scrivere nel file da dove viene la cifra;
+//   · EUR/USD senza cambio: fuori dalle liste (e quindi da ogni totale), in d.fuoriCambio (l'avviso) e in
+//     d.fuoriCambioDoc (i documenti: vanno lo stesso nel pacchetto, nel foglio «Manca il cambio»).
+function moltiplicaCampi(o, campi, fx) {
+  var c = Object.assign({}, o)
+  campi.forEach(function (k) { var n = safeNum(o[k]); if (n != null) c[k] = round2(n * fx) })
+  return c
+}
+function applicaCambiPeriodo(d, ds) {
+  var fuori = nuovoFuoriCambio()
+  var fuoriDoc = { vendite: [], note: [], acquisti: [], spese: [] }
+  var fxDoc = {}   // 'origine_tipo:id' → fattore (o null)
+  function conv(lista, tab, campi, nomeDi, dataDi, totDi, sezione) {
+    var out = []
+    lista.forEach(function (x) {
+      var fx = fattoreChfDocumento(tab, x.id, x.valuta)
+      var okey = (tab === 'tm_conta_fatture' ? 'fattura' : 'acquisto') + ':' + x.id   // stessa chiave dei movimenti: un documento si conta una volta
+      fxDoc[okey] = fx
+      if (fx === 1) { out.push(x); return }
+      var v = valutaDocumento(tab, x.id, x.valuta)
+      if (fx == null) {
+        segnaFuoriCambio(fuori, okey, v, totDi(x), nomeDi(x), dataDi(x))
+        fuoriDoc[sezione].push(x)
+        return
+      }
+      var c = moltiplicaCampi(x, campi, fx)
+      c.valuta = 'CHF'; c._valutaDoc = v; c._cambio = fx; c._totaleDoc = safeNum(x.totale != null ? x.totale : x.importo) || 0
+      out.push(c)
+    })
+    return out
+  }
+  var campiF = ['totale_imponibile', 'totale_iva', 'totale', 'arrotondamento']
+  d.vendite = conv(d.vendite, 'tm_conta_fatture', campiF, function (f) { return 'Fattura ' + (f.numero || '') + ' ' + (f.cliente_nome || '') },
+                   function (f) { return f.data_emissione }, function (f) { return f.totale }, 'vendite')
+  d.note = conv(d.note, 'tm_conta_fatture', campiF, function (f) { return 'Nota di credito ' + (f.numero || '') + ' ' + (f.cliente_nome || '') },
+                function (f) { return f.data_emissione }, function (f) { return -(safeNum(f.totale) || 0) }, 'note')
+  d.acquisti = conv(d.acquisti, 'tm_conta_fatture_acquisto', ['importo', 'imponibile', 'iva_importo'],
+                    function (x) { return (x.fornitore || '') + (x.numero_fornitore ? ' n. ' + x.numero_fornitore : '') },
+                    function (x) { return x.data }, function (x) { return x.importo }, 'acquisti')
+  // Spese, movimenti propri e regia: la valuta è quella del movimento; gli importi della riga di classificazione.
+  function fxMov(mov) {
+    var k = mov.origine_tipo + ':' + mov.origine_id
+    if (!(k in fxDoc)) fxDoc[k] = fattoreChfDocumento(TABELLA_DI_ORIGINE[mov.origine_tipo] || mov.origine_tipo, mov.origine_id, mov.valuta)
+    return fxDoc[k]
+  }
+  function convCoppie(lista, conFuori) {
+    var out = []
+    ;(lista || []).forEach(function (pr) {
+      var fx = fxMov(pr.mov)
+      if (fx === 1) { out.push(pr); return }
+      if (fx == null) {
+        if (conFuori) {
+          segnaFuoriCambio(fuori, pr.mov.origine_tipo + ':' + pr.mov.origine_id, valutaDocumento('', '', pr.mov.valuta), pr.mov.importo,
+                           pr.mov.ente || pr.mov.descrizione, pr.mov.data)
+          if (fuoriDoc.spese.indexOf(pr) === -1) fuoriDoc.spese.push(pr)
+        }
+        return
+      }
+      var mov = moltiplicaCampi(pr.mov, ['importo'], fx)
+      mov.valuta = 'CHF'; mov._valutaDoc = valutaDocumento('', '', pr.mov.valuta); mov._cambio = fx; mov._totaleDoc = safeNum(pr.mov.importo) || 0
+      out.push(Object.assign({}, pr, { mov: mov, cls: pr.cls ? moltiplicaCampi(pr.cls, ['imponibile', 'iva_importo'], fx) : pr.cls }))
+    })
+    return out
+  }
+  d.spese = convCoppie(d.spese, true)
+  d.regia = convCoppie(d.regia, true)
+  // Le righe dei riepiloghi per conto e per codice IVA: stesso fattore del loro documento.
+  var righeCls = []
+  ;(d.classificatiTutti || []).forEach(function (x) {
+    if (x.mov.origine_tipo === 'regia') return   // 104.6 — CPV-04
+    var fx = fxMov(x.mov)
+    if (fx == null) {
+      segnaFuoriCambio(fuori, x.mov.origine_tipo + ':' + x.mov.origine_id, valutaDocumento('', '', x.mov.valuta), x.mov.importo,
+                       x.mov.ente || x.mov.descrizione, x.mov.data)
+      return
+    }
+    righeExportDi(ds, x.mov.origine_tipo, x.mov.origine_id).forEach(function (r) {
+      var rr = r || x.cls
+      righeCls.push(fx === 1 ? rr : moltiplicaCampi(rr, ['imponibile', 'iva_importo'], fx))
+    })
+  })
+  d.righeClassificate = righeCls
+  // Perdite e sconti di cassa: nella valuta della fattura.
+  function convStralci(lista) {
+    var out = []
+    ;(lista || []).forEach(function (p) {
+      var fx = fattoreChfDocumento('tm_conta_fatture', p.fattura.id, p.fattura.valuta)
+      if (fx === 1) { out.push(p); return }
+      if (fx == null) {
+        segnaFuoriCambio(fuori, 'stralcio:' + p.stralcio.id, valutaDocumento('', '', p.fattura.valuta), p.importo,
+                         'Stralcio fattura ' + (p.fattura.numero || ''), p.stralcio.data)
+        return
+      }
+      out.push(Object.assign({}, p, { importo: round2(p.importo * fx) }))
+    })
+    return out
+  }
+  d.perdite = convStralci(d.perdite)
+  d.sconti = convStralci(d.sconti)
+  d.fuoriCambio = fuori
+  d.fuoriCambioDoc = fuoriDoc
+  d.fattoreDoc = function (origineTipo, id) { return fxDoc[origineTipo + ':' + id] }
+  d.erroreCambi = (ds && ds.erroreCambi) || null
+  return d
+}
+
+// Le colonne in coda per i documenti convertiti: solo se nel foglio ce n'è almeno uno (un file di soli franchi resta uguale).
+var TESTA_CAMBIO = ['Valuta del documento', 'Totale nella valuta del documento', 'Cambio (CHF per 1)']
+function colonneCambio(x) {
+  return (x && x._cambio) ? [x._valutaDoc || '', x._totaleDoc, x._cambio] : ['', '', '']
+}
+// Il foglio dei documenti fuori dai totali. Una riga per documento, con la sua valuta e «manca il cambio».
+function buildSheetMancaCambio(d, mappaAllegati) {
+  var aoa = [['ATTENZIONE: ' + testoAvvisoCambio(d.fuoriCambio, 'nei totali in franchi di questo file')],
+             ['Sezione', 'Data', 'Documento', 'Importo', 'Valuta', 'Nel totale?'].concat(mappaAllegati ? ['ALLEGATO'] : [])]
+  var f = d.fuoriCambioDoc || {}
+  function riga(sez, data, nome, imp, val, chiaveAll) {
+    aoa.push([sez, data || '', nome || '', round2(safeNum(imp) || 0), val || '', 'NO: manca il cambio']
+      .concat(mappaAllegati ? [mappaAllegati[chiaveAll] || ''] : []))
+  }
+  ;(f.vendite || []).forEach(function (x) { riga('Fatture di vendita', x.data_emissione, 'Fattura ' + (x.numero || '') + ' ' + (x.cliente_nome || ''), x.totale, x.valuta, 'vendite:' + x.id) })
+  ;(f.note || []).forEach(function (x) { riga('Note di credito', x.data_emissione, 'Nota di credito ' + (x.numero || '') + ' ' + (x.cliente_nome || ''), -(safeNum(x.totale) || 0), x.valuta, 'vendite:' + x.id) })
+  ;(f.acquisti || []).forEach(function (x) { riga('Fatture d\'acquisto', x.data, (x.fornitore || '') + (x.numero_fornitore ? ' n. ' + x.numero_fornitore : ''), x.importo, x.valuta, 'acquisti:' + x.id) })
+  var viste = {}
+  ;(f.spese || []).forEach(function (pr) {
+    var k = pr.mov.origine_tipo + ':' + pr.mov.origine_id
+    if (viste[k]) return
+    viste[k] = true
+    riga(pr.mov.origine_tipo === 'regia' ? 'Regia' : 'Spese e movimenti', pr.mov.data, pr.mov.descrizione || pr.mov.ente || '', pr.mov.importo, pr.mov.valuta,
+         pr.mov.origine_tipo === 'proprio' ? 'movimenti:' + pr.mov.origine_id : '')
+  })
+  return aoa
+}
+// Le righe d'avviso in cima al Riepilogo (e nel CSV del Riepilogo).
+function righeAvvisoCambioFile(d) {
+  var out = []
+  if (d.erroreCambi) out.push(['ATTENZIONE: valute e cambi non letti (' + d.erroreCambi + '). Un documento in EUR o USD senza cambio letto è fuori dai totali.', '', ''])
+  if (d.fuoriCambio && d.fuoriCambio.n) {
+    out.push(['ATTENZIONE: ' + testoAvvisoCambio(d.fuoriCambio, 'nei totali in franchi di questo file'), '', ''])
+    elencoFuoriCambio(d.fuoriCambio, 1000).forEach(function (t) { out.push(['  ' + t, '', '']) })
+  }
+  if (out.length) out.push(['', '', ''])
+  return out
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -4618,6 +4771,8 @@ function buildSheetVendite(list, ds, negativo, mappaAllegati) {
   if (mappaAllegati) head.push('PAGATO', 'RESIDUO', 'ALLEGATO')
   // FASE 26 — in CODA, dopo tutto il resto: le colonne di prima non si spostano.
   head.push('Riga', 'Conto', 'Codice IVA', 'Arrotondamento')   // 104 — in coda: Totale = Imponibile + IVA + Arrotondamento
+  var conCambio = list.some(function (x) { return x._cambio })   // 104.7 — documenti in EUR/USD portati in franchi
+  if (conCambio) head = head.concat(TESTA_CAMBIO)
   var aoa = [head]
   var segno = negativo ? -1 : 1
   for (var i = 0; i < list.length; i++) {
@@ -4629,7 +4784,7 @@ function buildSheetVendite(list, ds, negativo, mappaAllegati) {
     var qImp = ripartisci(safeNum(f.totale_imponibile) || 0, righe)
     var qIva = ripartisci(safeNum(f.totale_iva) || 0, righe)
     var qTot = ripartisci(safeNum(f.totale) || 0, righe)
-    var pagatoF = mappaAllegati ? totalePagatoDi('tm_conta_fatture', f.id) : 0
+    var pagatoF = mappaAllegati ? round2(totalePagatoDi('tm_conta_fatture', f.id) * (f._cambio || 1)) : 0   // 104.7 — in franchi come il totale
     var qPag = mappaAllegati ? ripartisci(pagatoF, righe) : null
     var qRes = mappaAllegati ? ripartisci((safeNum(f.totale) || 0) - pagatoF, righe) : null
 
@@ -4659,6 +4814,7 @@ function buildSheetVendite(list, ds, negativo, mappaAllegati) {
                 c ? contoLabel(c.conto_id) : '',
                 c ? ivaLabel(c.codice_iva_id) : '',
                 (r === 0 && safeNum(f.arrotondamento)) ? round2(segno * safeNum(f.arrotondamento)) : '')   // 104 — una volta sola
+      if (conCambio) riga = riga.concat(r === 0 && f._cambio ? [f._valutaDoc, round2(segno * f._totaleDoc), f._cambio] : ['', '', ''])
       aoa.push(riga)
     }
   }
@@ -4675,6 +4831,8 @@ function buildSheetAcquisti(list, ds, mappaAllegati) {
   // FASE 26 — in coda. «Cantiere» mancava del tutto su questo foglio, ed e'
   // proprio il dato che la divisione porta.
   head.push('Riga', 'Cantiere')
+  var conCambio = list.some(function (x) { return x._cambio })   // 104.7
+  if (conCambio) head = head.concat(TESTA_CAMBIO)
   var aoa = [head]
   for (var i = 0; i < list.length; i++) {
     var x = list[i]
@@ -4685,7 +4843,7 @@ function buildSheetAcquisti(list, ds, mappaAllegati) {
     var qImp = ripartisci(impDoc != null ? impDoc : 0, righe)
     var qIva = ripartisci(ivaDoc != null ? ivaDoc : 0, righe)
     var qTot = ripartisci(safeNum(x.importo) || 0, righe)
-    var pagatoX = mappaAllegati ? totalePagatoDi('tm_conta_fatture_acquisto', x.id) : 0
+    var pagatoX = mappaAllegati ? round2(totalePagatoDi('tm_conta_fatture_acquisto', x.id) * (x._cambio || 1)) : 0   // 104.7
     var qPag = mappaAllegati ? ripartisci(pagatoX, righe) : null
     var qRes = mappaAllegati ? ripartisci((safeNum(x.importo) || 0) - pagatoX, righe) : null
 
@@ -4711,6 +4869,7 @@ function buildSheetAcquisti(list, ds, mappaAllegati) {
       }
       aoa[aoa.length - 1].push(etichettaRigaDiviso(r, n),
                                c ? cantiereLabel(c.cantiere_id) : '')
+      if (conCambio) aoa[aoa.length - 1] = aoa[aoa.length - 1].concat(r === 0 ? colonneCambio(x) : ['', '', ''])
     }
   }
   return aoa
@@ -4721,6 +4880,8 @@ function buildSheetSpese(pairs, mappaAllegati) {
               'IVA', 'Imponibile', 'IVA importo', 'Totale', 'Valuta', 'Cantiere', 'Note']
   if (mappaAllegati) head.push('ALLEGATO')
   head.push('Riga')                              // FASE 26 — in coda, come le altre
+  var conCambio = pairs.some(function (p) { return p.mov && p.mov._cambio })   // 104.7
+  if (conCambio) head = head.concat(TESTA_CAMBIO)
   var aoa = [head]
   for (var i = 0; i < pairs.length; i++) {
     var m = pairs[i].mov, c = pairs[i].cls
@@ -4744,6 +4905,7 @@ function buildSheetSpese(pairs, mappaAllegati) {
           ? (mappaAllegati['movimenti:' + m.origine_id] || '') : '')
     }
     aoa[aoa.length - 1].push(etichettaRigaDiviso(iRiga, nRighe))
+    if (conCambio) aoa[aoa.length - 1] = aoa[aoa.length - 1].concat(iRiga === 0 ? colonneCambio(m) : ['', '', ''])
   }
   return aoa
 }
@@ -4813,6 +4975,7 @@ function buildSheetSconti(sconti) {
 function buildSheetRiepilogo(d, sez, da, a) {
   var t = totaliSezioni(d)
   var aoa = [['RIEPILOGO', ''], ['Periodo', da + ' → ' + a], ['', '']]
+  aoa = aoa.concat(righeAvvisoCambioFile(d))   // 104.7 — documenti in EUR/USD senza cambio: fuori, e scritto
   aoa.push(['Sezione', 'Documenti', 'Totale CHF'])
   if (sez.vendite)  aoa.push(['Fatture di vendita', d.vendite.length, t.vendite])
   if (sez.note)     aoa.push(['Note di credito', d.note.length, t.note])
@@ -4929,6 +5092,7 @@ function sezioniDaEsportare(d, sez, ds) {
   if (sez.spese    && d.spese.length)    out.push({ nome: 'Spese e movimenti',  aoa: buildSheetSpese(d.spese) })
   if (d.perdite && d.perdite.length)     out.push({ nome: 'Perdite su debitori', aoa: buildSheetPerdite(d.perdite) })   // 84
   if (d.sconti && d.sconti.length)       out.push({ nome: 'Sconti di cassa', aoa: buildSheetSconti(d.sconti) })   // 91
+  if (d.fuoriCambio && d.fuoriCambio.n)  out.push({ nome: 'Manca il cambio', aoa: buildSheetMancaCambio(d) })   // 104.7
   return out
 }
 
@@ -5057,6 +5221,7 @@ async function updateExportPreview() {
     for (var i = 0; i < d.classificatiTutti.length; i++) if (d.classificatiTutti[i].cls.stato === 'bloccato') nBlocc++
 
     prev.innerHTML =
+      avvisoCambioHtml(d.fuoriCambio, 'nei totali in franchi qui sotto e del file', d.erroreCambi, 'Nel file il documento c’è lo stesso, nel foglio «Manca il cambio».') +   // 104.7 — sopra i totali
       riga(sez.vendite,  '📃 Fatture di vendita', d.vendite.length,  t.vendite) +
       riga(sez.note,     '↩️ Note di credito',    d.note.length,     t.note) +
       riga(sez.acquisti, '📥 Fatture d\'acquisto', d.acquisti.length, t.acquisti) +
@@ -16424,7 +16589,13 @@ function calcolaRicaviPerGruppo(ds, da, a) {
   })
   var totale = round2(lista.reduce(function (s, g) { return s + g.importo }, 0))
   var atteso = round2(t.vendite + t.note)      // come la 60: le note sono già negative
-  return { gruppi: lista, totale: totale,
+  // 104.7 — le fatture e le note in EUR/USD senza cambio: fuori dai ricavi in franchi, e dette.
+  var fuori = nuovoFuoriCambio()
+  ;(d.fuoriCambioDoc.vendite).concat(d.fuoriCambioDoc.note).forEach(function (f) {
+    segnaFuoriCambio(fuori, 'fattura:' + f.id, f.valuta, (f.tipo === 'nota_credito' ? -1 : 1) * (safeNum(f.totale) || 0),
+                     (f.numero ? 'Fattura ' + f.numero + ' ' : '') + (f.cliente_nome || ''), f.data_emissione)
+  })
+  return { gruppi: lista, totale: totale, fuoriCambio: fuori, erroreCambi: d.erroreCambi,
            verifica: { calcolato: totale, atteso: atteso, ok: Math.abs(totale - atteso) < 0.005 } }
 }
 
@@ -16437,8 +16608,9 @@ function renderRicaviPerGruppo(p) {
   }
   if (!p.da || !p.a || p.da > p.a) { cont.innerHTML = '<div class="cru-vuoto">Scegli un periodo valido (da / a).</div>'; return }
   var r = calcolaRicaviPerGruppo(perContoDataset, p.da, p.a)
+  var avvisoCambioRG = avvisoCambioHtml(r.fuoriCambio, 'nei ricavi in franchi qui sotto', r.erroreCambi)   // 104.7
   if (!r.gruppi.length) {
-    cont.innerHTML = '<div class="cru-vuoto">Nessun ricavo in questo periodo.</div>'
+    cont.innerHTML = avvisoCambioRG + '<div class="cru-vuoto">' + (r.fuoriCambio.n ? 'Nessun ricavo in franchi in questo periodo.' : 'Nessun ricavo in questo periodo.') + '</div>'
     return
   }
   var totale = r.totale
@@ -16467,7 +16639,7 @@ function renderRicaviPerGruppo(p) {
       esc(fmtNumIt(round2(r.verifica.calcolato - r.verifica.atteso))) + ' CHF.</span></div>'
   var mappaAvviso = mappaContoGruppoPresente ? '' :
     '<div class="cant-sub">ℹ️ SQL_FASE72 non lanciato: i conti svizzeri non hanno ancora un gruppo di ricavo, e compaiono sotto «Non assegnato».</div>'
-  cont.innerHTML = '<div class="cant-sub" style="margin-bottom:8px">Totale ricavi del periodo: <strong>' +
+  cont.innerHTML = avvisoCambioRG + '<div class="cant-sub" style="margin-bottom:8px">Totale ricavi del periodo: <strong>' +
     esc(fmtNumIt(totale)) + ' CHF</strong>. Documenti emessi, non incassi.</div>' +
     righe + ver + mappaAvviso
 }
@@ -17426,7 +17598,8 @@ function calcolaTotaliCruscotto(righe, da, a) {
     speso:       { importo: 0, righe: [] },
     incassato:   { importo: 0, righe: [] },
     daPagare:    { importo: 0, righe: [] },
-    daIncassare: { importo: 0, righe: [] }
+    daIncassare: { importo: 0, righe: [] },
+    fuori:       nuovoFuoriCambio()   // 104.7 — EUR/USD senza cambio: fuori dai totali, detti nell'avviso
   }
   for (var i = 0; i < righe.length; i++) {
     var r = righe[i]
@@ -17440,6 +17613,10 @@ function calcolaTotaliCruscotto(righe, da, a) {
     // oggi, non una domanda su un intervallo.
     var res = residuoRigaFlusso(r)   // 84 — la cifra unica
     if (r.stato_pagamento !== 'pagato' && Math.abs(res) > 0.005) {
+      // 104.7 — in franchi con il cambio della riga; senza cambio fuori dal totale, e detto.
+      var fx = fattoreChfFlusso(r)
+      if (fx == null) { segnaFuoriCambio(t.fuori, r.tabella_origine + ':' + r.id_origine, valutaRigaScadenza(r), imp, r.controparte_nome, r.data_documento); continue }
+      res = res * fx
       if (r.verso === 'uscita')  { t.daPagare.importo += res;    t.daPagare.righe.push(r) }
       else                       { t.daIncassare.importo += res; t.daIncassare.righe.push(r) }
     }
@@ -17465,11 +17642,16 @@ function sommaPagamentiPeriodo(t, pagamenti, righe, da, a) {
     nota[r.tabella_origine + ':' + r.id_origine] =
       r.tipo_documento === 'nota_credito' || eNotaDiCredito(r.tabella_origine, r.id_origine)
   })
+  if (!t.fuori) t.fuori = nuovoFuoriCambio()
   ;(pagamenti || []).forEach(function (pg) {
     var k = pg.tabella_origine + ':' + pg.id_origine
     if (!verso[k]) return               // documento non visibile o da confermare
     if (!inPeriodo(pg.data, da, a)) return
     var imp = safeNum(pg.importo) || 0
+    // 104.7 — il pagamento è nella valuta del documento: in franchi con il cambio della riga, o fuori e detto.
+    var fx = fattoreChfFlusso(doc[k])
+    if (fx == null) { segnaFuoriCambio(t.fuori, k, valutaRigaScadenza(doc[k]), safeNum(doc[k].importo_totale) || 0, doc[k].controparte_nome, doc[k].data_documento); return }
+    imp = imp * fx
     // 70·R — nelle due direzioni:
     //   nota EMESSA (verso entrata)   → rimborso al cliente:     meno incassato
     //   nota RICEVUTA (verso uscita)  → rimborso dal fornitore:  meno speso
@@ -17490,7 +17672,7 @@ function calcolaGruppi(righeSpeso) {
     var r = righeSpeso[i]
     var k = r.gruppo_codice || '__nessuno__'
     if (!per[k]) per[k] = { codice: r.gruppo_codice || null, importo: 0, righe: [] }
-    per[k].importo += safeNum(r.importo_totale) || 0
+    per[k].importo += (safeNum(r.importo_totale) || 0) * (fattoreChfFlusso(r) || 0)   // 104.7 — in franchi (le righe senza cambio non arrivano qui)
     per[k].righe.push(r)
   }
   var lista = Object.keys(per).map(function (k) { return per[k] })
@@ -17525,6 +17707,8 @@ async function initCruscottoPage() {
     // FASE 8: SPESO e INCASSATO vengono dai pagamenti. 84 — con note e
     // stralci: «Da incassare» è la cifra unica.
     await caricaPerResiduo(true)
+    // 104.7 — valute e cambi dei documenti: la vista non li ha. Se non si leggono, l'avviso lo dice sopra i riquadri.
+    try { await loadValuteScadenze(true); erroreValuteCruscotto = null } catch (eV) { erroreValuteCruscotto = eV.message || String(eV) }
     // 60 — i dati dell'export, per i conti. Se non si leggono la Situazione
     // resta com'e' e il riquadro dei conti dice perche'.
     try { await loadScarti(true) } catch (_) { /* senza, le scartate contano fra le non classificate */ }   // 88
@@ -17576,7 +17760,10 @@ function renderCruscotto() {
   var t = calcolaTotaliCruscotto(flussiCache, p.da, p.a)
   // FASE 8 — SPESO e INCASSATO sono la somma dei PAGAMENTI del periodo.
   sommaPagamentiPeriodo(t, pagamentiCache, flussiCache, p.da, p.a)
+  // 104.7 — anche l'IVA del periodo: i documenti senza cambio sono fuori pure da lì.
+  calcolaDifferenzaIva(flussiCache, p.da, p.a, t.fuori)
 
+  renderAvvisoCambioCruscotto(t.fuori)
   renderRiquadri(t)
   renderSaldoPeriodo(t)
   renderIvaRiga(p)
@@ -17585,6 +17772,13 @@ function renderCruscotto() {
   renderPerConto(p)             // 60 — costi e ricavi per conto, stesso periodo
   renderRicaviPerGruppo(p)      // 72 — i ricavi divisi per gruppo, stesso periodo
   chiudiElencoCruscotto()
+}
+
+// 104.7 — sopra i riquadri: quanti documenti in EUR/USD sono fuori dai totali in franchi, e quanto.
+var erroreValuteCruscotto = null
+function renderAvvisoCambioCruscotto(fuori) {
+  var b = boxPrima('cru-riquadri', 'cru-avviso-cambio')
+  if (b) b.innerHTML = avvisoCambioHtml(fuori, 'nei totali in franchi di questa pagina', erroreValuteCruscotto)
 }
 
 // Un riquadro: etichetta, importo con valuta scritta, numero di documenti.
@@ -17705,7 +17899,7 @@ function ivaAliquotaSaldo() {
 // ── Il conto ────────────────────────────────────────────────────────────────
 // Un giro solo sulle righe del periodo. Le note di credito hanno gia' il segno
 // invertito nella vista, quindi si sommano e basta.
-function calcolaDifferenzaIva(righe, da, a) {
+function calcolaDifferenzaIva(righe, da, a, fuori) {
   var r = {
     ivaVendite: 0, ivaAcquisti: 0,
     lordoVendite: 0,
@@ -17725,6 +17919,15 @@ function calcolaDifferenzaIva(righe, da, a) {
 
     var iva = safeNum(x.importo_iva)
     var tot = safeNum(x.importo_totale) || 0
+    // 104.7 — in franchi con il cambio della riga; senza cambio il documento non conta, e l'avviso lo dice.
+    var fx = fattoreChfFlusso(x)
+    if (fx == null) {
+      r.fuoriCambio = (r.fuoriCambio || 0) + 1
+      if (fuori) segnaFuoriCambio(fuori, x.tabella_origine + ':' + x.id_origine, valutaRigaScadenza(x), tot, x.controparte_nome, x.data_documento)
+      continue
+    }
+    tot = tot * fx
+    if (iva != null) iva = iva * fx
 
     if (x.verso === 'entrata') {
       r.docVendite++
@@ -18065,7 +18268,7 @@ function apriElencoCruscotto(quale, param) {
         '<span class="cru-elenco-nome">' + esc(r.controparte_nome || '—') + '</span>' +
         '<span class="cru-elenco-meta">' + esc(fmtDate(dataCassa(r))) + ' · conto ' + esc(conto) + '</span>' +
         (haRipiegoData(r) ? '<span class="cru-tag-ripiego">data incasso non registrata</span>' : '') +
-        '<span class="cru-elenco-imp">' + esc(fmtNumIt(safeNum(r.importo_totale) || 0)) + ' CHF</span>' +
+        '<span class="cru-elenco-imp">' + esc(fmtNumIt(safeNum(r.importo_totale) || 0)) + ' ' + esc(valutaRigaScadenza(r)) + '</span>' +   // 104.7 — la valuta del documento
       '</div>'
     }).join(''))
   }
@@ -18800,20 +19003,121 @@ async function caricaECalcolaScadenze(force) {
 // Prima ogni importo e ogni somma della pagina e della finestrella si scriveva «CHF», anche per una fattura in EUR:
 // 100 EUR + 540 CHF facevano «640.00 CHF». Adesso ogni riga ha la sua valuta e le somme sono separate per valuta.
 var valuteScadenze = null   // 'tabella:id' → 'CHF' | 'EUR' | …
+// 104.7 (EUR nei totali) — anche il CAMBIO salvato nella riga, se la tabella ha la colonna `cambio_chf` (franchi per
+// 1 unità della valuta: 0.94 = 1 EUR vale 0.94 CHF). Oggi nel database quella colonna NON c'è (7.12.2026): la lettura
+// riprova senza, una volta sola per sessione, e ogni riga in EUR o USD resta «manca il cambio».
+var cambiDocumenti = {}            // 'tabella:id' → cambio salvato nella riga
+var colonnaCambioAssente = {}      // tabella → true quando la colonna non c'è
 async function loadValuteScadenze(force) {
   if (valuteScadenze && cacheOk('valuteScadenze') && !force) return valuteScadenze
   await richiediAccesso('loadValuteScadenze')
-  var mappa = {}
+  var mappa = {}, cambi = {}
   var tabelle = ['tm_conta_fatture', 'tm_conta_fatture_acquisto', 'tm_conta_movimenti_propri']
   for (var i = 0; i < tabelle.length; i++) {
     var tab = tabelle[i]
-    var res = await leggiTutto(function () { return sb.from(tab).select('id, valuta').eq('azienda_id', currentAziendaId).order('id') })
+    var conCambio = !colonnaCambioAssente[tab]
+    var leggi = function (campi) { return leggiTutto(function () { return sb.from(tab).select(campi).eq('azienda_id', currentAziendaId).order('id') }) }
+    var res = await leggi(conCambio ? 'id, valuta, cambio_chf' : 'id, valuta')
+    if (res.error && conCambio && /cambio_chf/.test(String(res.error.message || ''))) {
+      colonnaCambioAssente[tab] = true
+      res = await leggi('id, valuta')
+    }
     if (res.error) throw res.error
-    ;(res.data || []).forEach(function (x) { if (x.valuta) mappa[tab + ':' + x.id] = String(x.valuta).toUpperCase() })
+    ;(res.data || []).forEach(function (x) {
+      if (x.valuta) mappa[tab + ':' + x.id] = String(x.valuta).toUpperCase()
+      if (x.cambio_chf != null) cambi[tab + ':' + x.id] = x.cambio_chf
+    })
   }
   valuteScadenze = mappa
+  cambiDocumenti = cambi
   segnaCacheOk('valuteScadenze')
   return valuteScadenze
+}
+
+// ══ 104.7 — EUR (e USD) NEI TOTALI IN FRANCHI ═══════════════════════════════════════════════════════════
+// Prima Situazione, Consegna al commercialista e Costi e ricavi per cantiere sommavano 100 EUR come 100 CHF.
+// La regola (Umberto via Direttore, 7.12.2026):
+//   1. un totale in CHF converte EUR e USD con il cambio SALVATO NELLA RIGA (mai un cambio scritto nel programma);
+//   2. senza cambio la riga NON entra nel totale, e sopra il totale un avviso con le parole dice quante righe sono
+//      fuori e il loro importo nella valuta del documento. Mai fuori in silenzio;
+//   3. nel file per il commercialista la stessa regola, e l'avviso è scritto anche lì.
+// Il fattore per portare in franchi: 1 per CHF (anche vuota), il cambio se c'è ed è > 0, altrimenti null.
+function fattoreChf(valuta, cambio) {
+  var v = String(valuta || 'CHF').trim().toUpperCase()
+  if (v === '' || v === 'CHF') return 1
+  var c = safeNum(cambio)
+  return (c != null && c > 0) ? c : null
+}
+// La valuta e il cambio di un documento (tabella + id). `valutaRiga` vince: è quella letta con il documento.
+function cambioDocumento(tabella, id) { return cambiDocumenti ? cambiDocumenti[tabella + ':' + id] : undefined }
+function valutaDocumento(tabella, id, valutaRiga) {
+  if (valutaRiga) return String(valutaRiga).toUpperCase()
+  return (valuteScadenze && valuteScadenze[tabella + ':' + id]) || 'CHF'
+}
+function fattoreChfDocumento(tabella, id, valutaRiga) {
+  return fattoreChf(valutaDocumento(tabella, id, valutaRiga), cambioDocumento(tabella, id))
+}
+// Una riga della vista v_conta_flussi (che non ha la valuta).
+function fattoreChfFlusso(r) { return fattoreChfDocumento(r.tabella_origine, r.id_origine) }
+// La tabella di un movimento dell'export / della classificazione.
+var TABELLA_DI_ORIGINE = { fattura: 'tm_conta_fatture', acquisto: 'tm_conta_fatture_acquisto', proprio: 'tm_conta_movimenti_propri', spesa: 'spese', regia: 'regia' }
+
+// Le righe che restano fuori da un totale in franchi: una volta per documento, con l'importo nella sua valuta.
+function nuovoFuoriCambio() { return { n: 0, visti: {}, perValuta: {}, righe: [] } }
+function segnaFuoriCambio(f, chiave, valuta, importo, nome, data) {
+  if (!f || f.visti[chiave]) return
+  f.visti[chiave] = true
+  f.n++
+  var v = String(valuta || '').toUpperCase() || '?'
+  f.perValuta[v] = round2((f.perValuta[v] || 0) + (safeNum(importo) || 0))
+  f.righe.push({ chiave: chiave, valuta: v, importo: round2(safeNum(importo) || 0), nome: nome || '', data: data || '' })
+}
+// «169.13 EUR + 5.41 USD»
+function testoImportiFuori(f) {
+  return Object.keys(f.perValuta).sort().map(function (v) { return fmtNumIt(f.perValuta[v]) + ' ' + v }).join(' + ')
+}
+// La frase dell'avviso, uguale a schermo e nel file. `dove` = di che totali si parla.
+function testoAvvisoCambio(f, dove) {
+  if (!f || !f.n) return ''
+  return 'Manca il cambio: ' + (f.n === 1 ? '1 documento in valuta estera NON entra' : f.n + ' documenti in valuta estera NON entrano') +
+    ' ' + (dove || 'nei totali in franchi') + ' (' + testoImportiFuori(f) + '). Per contarli serve il cambio salvato nel documento, ' +
+    'e oggi il programma non ha un campo per scriverlo. Una spesa pagata in franchi si corregge: valuta CHF e l\'importo addebitato in banca.'
+}
+// L'elenco dei documenti fuori: al massimo 10, poi «e altri N».
+function elencoFuoriCambio(f, max) {
+  max = max || 10
+  var l = f.righe.slice().sort(function (a, b) { return String(a.data).localeCompare(String(b.data)) })
+  var testi = l.slice(0, max).map(function (x) {
+    return (x.data ? fmtDate(x.data) + ' · ' : '') + (x.nome || '—') + ' · ' + fmtNumIt(x.importo) + ' ' + x.valuta + ' · manca il cambio'
+  })
+  if (l.length > max) testi.push('e altri ' + (l.length - max))
+  return testi
+}
+// L'avviso a schermo: icona E parole, stessa scritta delle altre note della pagina.
+function avvisoCambioHtml(f, dove, erroreValute, coda) {
+  var parti = []
+  if (erroreValute) {
+    parti.push('<div class="nota-cruscotto avviso avviso-cambio" role="alert"><span aria-hidden="true">⚠️</span><span>' +
+      '<b>Valute non lette</b> (' + esc(erroreValute) + '): un documento in EUR o USD qui sotto verrebbe contato come franchi. ' +
+      'Ricarica la pagina prima di usare questi numeri.</span></div>')
+  }
+  if (f && f.n) {
+    parti.push('<div class="nota-cruscotto avviso avviso-cambio" role="alert"><span aria-hidden="true">💱</span><span>' +
+      '<b>' + esc(testoAvvisoCambio(f, dove)) + '</b>' + (coda ? ' ' + esc(coda) : '') +
+      '<br>' + elencoFuoriCambio(f).map(esc).join('<br>') + '</span></div>')
+  }
+  return parti.join('')
+}
+// Un elemento subito PRIMA di un altro, creato la prima volta (senza toccare l'HTML della pagina).
+function boxPrima(idRif, idNuovo) {
+  var b = el(idNuovo)
+  if (b) return b
+  var rif = el(idRif)
+  if (!rif || !rif.parentNode) return null
+  b = document.createElement('div')
+  b.id = idNuovo
+  rif.parentNode.insertBefore(b, rif)
+  return b
 }
 function valutaRigaScadenza(r) {
   return (valuteScadenze && r && valuteScadenze[r.tabella_origine + ':' + r.id_origine]) || 'CHF'
@@ -20350,19 +20654,23 @@ function contiFuoriCantiere() {
     fornitori: { importo: 0, righe: [] },
     perdite:   { importo: 0, righe: [] },   // 84
     sconti:    { importo: 0, righe: [] },   // 91 — sconti di cassa concessi
-    perGruppo: {}
+    perGruppo: {},
+    fuori:     nuovoFuoriCambio()           // 104.7 — EUR/USD senza cambio: fuori, e detto
   }
   ;(flussiCache || []).forEach(function (r) {
     if (!confermata(r)) return
     var q = quotaFuoriCantiere(r)
     if (!q) return
+    var fx = fattoreChfFlusso(r)   // 104.7 — in franchi con il cambio della riga
+    if (fx == null) { segnaFuoriCambio(f.fuori, r.tabella_origine + ':' + r.id_origine, valutaRigaScadenza(r), r.importo_totale, r.controparte_nome, r.data_documento); return }
+    var impF = q.importo * fx
     if (r.verso === 'entrata') {
-      f.fatturato.importo += q.importo
+      f.fatturato.importo += impF
       f.fatturato.righe.push(r)
     } else {
-      f.fornitori.importo += q.importo
+      f.fornitori.importo += impF
       f.fornitori.righe.push(r)
-      accumulaGruppo(f.perGruppo, r.gruppo_codice, q.importo)
+      accumulaGruppo(f.perGruppo, r.gruppo_codice, impF)
     }
   })
   // 84 — la parte di perdita che sta fuori cantiere, con le quote del ricavo.
@@ -20371,8 +20679,10 @@ function contiFuoriCantiere() {
     var rf = rigaFlussoFattura(s.fattura_id)
     var qf = rf ? quotaFuoriCantiere(rf) : null
     if (!qf) return
+    var fxS = fattoreChfFlusso(rf)   // 104.7 — lo stralcio è nella valuta della fattura
+    if (fxS == null) { segnaFuoriCambio(f.fuori, rf.tabella_origine + ':' + rf.id_origine, valutaRigaScadenza(rf), rf.importo_totale, rf.controparte_nome, rf.data_documento); return }
     var dove = eScontoCassa(s) ? f.sconti : f.perdite   // 91
-    dove.importo += (safeNum(s.importo) || 0) * qf.frazione
+    dove.importo += (safeNum(s.importo) || 0) * qf.frazione * fxS
     dove.righe.push(rf)
   })
   f.margine = f.fatturato.importo - f.fornitori.importo - f.perdite.importo - f.sconti.importo   // 91
@@ -20431,7 +20741,8 @@ function contiCantiere(cantiereId) {
     regiaAperta: { importo: 0, righe: [] },
     ore: 0,
     giornate:    [],
-    perGruppo:   {}      // FASE 27 — i costi divisi per gruppo di spesa
+    perGruppo:   {},     // FASE 27 — i costi divisi per gruppo di spesa
+    fuori:       nuovoFuoriCambio()   // 104.7 — EUR/USD senza cambio: fuori, e detto
   }
 
   // ── Entrate e fatture fornitori: dalla vista, incrociata con le classificazioni
@@ -20443,15 +20754,18 @@ function contiCantiere(cantiereId) {
     // gonfiare i costi del cantiere di quello che appartiene a un altro.
     var q = quotaCantiere(r, cantiereId)
     if (!q) return
-    var imp = q.importo
+    // 104.7 — in franchi con il cambio della riga; senza cambio il documento resta fuori, e la scheda lo dice.
+    var fx = fattoreChfFlusso(r)
+    if (fx == null) { segnaFuoriCambio(c.fuori, r.tabella_origine + ':' + r.id_origine, valutaRigaScadenza(r), r.importo_totale, r.controparte_nome, r.data_documento); return }
+    var imp = q.importo * fx
 
     // FASE 8 — incassato e residuo vengono dai pagamenti veri, non dallo stato:
     // una fattura incassata a meta' contribuisce per meta' a entrambi.
     // Ripartiti con la stessa frazione della quota: sono riferiti al documento
     // intero, e su un documento diviso vanno divisi anche loro.
-    var pagato = (safeNum(r.importo_pagato) || 0) * q.frazione
+    var pagato = (safeNum(r.importo_pagato) || 0) * q.frazione * fx
     // 84 — la cifra unica, nella quota di questo cantiere.
-    var res = residuoRigaFlusso(r) * q.frazione
+    var res = residuoRigaFlusso(r) * q.frazione * fx
 
     if (r.verso === 'entrata') {
       // Il FATTURATO conta il documento emesso, a prescindere dall'incasso:
@@ -20477,9 +20791,11 @@ function contiCantiere(cantiereId) {
     var rf = rigaFlussoFattura(s.fattura_id)
     var qf = rf ? quotaCantiere(rf, cantiereId) : null
     if (!qf) return
+    var fxS = fattoreChfFlusso(rf)   // 104.7 — lo stralcio è nella valuta della fattura
+    if (fxS == null) { segnaFuoriCambio(c.fuori, rf.tabella_origine + ':' + rf.id_origine, valutaRigaScadenza(rf), rf.importo_totale, rf.controparte_nome, rf.data_documento); return }
     // 91 — lo sconto di cassa: stesse quote, ma è un ricavo in meno, non una perdita.
     var dove = eScontoCassa(s) ? c.sconti : c.perdite
-    dove.importo += (safeNum(s.importo) || 0) * qf.frazione
+    dove.importo += (safeNum(s.importo) || 0) * qf.frazione * fxS
     dove.righe.push(rf)
   })
 
@@ -20488,8 +20804,12 @@ function contiCantiere(cantiereId) {
   // c'è, anche divisa; altrimenti l'App Cantieri. Le scartate non contano.
   ;(speseCantiereCache || []).forEach(function (s) {
     if (spesaScartata(s)) return
+    // 104.7 — una spesa dell'App Cantieri in EUR: nessun cambio salvato, quindi fuori dal totale in franchi, e detta.
+    var fxSp = fattoreChfDocumento('spese', s.id, s.valuta || 'CHF')
     quoteSpesaCantieri(s).forEach(function (q) {
       if (q.cantiere_id !== cantiereId) return
+      if (fxSp == null) { segnaFuoriCambio(c.fuori, 'spesa:' + s.id, s.valuta, s.importo, s.descrizione || 'Spesa dell\'App Cantieri', s.data); return }
+      if (fxSp !== 1) q = Object.assign({}, q, { importo: round2(q.importo * fxSp) })
       c.spese.importo += q.importo
       c.spese.righe.push(Object.assign({}, s, { importo: q.importo, _importoApp: s.importo, _importoClass: importoSpesa(s), _classificata: q.classificata }))   // 96
     })
@@ -20528,7 +20848,7 @@ function contiCantiere(cantiereId) {
   c.marginePerc = (c.fatturato.importo > 0) ? (c.margine / c.fatturato.importo * 100) : null
 
   c.vuoto = !c.fatturato.righe.length && !c.fornitori.righe.length &&
-            !c.spese.righe.length && !c.regiaAperta.righe.length && !c.ore
+            !c.spese.righe.length && !c.regiaAperta.righe.length && !c.ore && !c.fuori.n   // 104.7 — solo documenti in EUR: non è vuoto
   return c
 }
 
@@ -20650,6 +20970,7 @@ window.addEventListener('focus', ritornoDaAnagrafiche)
 
 // ── La pagina ────────────────────────────────────────────────────────────────
 
+var erroreValuteCantieri = null   // 104.7
 async function initCantieriPage() {
   if (!currentAziendaId) {
     showCantieriBanner('err', 'Azienda non trovata: rieffettua il login.')
@@ -20664,6 +20985,8 @@ async function initCantieriPage() {
     // cantiere è la cifra unica. Dalla 84 non è più facoltativo: senza note o
     // stralci sarebbe un'altra cifra, e la pagina si ferma dicendolo.
     await caricaPerResiduo(true)
+    // 104.7 — valute e cambi dei documenti (la vista non li ha). Se non si leggono, l'avviso lo dice sopra la tabella.
+    try { await loadValuteScadenze(true); erroreValuteCantieri = null } catch (eV) { erroreValuteCantieri = eV.message || String(eV) }
     await loadMappaCantieri(true)
     await loadSpeseCantiere(true)
     // 88 — le spese scartate non contano sul cantiere.
@@ -20785,6 +21108,11 @@ function renderElencoCantieri() {
   tot.margine   += fuori.margine
 
   var percTot = (tot.fatturato > 0) ? (tot.margine / tot.fatturato * 100) : null
+  // 104.7 — un avviso solo, sopra la tabella: i documenti in EUR/USD senza cambio di tutti i cantieri e del fuori cantiere.
+  var fuoriCambio = nuovoFuoriCambio()
+  righe.map(function (x) { return x.k.fuori }).concat([fuori.fuori]).forEach(function (f) {
+    ;(f && f.righe || []).forEach(function (z) { segnaFuoriCambio(fuoriCambio, z.chiave, z.valuta, z.importo, z.nome, z.data) })
+  })
 
   function th(campo, testo, extra) {
     var attivo = (cantieriOrdinePer === campo) ? ' ↓' : ''
@@ -20793,6 +21121,7 @@ function renderElencoCantieri() {
   }
 
   html('cantieri-tabella',
+    avvisoCambioHtml(fuoriCambio, 'in questa tabella', erroreValuteCantieri) +
     '<div class="table-wrap"><table><thead><tr>' +
       th('nome', 'Cantiere') +
       th('fatturato', 'Fatturato', ' style="text-align:right"') +
@@ -20848,6 +21177,7 @@ function renderSchedaCantiere() {
   // FASE 58 — il contratto sta in cima, e c'e' anche su un cantiere senza
   // movimenti: il contratto si scrive PRIMA della prima fattura.
   var contratto = bloccoContrattoHtml(id)
+  contratto = avvisoCambioHtml(k.fuori, 'nei conti in franchi di questo cantiere', erroreValuteCantieri) + contratto   // 104.7 — in cima
 
   if (k.vuoto) {
     html('cant-dettaglio', contratto +
@@ -21031,7 +21361,7 @@ function apriElencoCantiere(chiave) {
           fmtNumIt(safeNum(r.ore_totali) || 0) + ' ore')
       }
       return rigaElencoCant(fmtDate(r.data_documento), r.controparte_nome || '—',
-        fmtNumIt(safeNum(r.importo_totale) || 0) + ' CHF',
+        fmtNumIt(safeNum(r.importo_totale) || 0) + ' ' + valutaRigaScadenza(r),   // 104.7 — la valuta del documento
         r.tabella_origine && r.id_origine ? { tabella: r.tabella_origine, id: r.id_origine } : null)   // 75·9
     }).join(''))
   }
@@ -21224,14 +21554,19 @@ async function raccogliDocumentiPacchetto(da, a) {
   var usati = {}
   var voci = []
 
+  // 104.7 — i documenti in EUR/USD senza cambio sono fuori dai totali, ma il documento va lo stesso al commercialista.
+  // Gli importi nel nome dei file: quelli del documento, nella sua valuta (_totaleDoc), mai quelli convertiti.
+  var fcd = d.fuoriCambioDoc || { vendite: [], note: [], acquisti: [], spese: [] }
+  function importoDoc(x, campo) { return x._cambio ? x._totaleDoc : x[campo] }
+  function valutaDoc(x) { return String(x._cambio ? x._valutaDoc : (x.valuta || 'CHF')).toUpperCase() }
   // ── Fatture di vendita e note di credito → vendite/
-  d.vendite.concat(d.note).forEach(function (f) {
+  d.vendite.concat(d.note, fcd.vendite, fcd.note).forEach(function (f) {
     voci.push({
       sezione: 'vendite',
       etichetta: (f.tipo === 'nota_credito' ? 'Nota di credito ' : 'Fattura ') + (f.numero || ''),
       data: f.data_emissione,
       chi: f.cliente_nome,
-      importo: f.totale,
+      importo: importoDoc(f, 'totale'), valuta: valutaDoc(f),
       allegati: allegatiValidiPacchetto(allegatiDi('tm_conta_fatture', f.id), superati),   // 83 · 103
       id: f.id,
       // Una fattura senza PDF non e' un errore dello Storage: e' un PDF che
@@ -21243,24 +21578,26 @@ async function raccogliDocumentiPacchetto(da, a) {
   })
 
   // ── Fatture d'acquisto → acquisti/
-  d.acquisti.forEach(function (x) {
+  d.acquisti.concat(fcd.acquisti).forEach(function (x) {
     voci.push({
       sezione: 'acquisti',
       etichetta: 'Fattura ' + (x.numero_fornitore || '') + ' ' + (x.fornitore || ''),
-      data: x.data, chi: x.fornitore, importo: x.importo,
+      data: x.data, chi: x.fornitore, importo: importoDoc(x, 'importo'), valuta: valutaDoc(x),
       allegati: allegatiDi('tm_conta_fatture_acquisto', x.id), id: x.id,
       motivoSeManca: 'nessun file caricato'
     })
   })
 
   // ── Movimenti propri → movimenti/ (cartella separata, come l'Excel)
-  d.spese.forEach(function (par) {
+  var movVisti = {}
+  d.spese.concat(fcd.spese).forEach(function (par) {
     var m = par.mov
     if (m.origine_tipo !== 'proprio') return     // spesa/regia di App Cantieri: altra sezione
+    if (fcd.spese.indexOf(par) !== -1) { if (movVisti[m.origine_id]) return; movVisti[m.origine_id] = true }   // 104.7 — una voce per documento
     voci.push({
       sezione: 'movimenti',
       etichetta: m.descrizione || 'Movimento',
-      data: m.data, chi: m.ente || m.ente_fornitore || m.descrizione, importo: m.importo,
+      data: m.data, chi: m.ente || m.ente_fornitore || m.descrizione, importo: importoDoc(m, 'importo'), valuta: valutaDoc(m),
       allegati: allegatiDi('tm_conta_movimenti_propri', m.origine_id), id: m.origine_id,
       motivoSeManca: 'nessun file caricato'
     })
@@ -21278,7 +21615,7 @@ async function raccogliDocumentiPacchetto(da, a) {
     voci.push({
       sezione: 'spese_cantiere',
       etichetta: sp.descrizione || 'Spesa di cantiere',
-      data: sp.data, chi: cantiereSpesaTesto(sp), importo: importoSpesa(sp),   // 88 — una cifra, un cantiere
+      data: sp.data, chi: cantiereSpesaTesto(sp), importo: importoSpesa(sp), valuta: String(sp.valuta || 'CHF').toUpperCase(),   // 88 — una cifra, un cantiere · 104.7 la valuta
       allegati: copie.length ? copie
         : (sp.foto_path ? [{ path: sp.foto_path, tipo: 'altro', nome_file: null }] : []),
       id: sp.id,
@@ -21501,7 +21838,7 @@ async function generaPacchetto() {
           // Come un allegato che non si scarica: il pacchetto si fa lo stesso,
           // e la fattura finisce fra i mancanti con il motivo.
           fl.nomeNelloZip = null
-          mancanti.push({ data: v.data, chi: v.chi, importo: v.importo,
+          mancanti.push({ data: v.data, chi: v.chi, importo: v.importo, valuta: v.valuta,
                           motivo: 'PDF della fattura non generato (' + (eGen.message || eGen) + ')' })
         }
         continue
@@ -21517,14 +21854,14 @@ async function generaPacchetto() {
         // Il file salta, ma gli altri dello stesso documento no: si azzera
         // solo questo, e il motivo va scritto nominando il file.
         fl.nomeNelloZip = null
-        mancanti.push({ data: v.data, chi: v.chi, importo: v.importo,
+        mancanti.push({ data: v.data, chi: v.chi, importo: v.importo, valuta: v.valuta,
                         motivo: 'file non scaricabile (' + (eFile.message || eFile) + ')' })
       }
     }
 
     // I documenti che non avevano proprio un file
     r.voci.filter(function (v) { return !v.files.length }).forEach(function (v) {
-      mancanti.push({ data: v.data, chi: v.chi, importo: v.importo, motivo: v.motivoSeManca })
+      mancanti.push({ data: v.data, chi: v.chi, importo: v.importo, valuta: v.valuta, motivo: v.motivoSeManca })
     })
 
     if (pacchettoAnnullato) { bannerPacchetto('warn', 'Generazione annullata: nessun file è stato scaricato.'); return }
@@ -21770,16 +22107,17 @@ function costruisciWorkbookPacchetto(r, mappa, da, a) {
   if (d.spese.length)    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetSpese(d.spese, mappa)), 'Spese e movimenti')
   if (d.perdite && d.perdite.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetPerdite(d.perdite)), 'Perdite su debitori')   // 84
   if (d.sconti && d.sconti.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetSconti(d.sconti)), 'Sconti di cassa')   // 91
+  if (d.fuoriCambio && d.fuoriCambio.n) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetMancaCambio(d, mappa)), 'Manca il cambio')   // 104.7
 
   // Le spese di cantiere stanno in un foglio SEPARATO e non si sommano mai agli
   // acquisti: lo stesso scontrino puo' essere gia' fra le fatture ricevute.
   var speseCant = r.voci.filter(function (v) { return v.sezione === 'spese_cantiere' })
   if (speseCant.length) {
-    var aoa = [['Data', 'Cantiere', 'Descrizione', 'Importo', 'ALLEGATO']]
+    var aoa = [['Data', 'Cantiere', 'Descrizione', 'Importo', 'ALLEGATO', 'Valuta']]   // 104.7 — la valuta, in coda
     speseCant.forEach(function (v) {
       var nomiSp = (v.files || []).map(function (fl) { return fl.nomeNelloZip })
                                   .filter(Boolean).join('; ')
-      aoa.push([v.data || '', v.chi || '', v.etichetta || '', safeNum(v.importo) || 0, nomiSp])
+      aoa.push([v.data || '', v.chi || '', v.etichetta || '', safeNum(v.importo) || 0, nomiSp, v.valuta || 'CHF'])
     })
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Spese cantiere')
   }
@@ -21810,7 +22148,13 @@ async function testoLeggimi(r, da, a, allegatiInclusi, allegatiMancanti, pdfGene
   }
 
   var speseCant = r.voci.filter(function (v) { return v.sezione === 'spese_cantiere' })
-  var totSpeseCant = speseCant.reduce(function (s, v) { return s + (safeNum(v.importo) || 0) }, 0)
+  // 104.7 — una spesa dell'App Cantieri in EUR non ha un cambio salvato: fuori dal totale in franchi, e scritto.
+  var fuoriSpeseCant = nuovoFuoriCambio()
+  var totSpeseCant = speseCant.reduce(function (s, v) {
+    var fx = fattoreChfDocumento('spese', v.id, v.valuta)
+    if (fx == null) { segnaFuoriCambio(fuoriSpeseCant, 'spesa:' + v.id, v.valuta, v.importo, v.etichetta, v.data); return s }
+    return s + (safeNum(v.importo) || 0) * fx
+  }, 0)
 
   var righe = [
     nome,
@@ -21827,6 +22171,14 @@ async function testoLeggimi(r, da, a, allegatiInclusi, allegatiMancanti, pdfGene
     '  Allegati inclusi:   ' + allegatiInclusi + ' file',
     '  Allegati mancanti:  ' + allegatiMancanti + ' file'
   ]
+  // 104.7 — documenti in EUR/USD senza cambio: fuori dai totali qui sopra, detti con le parole.
+  if (r.d.erroreCambi) righe.push('', 'ATTENZIONE: valute e cambi non letti (' + r.d.erroreCambi + ').')
+  ;[[r.d.fuoriCambio, 'nei totali in franchi qui sopra (sono nel foglio «Manca il cambio» dell\'Excel)'],
+    [fuoriSpeseCant, 'nel totale delle spese di cantiere qui sopra']].forEach(function (x) {
+    if (!x[0] || !x[0].n) return
+    righe.push('', 'ATTENZIONE: ' + testoAvvisoCambio(x[0], x[1]))
+    elencoFuoriCambio(x[0], 1000).forEach(function (t) { righe.push('  ' + t) })
+  })
   // 81 — i PDF delle fatture di vendita fatti dal programma.
   if (pdfGenerati) {
     righe.push('  PDF generati:       ' + pdfGenerati + ' file')
@@ -21886,7 +22238,7 @@ function testoDocumentiMancanti(mancanti) {
     lista.forEach(function (m) {
       var d = m.data ? fmtDate(m.data) : '(senza data)'
       var chi = String(m.chi || '-')
-      var imp = fmtNumIt(safeNum(m.importo) || 0) + ' CHF'
+      var imp = fmtNumIt(safeNum(m.importo) || 0) + ' ' + (m.valuta || 'CHF')   // 104.7 — la valuta del documento
       var r1 = d + '  ' + chi
       while (r1.length < 40) r1 += ' '
       out.push(r1 + imp)
@@ -25190,7 +25542,11 @@ function calcolaPerConto(ds, da, a) {
     if (!inPeriodo(mov.data, da, a)) return
     if (ds.classMap[mov.origine_tipo + ':' + mov.origine_id]) return
     if (scartoAttivo('scarto', mov.origine_tipo, mov.origine_id)) return   // 88 — scartata: non è «da classificare»
-    fuori.n++; fuori.importo += safeNum(mov.importo) || 0
+    fuori.n++
+    // 104.7 — in franchi con il cambio della riga; senza cambio fuori dalla cifra, e nell'avviso.
+    var fxM = fattoreChfDocumento(TABELLA_DI_ORIGINE[mov.origine_tipo] || mov.origine_tipo, mov.origine_id, mov.valuta)
+    if (fxM == null) { segnaFuoriCambio(d.fuoriCambio, mov.origine_tipo + ':' + mov.origine_id, mov.valuta, mov.importo, mov.ente || mov.descrizione, mov.data); return }
+    fuori.importo += (safeNum(mov.importo) || 0) * fxM
   })
 
   function chiudi(lato) {
@@ -25234,6 +25590,7 @@ function renderPerConto(p) {
   }
   if (!p.da || !p.a || p.da > p.a) { cont.innerHTML = '<div class="cru-vuoto">Scegli un periodo valido (da / a).</div>'; return }
   var r = calcolaPerConto(perContoDataset, p.da, p.a)
+  var avvisoCambioPC = avvisoCambioHtml(r.d.fuoriCambio, 'in queste due tabelle', r.d.erroreCambi)   // 104.7
 
   // ── IVA in testa, confrontata con la Differenza IVA sullo stesso periodo
   var dIva = calcolaDifferenzaIva(flussiCache || [], p.da, p.a)
@@ -25328,7 +25685,7 @@ function renderPerConto(p) {
     '<div class="form-hint" style="margin-top:0">Periodo ' + esc(fmtDate(p.da)) + ' → ' + esc(fmtDate(p.a)) +
       '. Stessi dati e stesso metodo dell\'export per il commercialista: fatture emesse, acquisti e movimenti confermati, ' +
       'documenti divisi ripartiti riga per riga. Il lato (ricavi / costi) lo decide la sezione del documento. Sola lettura.</div>' +
-    testaIva + htmlRicavi + htmlCosti +
+    avvisoCambioPC + testaIva + htmlRicavi + htmlCosti +
     (r.fuori.n
       ? '<div class="nota-cruscotto" style="margin:12px 0 0"><span aria-hidden="true">ℹ️</span><span>' + r.fuori.n +
         (r.fuori.n === 1 ? ' movimento non classificato' : ' movimenti non classificati') + ' nel periodo (' +

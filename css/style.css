@@ -2270,6 +2270,9 @@ tr.riga-fuori-cantiere td {
   font-weight: 600;
 }
 .nota-cruscotto strong { color: var(--text); }
+/* 104.7 — l'avviso «Manca il cambio»: tocca i numeri del commercialista, non può essere la scritta più piccola
+   della pagina (anteprima dell'export 13 px, testo della pagina 14 px). */
+.nota-cruscotto.avviso-cambio { font-size: 14px; }
 
 /* ── I quattro riquadri ──────────────────────────────────────────────────
    Due colonne su desktop, una su telefono. Ogni riquadro porta etichetta,
