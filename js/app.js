@@ -29280,20 +29280,28 @@ function scontoCassaFattura(f) {
 // ── 104.4 (Umberto, 27.11.2026, RISPOSTE_1925/1930) — lo sconto scritto nel TESTO della fattura ─────────
 // Umberto ha salvato lui il testo fra i «testi pronti» (righe di solo testo). Qui il testo si LEGGE e basta:
 // non si cambia e non se ne crea un altro. Si riconosce solo se dice tutte e tre le cose, in modo sicuro:
-// «sconto», «entro N giorni» e «CHF» subito dopo «sconto (di)». Altrimenti (per esempio uno sconto in %) niente.
+// «sconto», «entro N giorni» e la valuta accanto alla cifra (104.8: prima o dopo, vedi sotto). Altrimenti (per esempio uno sconto in %) niente.
 var scontiTestoCache = {}   // id fattura → { giorni, importo (null = scritto senza cifra) }
 function importoDaTestoCHF(x) {
-  var t = String(x || '').replace(/['’\s]/g, '').replace(/[.,]-$/, '').replace(/[.,]$/, '')
+  var t = String(x || '').replace(/['’\s]/g, '').replace(/[.,]?[-–—]+$/, '').replace(/[.,]$/, '')
   if (!/^\d+([.,]\d{1,2})?$/.test(t)) return null
   var n = Number(t.replace(',', '.'))
   return n > 0 ? round2(n) : null
 }
+// 104.8 (lettura L14 sul vero, 7.12.2026) — la fattura 2026-11-014 diceva «sconto di 30 CHF»: la cifra PRIMA della valuta.
+// Il lettore cercava solo «sconto di CHF 30» e non vedeva lo sconto: niente tasto «✂️ Chiudi con lo sconto di cassa».
+// Adesso la valuta può stare prima o dopo la cifra, e si scrive «CHF», «Fr.» o «franchi»:
+// «sconto di CHF 30», «sconto di 30 CHF», «sconto di 30.00 CHF», «sconto di CHF 30.–», «sconto di Fr. 30», «sconto di 30 franchi», «1'250».
+// Uno sconto in % (senza valuta) resta NON riconosciuto, come prima.
 function scontoDaTesto(testo) {
   var t = String(testo || '').replace(/\s+/g, ' ')
   if (!/sconto/i.test(t)) return null
   var mG = t.match(/entro (\d{1,3}) giorni/i)
   if (!mG) return null
-  var mS = t.match(/sconto(?: di cassa)?(?: di| pari a)? ?CHF ?([0-9][0-9'’.,]*-?)?/i)
+  var cifra = "([0-9][0-9'’]*(?:[.,][0-9]{1,2})?(?:[.,]?[-–—]+)?)", valuta = '(?:CHF|franchi|fr\\.?)(?![a-z])', inizio = 'sconto(?: di cassa)?(?: di| pari a| da)? ?'
+  var mP = t.match(new RegExp(inizio + valuta + '(?: ?' + cifra + ')?', 'i'))   // «sconto di CHF 30»
+  var mD = t.match(new RegExp(inizio + cifra + ' ?' + valuta, 'i'))             // «sconto di 30 CHF»
+  var mS = (mP && mP[1]) ? mP : (mD || mP)   // con la cifra prima di tutto; «sconto di CHF» senza cifra = importo mancante
   if (!mS) return null
   var g = Number(mG[1])
   if (!(g >= 1 && g <= 365)) return null
@@ -29390,7 +29398,7 @@ function motivoNoScontoCassa(f, s, residuo, ultimo) {
   if (!f || f.tipo === 'nota_credito' || f.stato !== 'emessa') return 'Lo sconto di cassa si scrive solo su una fattura emessa.'
   // 104.8 (Umberto, 07.12) — vale anche per lo sconto scritto nel testo: la frase dice dove si cerca.
   if (!s) return 'L\'app non trova uno sconto di cassa per questa fattura: né nella rata del contratto, ' +
-    'né in una riga di testo della fattura che dica «entro N giorni» e «sconto di CHF …».'
+    'né in una riga di testo della fattura che dica «entro N giorni» e «sconto di CHF …» (o «sconto di … CHF»).'
   if (stralcioAttivo(f.id)) return testoFermaFattura(f.id)
   if (residuo <= 0.005) return 'Su questa fattura non resta niente da incassare.'
   if (residuo > s.sconto + 0.005) {
