@@ -5095,6 +5095,18 @@ function sezioniDaEsportare(d, sez, ds) {
   if (d.fuoriCambio && d.fuoriCambio.n)  out.push({ nome: 'Manca il cambio', aoa: buildSheetMancaCambio(d) })   // 104.7
   return out
 }
+// 104.7 (controllo R4) — Excel si apre sul primo foglio: con documenti senza cambio (o valute non lette) il primo è il Riepilogo.
+// Senza niente di fuori l'ordine resta quello di prima (file di soli franchi uguale).
+function riepilogoPrimo(d) {
+  return !!((d && d.fuoriCambio && d.fuoriCambio.n) || (d && d.erroreCambi))
+}
+// 104.7 (controllo R4) — il CSV di una sezione con documenti fuori (es. acquisti.csv) ha la riga ATTENZIONE in cima.
+function aoaCsvConAvviso(d, sezione, da, a) {
+  var f = fuoriDellaSezione(d, sezione.nome)
+  if (!f.n) return sezione.aoa
+  return [['ATTENZIONE: ' + testoAvvisoCambio(f, 'in questo file') + ' ' +
+           (f.n > 1 ? 'Sono' : 'È') + ' nel file CT_export_' + da + '_' + a + '_manca-il-cambio.csv.']].concat(sezione.aoa)
+}
 
 // ── Selettori rapidi di periodo ──────────────────────────────────────────────
 function setPeriodoModo(modo) {
@@ -5221,7 +5233,7 @@ async function updateExportPreview() {
     for (var i = 0; i < d.classificatiTutti.length; i++) if (d.classificatiTutti[i].cls.stato === 'bloccato') nBlocc++
 
     prev.innerHTML =
-      avvisoCambioHtml(d.fuoriCambio, 'nei totali in franchi qui sotto e del file', d.erroreCambi, 'Nel file il documento c’è lo stesso, nel foglio «Manca il cambio».') +   // 104.7 — sopra i totali
+      avvisoCambioHtml(d.fuoriCambio, 'nei totali in franchi qui sotto e del file', d.erroreCambi, codaNelFile(d.fuoriCambio, 'nel foglio «Manca il cambio»')) +   // 104.7 — sopra i totali
       riga(sez.vendite,  '📃 Fatture di vendita', d.vendite.length,  t.vendite) +
       riga(sez.note,     '↩️ Note di credito',    d.note.length,     t.note) +
       riga(sez.acquisti, '📥 Fatture d\'acquisto', d.acquisti.length, t.acquisti) +
@@ -5281,13 +5293,16 @@ async function exportExcel() {
       return
     }
     var wb = XLSX.utils.book_new()
+    // 104.7 (controllo R4) — con un documento senza cambio il Riepilogo (con l'ATTENZIONE) è il PRIMO foglio: Excel si apre lì.
+    var primo = riepilogoPrimo(d)
+    if (primo) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetRiepilogo(d, sez, da, a)), 'Riepilogo')
     for (var i = 0; i < sezioni.length; i++) {
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sezioni[i].aoa), sezioni[i].nome)
     }
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetRiepilogo(d, sez, da, a)), 'Riepilogo')
+    if (!primo) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetRiepilogo(d, sez, da, a)), 'Riepilogo')
     XLSX.writeFile(wb, exportFileName(da, a, 'xlsx'))
     var nomi = sezioni.map(function (s) { return s.nome }).join(', ')
-    showExportBanner('ok', 'Excel generato con i fogli: ' + nomi + ' + Riepilogo. Controlla i download del browser.')
+    showExportBanner('ok', 'Excel generato con i fogli: ' + (primo ? 'Riepilogo (primo, con l’avviso «Manca il cambio»), ' + nomi : nomi + ' + Riepilogo') + '. Controlla i download del browser.')
   } catch (e) {
     showExportBanner('err', 'Export Excel: ' + (e.message || e))
   } finally {
@@ -5313,7 +5328,7 @@ async function exportCsv() {
     }
     sezioni.push({ nome: 'Riepilogo', aoa: buildSheetRiepilogo(d, sez, da, a) })
     for (var i = 0; i < sezioni.length; i++) {
-      var ws = XLSX.utils.aoa_to_sheet(sezioni[i].aoa)
+      var ws = XLSX.utils.aoa_to_sheet(aoaCsvConAvviso(d, sezioni[i], da, a))   // 104.7 (controllo R4) — ATTENZIONE in cima se la sezione ha documenti fuori
       var csv = '﻿' + XLSX.utils.sheet_to_csv(ws, { FS: ';' })   // BOM + ';' per Excel europeo
       var slug = sezioni[i].nome.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
       downloadBlob(csv, 'CT_export_' + da + '_' + a + '_' + slug + '.csv', 'text/csv;charset=utf-8;')
@@ -19080,8 +19095,25 @@ function testoImportiFuori(f) {
 function testoAvvisoCambio(f, dove) {
   if (!f || !f.n) return ''
   return 'Manca il cambio: ' + (f.n === 1 ? '1 documento in valuta estera NON entra' : f.n + ' documenti in valuta estera NON entrano') +
-    ' ' + (dove || 'nei totali in franchi') + ' (' + testoImportiFuori(f) + '). Per contarli serve il cambio salvato nel documento, ' +
-    'e oggi il programma non ha un campo per scriverlo. Una spesa pagata in franchi si corregge: valuta CHF e l\'importo addebitato in banca.'
+    ' ' + (dove || 'nei totali in franchi') + ' (' + testoImportiFuori(f) + '). Oggi l\'app non ha un campo per il cambio: ' +
+    (f.n === 1 ? 'questo documento resta fuori dal totale in franchi. Al commercialista va con l\'importo in valuta originale.'
+               : 'questi documenti restano fuori dal totale in franchi. Al commercialista vanno con l\'importo in valuta originale.')
+  // 104.7 (controllo R1) — niente rimedio «metti CHF»: cambiare la spesa non aggiorna il pagamento né la classificazione.
+}
+// «Nel file il documento c'è lo stesso» / «… i documenti ci sono lo stesso»: 1 o più documenti.
+function codaNelFile(f, dove) {
+  return (f && f.n > 1 ? 'Nel file i documenti ci sono lo stesso, ' : 'Nel file il documento c’è lo stesso, ') + dove + '.'
+}
+// I documenti fuori di UNA sezione del file (per l'ATTENZIONE in cima al suo CSV). Stessa chiave e stesso importo del foglio «Manca il cambio».
+function fuoriDellaSezione(d, nomeSezione) {
+  var f = nuovoFuoriCambio(), fcd = (d && d.fuoriCambioDoc) || {}
+  if (nomeSezione === 'Vendite') (fcd.vendite || []).forEach(function (x) { segnaFuoriCambio(f, 'fattura:' + x.id, x.valuta, x.totale, 'Fattura ' + (x.numero || '') + ' ' + (x.cliente_nome || ''), x.data_emissione) })
+  if (nomeSezione === 'Note di credito') (fcd.note || []).forEach(function (x) { segnaFuoriCambio(f, 'fattura:' + x.id, x.valuta, -(safeNum(x.totale) || 0), 'Nota di credito ' + (x.numero || '') + ' ' + (x.cliente_nome || ''), x.data_emissione) })
+  if (nomeSezione === 'Acquisti') (fcd.acquisti || []).forEach(function (x) { segnaFuoriCambio(f, 'acquisto:' + x.id, x.valuta, x.importo, (x.fornitore || '') + (x.numero_fornitore ? ' n. ' + x.numero_fornitore : ''), x.data) })
+  if (nomeSezione === 'Spese e movimenti') (fcd.spese || []).forEach(function (pr) {
+    segnaFuoriCambio(f, pr.mov.origine_tipo + ':' + pr.mov.origine_id, pr.mov.valuta, pr.mov.importo, pr.mov.descrizione || pr.mov.ente || '', pr.mov.data)
+  })
+  return f
 }
 // L'elenco dei documenti fuori: al massimo 10, poi «e altri N».
 function elencoFuoriCambio(f, max) {
@@ -22100,6 +22132,9 @@ function costruisciWorkbookPacchetto(r, mappa, da, a) {
   var d = r.d, ds = r.ds
   var sez = sezioniSelezionate()
   var wb = XLSX.utils.book_new()
+  // 104.7 (controllo R4) — con documenti senza cambio il Riepilogo (con l'ATTENZIONE) è il primo foglio: Excel si apre lì.
+  var primo = riepilogoPrimo(d)
+  if (primo) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetRiepilogo(d, sez, da, a)), 'Riepilogo')
 
   if (d.vendite.length)  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetVendite(d.vendite, ds, false, mappa)), 'Vendite')
   if (d.note.length)     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetVendite(d.note, ds, true, mappa)), 'Note di credito')
@@ -22122,7 +22157,7 @@ function costruisciWorkbookPacchetto(r, mappa, da, a) {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Spese cantiere')
   }
 
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetRiepilogo(d, sez, da, a)), 'Riepilogo')
+  if (!primo) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(buildSheetRiepilogo(d, sez, da, a)), 'Riepilogo')
   return wb
 }
 
@@ -22171,14 +22206,6 @@ async function testoLeggimi(r, da, a, allegatiInclusi, allegatiMancanti, pdfGene
     '  Allegati inclusi:   ' + allegatiInclusi + ' file',
     '  Allegati mancanti:  ' + allegatiMancanti + ' file'
   ]
-  // 104.7 — documenti in EUR/USD senza cambio: fuori dai totali qui sopra, detti con le parole.
-  if (r.d.erroreCambi) righe.push('', 'ATTENZIONE: valute e cambi non letti (' + r.d.erroreCambi + ').')
-  ;[[r.d.fuoriCambio, 'nei totali in franchi qui sopra (sono nel foglio «Manca il cambio» dell\'Excel)'],
-    [fuoriSpeseCant, 'nel totale delle spese di cantiere qui sopra']].forEach(function (x) {
-    if (!x[0] || !x[0].n) return
-    righe.push('', 'ATTENZIONE: ' + testoAvvisoCambio(x[0], x[1]))
-    elencoFuoriCambio(x[0], 1000).forEach(function (t) { righe.push('  ' + t) })
-  })
   // 81 — i PDF delle fatture di vendita fatti dal programma.
   if (pdfGenerati) {
     righe.push('  PDF generati:       ' + pdfGenerati + ' file')
@@ -22187,6 +22214,16 @@ async function testoLeggimi(r, da, a, allegatiInclusi, allegatiMancanti, pdfGene
     righe.push('       che se c\'e\' e\' nel pacchetto come file a parte).')
   }
   if (allegatiMancanti) righe.push('    -> vedi DOCUMENTI_MANCANTI.txt')
+  // 104.7 — documenti in EUR/USD senza cambio: fuori dai totali qui sopra, detti con le parole.
+  // (controllo R5) dopo le righe degli allegati, così «-> vedi DOCUMENTI_MANCANTI.txt» resta sotto «Allegati mancanti»;
+  // una parentesi sola; «il documento c'è» / «i documenti ci sono».
+  if (r.d.erroreCambi) righe.push('', 'ATTENZIONE: valute e cambi non letti (' + r.d.erroreCambi + ').')
+  ;[[r.d.fuoriCambio, 'nei totali in franchi qui sopra', 'nel foglio «Manca il cambio» dell\'Excel'],
+    [fuoriSpeseCant, 'nel totale delle spese di cantiere qui sopra', 'nel foglio «Spese cantiere» dell\'Excel, con la valuta']].forEach(function (x) {
+    if (!x[0] || !x[0].n) return
+    righe.push('', 'ATTENZIONE: ' + testoAvvisoCambio(x[0], x[1]), codaNelFile(x[0], x[2]))
+    elencoFuoriCambio(x[0], 1000).forEach(function (t) { righe.push('  ' + t) })
+  })
 
   righe.push('', 'NOTE')
   // Il periodo: e' la nota che evita la telefonata del commercialista.
