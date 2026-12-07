@@ -20190,10 +20190,14 @@ async function applicaTestoLettura(testo) {
   }
 
   // ── Scrittura nel modulo ────────────────────────────────────────────────
-  if (v.fornitore) setVal('a-fornitore', v.fornitore)
-  if (v.numero)    setVal('a-numero', v.numero)
-  if (v.data)      setVal('a-data', v.data)
-  if (v.scadenza)  setVal('a-scadenza', v.scadenza)
+  // 104.8 (Direttore, 7.12.2026) — ogni campo si scrive SEMPRE: se la lettura non trova il dato, il campo si svuota
+  // (prima restava quello della lettura di prima, es. il fornitore o la data di un'altra fattura). Come le tasse legali (102).
+  // Eccezione (104.7 R6): i franchi scritti a mano restano — l'Importo quando la valuta non si registra, e i campi
+  // «Franchi addebitati» / «Cambio in CHF», che la lettura non tocca.
+  setVal('a-fornitore', v.fornitore || '')
+  setVal('a-numero', v.numero || '')
+  setVal('a-data', v.data || '')
+  setVal('a-scadenza', v.scadenza || '')
   if (valutaFuori) {
     // 104.7 — valuta che non si registra: CHF nel campo; gli importi letti (in un'altra valuta) NON si scrivono.
     // L'importo già nel campo resta (controllo separato R6: i franchi scritti a mano non si perdono rileggendo);
@@ -20201,10 +20205,10 @@ async function applicaTestoLettura(testo) {
     setVal('a-valuta', 'CHF')
     setVal('a-imponibile', ''); setVal('a-iva', ''); setVal('a-tasse-legali', '')
   } else {
-    if (v.importo != null)    setVal('a-importo', v.importo)
-    if (v.valuta)             setVal('a-valuta', v.valuta)
+    setVal('a-importo', v.importo == null ? '' : v.importo)
+    setVal('a-valuta', v.valuta || 'CHF')   // nessuna valuta letta (o non capita): il valore di base del campo, CHF
     aggiornaCampoCambio('a'); onCambioImporto('a')   // 104.8 — i campi del cambio seguono valuta e importo letti
-    if (v.imponibile != null) setVal('a-imponibile', v.imponibile)
+    setVal('a-imponibile', v.imponibile == null ? '' : v.imponibile)
     // 104.8 (Direttore, 7.12.2026: «un'IVA sbagliata tocca i soldi») — sempre, come le tasse legali: senza IVA letta il campo
     // si svuota. Prima restava l'IVA della lettura di prima (es. 8.10 su una fattura senza IVA). CHF, EUR e USD.
     setVal('a-iva', v.iva == null ? '' : v.iva)
@@ -20214,7 +20218,7 @@ async function applicaTestoLettura(testo) {
   if (valutaFuori && validaImporto(dati.importo) != null) {
     noteDescr = (noteDescr ? noteDescr + ' · ' : '') + 'Importo sulla fattura: ' + fmtNumIt(validaImporto(dati.importo)) + ' ' + valutaFuori
   }
-  if (noteDescr)            setVal('a-note', noteDescr)
+  setVal('a-note', noteDescr)   // 104.8 — senza descrizione letta le note si svuotano
 
   // 104.7 — sempre: con l'IVA scritta il suo codice, senza IVA il codice vuoto (anche se prima ce n'era uno scelto).
   if (el('a-codice-iva')) el('a-codice-iva').innerHTML = buildIvaOptions(codIva ? codIva.id : null)
