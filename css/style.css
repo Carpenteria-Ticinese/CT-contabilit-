@@ -631,6 +631,10 @@ tr.riga-orig-ai > td:first-child { box-shadow: inset 4px 0 0 #7c3aed; }
 .fid-applica-gruppo { flex: 0 0 auto; display: flex; align-items: flex-end; }
 .fid-esito:empty { display: none; }
 .fid-esito { margin-top: 6px; }
+/* 104.9e (Fable B3) — la riga dell'esito sta dentro la barra, subito dopo «✔️ Applica». Sullo schermo largo va in fondo alla barra,
+   su una riga sua (come nella 104.9c); al telefono e sui tablet resta subito sotto il tasto. */
+.fid-campi > .fid-esito { flex: 1 1 100%; order: 99; margin-top: 0; }
+@media (max-width: 900px) { .fid-campi > .fid-esito { order: 0; } }
 .fid-esito-ok { font-size: 15px; padding: 6px 10px; border-radius: 6px; background: var(--ok-bg, #e8f5e9); border: 1px solid var(--ok, #2e7d32); }
 .avviso-tasto { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 15px; line-height: 1.45; padding: 8px 12px; border-radius: 8px;
   background: var(--warn-bg); border: 2px solid var(--warn); margin-top: 6px; }
