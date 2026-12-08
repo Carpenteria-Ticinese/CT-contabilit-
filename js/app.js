@@ -30562,10 +30562,12 @@ function fraseProntaDaTesto(testo) {
 // 104.9e4 (ricontrollo R1) — la frase finisce anche all'A CAPO, se l'a capo viene dopo «sconto di» (prima può essere solo il testo
 // che va a capo da solo). Prima l'a capo era già diventato uno spazio: «… sconto di 30 CHF» ↵ «Come concordato sconto di CHF 500 …»
 // era una frase sola, e lo sconto letto era 500.
+// L'a capo chiude solo dopo la PRIMA CIFRA che segue «sconto di»: «… sconto di» ↵ «CHF 30.00.» resta una frase sola.
 function fraseDa(t, i) {
   var s = String(t || '').slice(i)
   var dopo = s.search(/sconto di/i)
   if (dopo < 0) dopo = 0
+  else { var cif = s.slice(dopo).search(/[0-9]/); dopo = cif < 0 ? s.length : dopo + cif }
   var re = /[.;!?](?=\s|$)|\n/g, m
   while ((m = re.exec(s))) {
     if (s[m.index] === '\n') { if (m.index < dopo) continue; return s.slice(0, m.index) }
