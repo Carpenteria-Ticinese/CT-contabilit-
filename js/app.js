@@ -8303,6 +8303,9 @@ function aggiornaFraseSconto() {
       ': premi «➕ Metti la frase nella fattura» per rifarla. Così com\'è, il secondo QR non si stampa.</span></div>'
   } else if (c && d.vuoto && c.pronta) {
     h += '<div>✅ Nella fattura c\'è già la frase dello sconto (CHF ' + esc(fmtNumIt(c.sconto || 0)) + ' entro ' + esc(String(c.giorni)) + ' giorni).</div>'
+  } else if (c && d.vuoto && c.fisso) {   // 104.9e2 — il testo fisso di Umberto: vale come sconto, ma non è salvato
+    h += '<div class="nota-cruscotto"><span aria-hidden="true">ℹ️</span><span>Nella fattura c\'è il testo fisso dello sconto (CHF ' + esc(fmtNumIt(c.sconto || 0)) + ' entro ' +
+      esc(String(c.giorni)) + ' giorni): vale come sconto di cassa, ma non è salvato e non fa il secondo QR. Per salvarlo: scrivi qui sopra lo sconto (o l\'importo scontato).</span></div>'
   } else if (c && d.vuoto) {   // 104.8 (Fable F1)
     h += '<div class="nota-cruscotto"><span aria-hidden="true">ℹ️</span><span>Nella fattura c\'è uno sconto scritto a mano, non la frase pronta: ' +
       'non è salvato e non fa il secondo QR. Per salvarlo: scrivi qui sopra lo sconto (o l\'importo scontato).</span></div>'
@@ -27718,7 +27721,8 @@ function scontoPerResiduoQr(f, righe) {
   var campo = (typeof scontoCampoDi === 'function') ? scontoCampoDi(f) : null
   if (campo && campo.importo > 0) return round2(campo.importo)
   var x = frasePerQrSconto(f, righe)
-  return (x && x.pronta && x.sconto > 0) ? round2(x.sconto) : null
+  // 104.9e2 (Umberto, 8.12.2026 21:39) — anche il SUO testo fisso con importo e termine (testoFissoDaTesto) è uno sconto vero.
+  return (x && (x.pronta || x.fisso) && x.sconto > 0) ? round2(x.sconto) : null
 }
 function fraseResiduoSconto(rs) {
   var uguale = Math.round(rs.residuo * 100) === Math.round(rs.sconto * 100)
@@ -27753,7 +27757,9 @@ function frasePerQrSconto(f, righe) {
     var s = scontoDaTesto(testo)
     if (!s) return
     var pr = fraseProntaDaTesto(testo)
+    var fi = pr ? null : testoFissoDaTesto(testo)   // 104.9e2 — il testo fisso di Umberto: dopo la frase pronta, prima di un testo a mano
     if (pr) trovato = { giorni: pr.giorni, sconto: pr.sconto, testo: testo, pronta: pr }
+    else if (fi && !(trovato && trovato.fisso)) trovato = { giorni: fi.giorni, sconto: fi.sconto, testo: testo, pronta: null, fisso: fi }
     else if (!trovato) trovato = { giorni: s.giorni, sconto: s.importo, testo: testo, pronta: null }
   })
   return trovato
@@ -27763,6 +27769,9 @@ function statoQrSconto(f, righe, st) {
   var campo = scontoCampoDi(f)   // 104.8 — lo sconto salvato nella fattura: la frase deve dire lo stesso
   if ((!x && !campo) || !st || !st.previsto) return { previsto: false, rossi: [] }
   // 104.8 (Fable F1) — senza lo sconto salvato, il secondo QR solo con la frase pronta completa: un testo libero no.
+  // 104.9e2 — il testo fisso di Umberto vale come sconto (QR del residuo e ✂️), ma il secondo QR resta della frase pronta
+  // o dello sconto salvato (Fable F1m della 104.8): lo si dice giusto, non «scritto a mano».
+  if (!campo && !x.pronta && x.fisso) return { previsto: false, rossi: [], fisso: true, sconto: x.sconto, giorni: x.giorni }
   if (!campo && !x.pronta) return { previsto: false, rossi: [], libero: true, testoLibero: x.testo }
   var tot = round2(safeNum(f.totale) || 0)
   var gQ2 = campo ? campo.giorni : x.giorni
@@ -27921,6 +27930,10 @@ function boxQrScontoHtml(f, q2) {
   if (q2 && q2.residuoPiccoloSenzaIncasso) {   // 104.9e (Fable B2)
     return '<div class="qrapp-sconto-no">✂️ Secondo QR (importo scontato): nessuno. Il residuo (CHF ' + esc(fmtNumIt(q2.residuo)) + ') non supera lo sconto (CHF ' +
       esc(fmtNumIt(q2.sconto)) + '), ma non c\'è nessun incasso: il cliente non ha pagato niente. Il primo QR porta il residuo.</div>'
+  }
+  if (q2 && q2.fisso) {   // 104.9e2
+    return '<div class="qrapp-sconto-no">✂️ Secondo QR (importo scontato): nessuno. Nella fattura c\'è il testo fisso dello sconto (CHF ' + esc(fmtNumIt(q2.sconto)) +
+      ' entro ' + esc(String(q2.giorni)) + ' giorni): vale come sconto di cassa, ma il secondo QR si fa solo con lo sconto salvato (scheda «✂️ Sconto per pagamento rapido», nella modifica della fattura).</div>'
   }
   if (q2 && q2.libero) {   // 104.8 (Fable F1)
     return '<div class="qrapp-sconto-no">✂️ Secondo QR (importo scontato): nessuno. Nella fattura c\'è uno sconto scritto a mano, non la frase pronta: ' +
@@ -30468,6 +30481,18 @@ function fraseProntaDaTesto(testo) {
   if (Math.round(s.importo * 100) + Math.round(scontato * 100) !== Math.round(saldo * 100)) return null
   return { giorni: s.giorni, sconto: s.importo, scontato: scontato, saldo: saldo }
 }
+// 104.9e2 (Umberto, 8.12.2026 21:39: «Sì, vale: il mio testo fisso con importo e termine conta come sconto vero. Uno sconto
+// scritto a mano senza termine resta a mano.») — il testo fisso che Umberto ha salvato fra i «testi pronti» (RISPOSTE_1925):
+// «In caso di pagamento entro N giorni dalla data di emissione della fattura, è previsto uno sconto di CHF X [o X CHF]. Dopo questo
+// termine è dovuto l'importo intero della fattura.» Vale solo con il termine (entro N giorni dalla data di emissione) E l'importo chiaro.
+// Torna { giorni, sconto } o null. Un altro testo con uno sconto («sconto di CHF 500 sul legname») resta scritto a mano.
+function testoFissoDaTesto(testo) {
+  var t = String(testo || '').replace(/\s+/g, ' ')
+  if (!/In caso di pagamento entro \d{1,3} giorni dalla data di emissione della fattura,? è previsto uno sconto di (?:CHF|fr\.?|franchi|[0-9])/i.test(t)) return null
+  var s = scontoDaTesto(t)
+  if (!s || s.ambiguo || !(s.importo > 0)) return null
+  return { giorni: s.giorni, sconto: s.importo }
+}
 // ── 104.8 (Umberto, 7.12.2026) — LO SCONTO SALVATO NELLA FATTURA ─────────────────────────────────────────
 // «Non basta leggere meglio la frase. Lo sconto deve essere un campo salvato nella fattura.» Colonne
 // tm_conta_fatture.sconto_cassa_giorni e sconto_cassa_importo (sql/da_applicare/CONT_1048_sconto_cassa.sql).
@@ -30579,6 +30604,7 @@ function scontoCassaConTesto(f) {
   }
   // 104.9e (decisione di Umberto, 8.12.2026 18:31: «(a): il ✂️ legge solo lo sconto salvato») — dal testo, SOLO la frase pronta
   // dell'app, come il QR (scontoPerResiduoQr). Uno sconto scritto a mano non conta: lo dice scontoAManoDi, e la conferma del ✂️ ha ⚠️.
+  // 104.9e2 (Umberto, 8.12.2026 21:39) — conta anche il suo testo fisso con importo e termine (scontoProntoFattura → testoFissoDaTesto).
   var st = scontiProntaCache[f.id]
   if (!st || !(st.importo > 0)) return null
   var x = scontoCassaDi(f, { sconto_cassa_giorni: st.giorni, sconto_cassa_importo: st.importo })
@@ -30589,7 +30615,9 @@ function scontoCassaConTesto(f) {
 var scontiProntaCache = {}   // id fattura → { giorni, importo }: la frase pronta dello sconto
 function scontoProntoFattura(righe, note) {
   var x = frasePerQrSconto({ note: note || '' }, righe || [])
-  return (x && x.pronta && x.pronta.sconto > 0) ? { giorni: x.pronta.giorni, importo: round2(x.pronta.sconto) } : null
+  if (x && x.pronta && x.pronta.sconto > 0) return { giorni: x.pronta.giorni, importo: round2(x.pronta.sconto) }
+  // 104.9e2 — e il testo fisso di Umberto con importo e termine (testoFissoDaTesto)
+  return (x && x.fisso && x.fisso.sconto > 0) ? { giorni: x.fisso.giorni, importo: round2(x.fisso.sconto), fisso: true } : null
 }
 function segnaScontiTestoFattura(id, righe, note) {
   var st = scontoTestoFattura(righe || [], note)
@@ -30607,7 +30635,7 @@ function scontoAManoDi(f) {
 }
 function fraseScontoAMano(am, valuta) {
   return 'Lo sconto è scritto a mano nella fattura (' + String(valuta || 'CHF').toUpperCase() + ' ' + fmtNumIt(am.sconto) + ' entro ' + am.giorni + ' giorni' +
-    (am.entro ? ', fino al ' + fmtDate(am.entro) : '') + '): non è lo sconto salvato né la frase pronta dell\'app, e per l\'app non è uno sconto di cassa.'
+    (am.entro ? ', fino al ' + fmtDate(am.entro) : '') + '): non è lo sconto salvato, né la frase pronta dell\'app, né il testo fisso «In caso di pagamento entro … giorni dalla data di emissione», e per l\'app non è uno sconto di cassa.'
 }
 // «Pagata con sconto»: pagato entro il termine, manca al massimo lo sconto. Non ancora chiusa (il tasto ✂️ la chiude).
 function pagataConSconto(f) {
