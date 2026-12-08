@@ -1772,6 +1772,14 @@ tr.riga-trovata { outline: 3px solid var(--primary); outline-offset: -3px; }
      dietro il blocco delle coordinate di pagamento, che non si spezza. Vale per ogni fattura (con o senza QR). */
   #fatture-print .inv-footer { break-before: avoid; page-break-before: avoid; }
   #fatture-print .inv-pay { break-inside: avoid; page-break-inside: avoid; }
+  /* 104.9b (controllo A3) — una fattura più lunga del foglio di oltre il 18 %: IBAN e piè di pagina non vanno mai da soli
+     sul foglio dopo. L'ultima riga delle voci, il riepilogo IVA, i totali, le coordinate e il piè di pagina restano insieme. */
+  #fatture-print .inv-table tbody tr:last-child { break-after: avoid; page-break-after: avoid; }
+  #fatture-print .inv-table { break-after: avoid; page-break-after: avoid; }
+  #fatture-print .inv-ivasum, #fatture-print .inv-tot { break-before: avoid; page-break-before: avoid; break-inside: avoid; page-break-inside: avoid; }
+  #fatture-print .inv-pay, #fatture-print .inv-note { break-before: avoid; page-break-before: avoid; }
+  /* segnaSaltoCoda: l'ultima riga va sul foglio dopo e si porta dietro totali, coordinate e piè di pagina */
+  #fatture-print .inv-table tbody tr.inv-salto-prima { break-before: page; page-break-before: always; }
   /* 104.9 — fattura che supera il foglio di poco: il testo si stringe un poco (adattaFatturaAlFoglio), la polizza e il QR no. */
   body.fattura-stretta #fatture-print .inv > :not(#fatture-qrpage) { zoom: var(--fattura-stretta, 1); }
   /* Con la polizza in fondo lo spazio è poco: il piè di pagina le sta appena sopra. */
@@ -3854,6 +3862,20 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 /* 104.9 — con incassi gia' registrati il QR porta il residuo: la riga che lo dice, sopra il conto e l'importo */
 .qrapp-residuo { font-size: 17px; line-height: 1.45; background: var(--warn-bg); border: 2px solid var(--warn); border-radius: 8px; padding: 8px 12px; margin: 4px 0 10px; }
 .inv-qr-importo:empty { display: none; }
+/* 104.9b — la riga «Importo del QR» sta A DESTRA del riquadro pagamento (che è largo al massimo 400 px), non sotto:
+   non allunga la fattura, così una fattura corta con incassi resta su un foglio con il QR in fondo (prima: 1 → 2 fogli). */
+.inv-pay { position: relative; }
+/* 104.9b — l'avviso della stampa sta subito sotto «🖨 Stampa», su una riga sua della barra dei tasti */
+.form-actions .stampa-avviso-slot { flex-basis: 100%; width: 100%; }
+.stampa-avviso-slot:empty { display: none; }
+.inv-qr-importo { position: absolute; left: calc(100% + 5mm); top: 0; width: 62mm; padding: 6px 10px;
+  background: var(--beige); border-left: 3px solid var(--accent); font-size: 11px; line-height: 1.35; }
+.inv-qr-importo .inv-pay-row { display: block; padding: 0; }
+.inv-qr-importo .inv-pay-lbl { display: block; margin-bottom: 2px; }
+/* sullo schermo stretto (telefono) a destra non c'è posto: la riga torna sotto il riquadro, come nella 104.9 (la carta non cambia) */
+@media screen and (max-width: 760px) {
+  .inv-qr-importo { position: static; width: auto; margin-top: 8px; }
+}
 /* 104.9 — nel modulo della fattura: quando nasce il QR (riga piena, non suggerimento grigio) */
 .qr-quando:empty { display: none; }
 .qr-quando { font-size: 15px; line-height: 1.45; margin-top: 10px; padding: 8px 12px; border-radius: 8px; background: var(--info-bg, #e8f0fe); border: 1px solid var(--border); }

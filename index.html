@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="icone/icona-180.png?v=104.9" />
   <meta name="apple-mobile-web-app-title" content="Contabilità" />
   <!-- ?v= : forza il browser a riprendere CSS/JS aggiornati (niente versioni vecchie in cache) -->
-  <link rel="stylesheet" href="css/style.css?v=104.9" />
+  <link rel="stylesheet" href="css/style.css?v=104.9b" />
 </head>
 <body data-versione="104.9">
 
@@ -1275,6 +1275,10 @@
           <div class="form-group fid-applica-gruppo" style="margin-bottom:0">
             <button type="button" class="btn-primary" id="arch-applica" onclick="applicaDateFiltro('arch-da', 'arch-a', 'arch-date-esito', onFiltroArchivio, true)">✔️ Applica</button>
           </div>
+        </div>
+        <!-- 104.9b — la riga dell'esito subito sotto «✔️ Applica» (sul telefono era sotto importi, «Data di» e cantiere: non si vedeva) -->
+        <div id="arch-date-esito" class="fid-esito" role="status" aria-live="polite" style="margin-bottom:12px"></div>
+        <div class="form-row" style="margin-bottom:12px">
           <div class="form-group" style="flex:1; margin-bottom:0">
             <label for="arch-imp-da" class="form-label">Importo da (CHF)</label>
             <input type="text" inputmode="decimal" id="arch-imp-da" class="form-input num" placeholder="es. 1'200.50" oninput="onFiltroArchivio()" autocomplete="off" />
@@ -1297,7 +1301,6 @@
             </select>
           </div>
         </div>
-        <div id="arch-date-esito" class="fid-esito" role="status" aria-live="polite"></div>   <!-- 104.9 -->
         <div class="arch-tipi" role="group" aria-label="Tipi di documento">
           <label class="check-riga"><input type="checkbox" id="arch-tipo-vendita" checked onchange="onFiltroArchivio()" /><span>📃 Fatture di vendita</span></label>
           <label class="check-riga"><input type="checkbox" id="arch-tipo-nota" checked onchange="onFiltroArchivio()" /><span>↩️ Note di credito</span></label>
@@ -3660,8 +3663,8 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <!-- SheetJS (xlsx) — generazione Excel/CSV, da cdnjs -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="js/qrfattura.js?v=104.9"></script>
-<script src="js/app.js?v=104.9"></script>
+<script src="js/qrfattura.js?v=104.9b"></script>
+<script src="js/app.js?v=104.9b"></script>
 <!-- 104.1 (Umberto, 9.11.2026): mai versioni vecchie bloccate. aggiorna.js è lo stesso file in tutte le app (copia di quello dell'Hub): NON si modifica.
      A ogni versione: lo stesso numero in versione.json, qui (?v= e data-versione), in data-versione del body e in VERSIONE di app.js. -->
 <script src="aggiorna.js?v=104.9" data-versione="104.9"></script>

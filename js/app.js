@@ -5187,6 +5187,7 @@ function applicaPeriodoRapido() {
     a  = anno + '-12-31'
   }
   setVal('exp-da', da); setVal('exp-a', a)
+  if (typeof rinfrescaEsitoDateAltre === 'function') rinfrescaEsitoDateAltre('exp-da', 'exp-a', 'exp-date-esito')   // 104.9b
   aggiornaTutteLeAnteprime()
 }
 
@@ -5194,19 +5195,38 @@ function onPeriodoManuale() { setPeriodoModo('custom') }
 // 104.9 — «✔️ Applica» accanto alle date di Archivio, Situazione e Consegna al commercialista: rifà quello che fa la data
 // cambiata, e sotto il tasto dice le date usate (o che sono al contrario). Le date partono anche da sole, appena cambiano.
 var ultimeDateAltre = {}
+var rifaiDateAltre = {}   // 104.9b — cosa rifare per «↔️ Scambia le date» (la funzione passata dalla pagina)
 function applicaDateFiltro(idDa, idA, idEsito, rifai, daTasto) {
   var vDa = getVal(idDa), vA = getVal(idA)
   var chiave = vDa + '|' + vA
+  if (typeof rifai === 'function') rifaiDateAltre[idEsito] = rifai
   if (!daTasto && ultimeDateAltre[idEsito] === chiave) return   // «input» e «change» per la stessa data: una volta sola
   ultimeDateAltre[idEsito] = chiave
   if (typeof rifai === 'function') rifai()
+  html(idEsito, esitoDateAltreHtml(idDa, idA, idEsito))
+}
+function esitoDateAltreHtml(idDa, idA, idEsito) {
+  var vDa = getVal(idDa), vA = getVal(idA)
   if (vDa && vA && vDa > vA) {
-    html(idEsito, '<div class="avviso-tasto"><span aria-hidden="true">⚠️</span> <span>«Da» (' + esc(fmtDate(vDa)) + ') è dopo «A» (' + esc(fmtDate(vA)) +
-      '): nessun documento può stare in mezzo. Correggi una delle due date.</span></div>')
-    return
+    return '<div class="avviso-tasto"><span aria-hidden="true">⚠️</span> <span>«Da» (' + esc(fmtDate(vDa)) + ') è dopo «A» (' + esc(fmtDate(vA)) +
+      '): nessun documento può stare in mezzo.</span> <button type="button" class="btn-secondary" onclick="scambiaDateAltre(\'' + idDa + '\', \'' + idA + '\', \'' + idEsito + '\')">↔️ Scambia le date</button></div>'
   }
   var periodo = vDa && vA ? 'dal ' + fmtDate(vDa) + ' al ' + fmtDate(vA) : vDa ? 'dal ' + fmtDate(vDa) + ' in poi' : vA ? 'fino al ' + fmtDate(vA) : 'nessuna data'
-  html(idEsito, '<div class="fid-esito-ok"><span aria-hidden="true">✅</span> Date applicate: ' + esc(periodo) + '.</div>')
+  return '<div class="fid-esito-ok"><span aria-hidden="true">✅</span> Date applicate: ' + esc(periodo) + '.</div>'
+}
+// 104.9b — le date cambiate da un tasto (anno, trimestre, mese, «Azzera»): se la riga sotto «✔️ Applica» c'è, dice le date di adesso.
+function rinfrescaEsitoDateAltre(idDa, idA, idEsito) {
+  var es = el(idEsito)
+  if (!es || !es.innerHTML.trim()) return
+  ultimeDateAltre[idEsito] = getVal(idDa) + '|' + getVal(idA)
+  es.innerHTML = esitoDateAltreHtml(idDa, idA, idEsito)
+}
+
+// 104.9b — come «↔️ Scambia le date» delle barre degli elenchi, per Situazione, Archivio e Consegna al commercialista.
+function scambiaDateAltre(idDa, idA, idEsito) {
+  var vDa = getVal(idDa), vA = getVal(idA)
+  setVal(idDa, vA); setVal(idA, vDa)
+  applicaDateFiltro(idDa, idA, idEsito, rifaiDateAltre[idEsito], true)
 }
 
 // FASE 7 — quando cambia il periodo cambia anche il pacchetto: l'anteprima si
@@ -6211,6 +6231,7 @@ function azzeraArchivio() {
 
 function renderArchivio() {
   if (!archivioDocs) return
+  if (typeof rinfrescaEsitoDateAltre === 'function') rinfrescaEsitoDateAltre('arch-da', 'arch-a', 'arch-date-esito')   // 104.9b
   var trovati = filtraArchivio(archivioDocs, filtriArchivio())
   var chiusi = trovati.filter(function (d) { return d.chiuso }).length
   // 103 — le vendite dicono come sono chiuse; «chiusi» è il resto.
@@ -6466,6 +6487,7 @@ function impostaPeriodo(k, tipo, senzaDisegno) {
   if (k === 'fatture') setVal('fatture-filtro-anno', '')
   aggiornaBarraPeriodo(k)
   if (!senzaDisegno) onFiltroID(k)
+  else html('fid-' + k + '-esito', '')   // 104.9b — periodo messo senza ridisegnare: la riga vecchia non vale più
 }
 function aggiornaBarraPeriodo(k) { var b = el('periodo-' + k); if (b) b.innerHTML = tastiPeriodoHtml(k) }
 
@@ -6663,6 +6685,9 @@ function disegnaTotaliElenco(k, idRif, righe) {
   var sR = sommaRighe(righe), nR = 0
   Object.keys(sR).forEach(function (v) { nR += sR[v].n + sR[v].nc + sR[v].spese })
   conteggioElenco[k] = { n: nR, parola: nR === 1 ? parole(k).doc[0] : parole(k).doc[1] }
+  // 104.9b — elenco ridisegnato (dati riletti, movimento salvato…): se la riga sotto «✔️ Applica» c'è, dice i numeri di adesso
+  var es = el('fid-' + k + '-esito')
+  if (es && es.innerHTML.trim() && typeof esitoFiltroDateHtml === 'function' && typeof valoreCampoID === 'function') es.innerHTML = esitoFiltroDateHtml(k, valoreCampoID(k, 'da'), valoreCampoID(k, 'a'))
 }
 // Con il periodo di base (quest'anno) le fatture aperte degli anni prima non si vedono: si dice quante, con il tasto.
 function avvisoApertePrimaHtml(k, aperte) {
@@ -6735,15 +6760,27 @@ function corrispondeTesto(q, campi, importi) {
 // Con una data o con «✔️ Applica» la riga sotto il tasto dice cosa è successo: le date usate e quanti documenti ci sono.
 var ultimeDateFiltro = {}
 var conteggioElenco = {}   // k → { n, parola } dall'ultimo disegno dei totali
+// 104.9b — «Data di» è una tendina (più scelte) o un DIV (una sola, es. «Da classificare»): il DIV non ha .value
+// (getVal lo leggeva e si fermava con errore: il filtro di «Da classificare» non filtrava più). Come leggiFiltroID.
+function modoFiltroID(k) {
+  var m = el('fid-' + k + '-modo')
+  if (!m) return ''
+  return String(m.value || (m.dataset && m.dataset.valore) || '')
+}
+function valoreCampoID(k, x) { var e = el('fid-' + k + '-' + x); return e && typeof e.value === 'string' ? e.value.trim() : '' }
 function onFiltroID(k, da) {
-  var vDa = getVal('fid-' + k + '-da'), vA = getVal('fid-' + k + '-a')
-  var chiave = vDa + '|' + vA + '|' + getVal('fid-' + k + '-modo')
+  var vDa = valoreCampoID(k, 'da'), vA = valoreCampoID(k, 'a')
+  var chiave = vDa + '|' + vA + '|' + modoFiltroID(k)
   // «input» e «change» arrivano tutti e due per la stessa data: si disegna una volta sola.
   if (da === 'data' && ultimeDateFiltro[k] === chiave) return
   ultimeDateFiltro[k] = chiave
   var fn = window[FILTRI_ID[k].render]
   if (typeof fn === 'function') fn()
-  if ((da === 'data' || da === 'tasto') && typeof esitoFiltroDateHtml === 'function') html('fid-' + k + '-esito', esitoFiltroDateHtml(k, vDa, vA))
+  // La riga sotto «✔️ Applica»: dopo un cambio di data o il tasto si scrive; dopo ogni altro cambio (periodo, cerca, importi)
+  // si riscrive SOLO se c'era già, così dice sempre il filtro vero (104.9b: dopo «♾️ Tutto» restava quella vecchia).
+  if (typeof esitoFiltroDateHtml !== 'function') return
+  var es = el('fid-' + k + '-esito')
+  if (da === 'data' || da === 'tasto' || (es && es.innerHTML.trim())) html('fid-' + k + '-esito', esitoFiltroDateHtml(k, vDa, vA))
 }
 function esitoFiltroDateHtml(k, vDa, vA) {
   if (vDa && vA && vDa > vA) {
@@ -6756,7 +6793,7 @@ function esitoFiltroDateHtml(k, vDa, vA) {
   return '<div class="fid-esito-ok"><span aria-hidden="true">✅</span> Filtro applicato: ' + esc(periodo) + '.' + esc(quanti) + '</div>'
 }
 function scambiaDateFiltro(k) {
-  var vDa = getVal('fid-' + k + '-da'), vA = getVal('fid-' + k + '-a')
+  var vDa = valoreCampoID(k, 'da'), vA = valoreCampoID(k, 'a')
   setVal('fid-' + k + '-da', vA); setVal('fid-' + k + '-a', vDa)
   onFiltroID(k, 'tasto')
 }
@@ -10457,6 +10494,7 @@ async function viewFattura(id) {
   html('fatture-detail-banner', '')
   html('fatture-print', loadingRow('Caricamento fattura…'))
   html('fatture-detail-actions', '')
+  html('fatture-stampa-avviso', '')   // 104.9b
   html('fatture-mail', '')   // 104.4
   html('fatture-stato-vendita', '')   // 103
   html('fatture-conto-schermo', '')   // 104
@@ -11373,6 +11411,9 @@ function tastiTitolareDocumento(f) {
 function renderDetailActions(f) {
   var a = '<div class="form-actions" style="margin-top:0">'
   a += '<button class="btn-primary" onclick="printFattura()">🖨 Stampa</button>'
+  // 104.9b — subito dopo «🖨 Stampa», su una riga sua: l'avviso della stampa (es. residuo non più grande dello sconto: niente QR).
+  // Vuoto non occupa posto; sul telefono la barra dei tasti è lunga, e così l'avviso resta accanto al tasto premuto.
+  a += '<div class="no-print stampa-avviso-slot" id="fatture-stampa-avviso" role="status" aria-live="polite"></div>'
   // 61g — il sollecito si prepara da qui e dalla vista «Scadute». Compare solo
   // su una fattura emessa, scaduta e con qualcosa ancora da incassare: sulle
   // altre non significa niente.
@@ -11504,6 +11545,8 @@ async function preparaPagamentoPrimaDiStampare() {
   }
   if (fatto || polizzaDi(f.id) || typeof QRF === 'undefined') return true
   var st = await statoQrCompleto(f, righeDetailCorrenti)
+  // 104.9b — residuo non più grande dello sconto: si stampa senza QR, e accanto ai tasti il riquadro giallo con ✂️
+  if (st.residuoSconto) { html('fatture-stampa-avviso', avvisoResiduoScontoHtml(f, st.residuoSconto)); return true }
   if (!st.previsto || st.stampa) return true
   return window.confirm(fraseQrNonStampato(st) + '\n\nStampo la fattura SENZA QR?')
 }
@@ -18233,6 +18276,7 @@ function applicaPeriodoCruscotto() {
   var p = calcolaPeriodo(cruscottoModo, getVal('cru-anno'), getVal('cru-trimestre'), getVal('cru-mese'))
   setVal('cru-da', p.da)
   setVal('cru-a', p.a)
+  if (typeof rinfrescaEsitoDateAltre === 'function') rinfrescaEsitoDateAltre('cru-da', 'cru-a', 'cru-date-esito')   // 104.9b
   renderCruscotto()
 }
 
@@ -27427,6 +27471,14 @@ function statoQrFattura(f, righe) {
     st.motivo = 'Fattura già incassata per intero (' + fmtNum2(iq.totale) + ' ' + (f.valuta || 'CHF') + '): niente QR, non resta niente da pagare.'
     return st
   }
+  // 104.9b (Direttore, 8.12) — residuo non più grande dello sconto (es. incassati 280 su 300, sconto 30): se il cliente ha pagato in
+  // tempo non deve niente. Il QR non si fa (chiederebbe 20), la stampa esce senza QR e si dice di chiudere con lo sconto di cassa.
+  var scR = (typeof scontoPerResiduoQr === 'function') ? scontoPerResiduoQr(f, righe) : null
+  if (iq.parziale && scR != null && !(iq.residuo > scR + 0.005)) {
+    st.residuoSconto = { residuo: iq.residuo, sconto: scR }
+    st.motivo = fraseResiduoSconto(st.residuoSconto)
+    return st
+  }
   st.previsto = true
   st.parziale = iq.parziale
   if (iq.ignoto) st.rossi.push('Incassi: ' + iq.motivoIgnoto + '. Con il totale il cliente potrebbe pagare due volte: ricarica la pagina.')
@@ -27582,6 +27634,25 @@ function numeriFraseSconto(testo) {
 // La frase dello sconto della fattura (prima riga di solo testo che la dice, se no le note), con il suo testo.
 // 104.8 (Fable F1) — prima la frase PRONTA (righe di testo, poi note); se non c'è, il primo testo con uno sconto (per dire
 // che c'è e che non fa il secondo QR). .pronta = la frase pronta con le sue cifre, o null (testo libero).
+// 104.9b — lo sconto per pagamento rapido della fattura, per il confronto con il residuo: quello salvato, se no quello della frase
+// (anche scritta a mano, come per «✂️ Chiudi con lo sconto di cassa»). Solo fatture in CHF (lo sconto è in CHF). null = nessuno.
+function scontoPerResiduoQr(f, righe) {
+  if (!f || String(f.valuta || 'CHF').toUpperCase() !== 'CHF') return null
+  var campo = (typeof scontoCampoDi === 'function') ? scontoCampoDi(f) : null
+  if (campo && campo.importo > 0) return round2(campo.importo)
+  var x = frasePerQrSconto(f, righe)
+  return (x && x.sconto > 0) ? round2(x.sconto) : null
+}
+function fraseResiduoSconto(rs) {
+  var uguale = Math.round(rs.residuo * 100) === Math.round(rs.sconto * 100)
+  return 'Il residuo (CHF ' + fmtNumIt(rs.residuo) + ') è ' + (uguale ? 'uguale allo' : 'minore dello') + ' sconto (CHF ' + fmtNumIt(rs.sconto) +
+    '): se il cliente ha pagato in tempo, chiudi con «✂️ Chiudi con lo sconto di cassa». Il QR non si stampa.'
+}
+// Il riquadro giallo con la frase e il tasto ✂️ (nel riquadro del QR e accanto a «🖨 Stampa» dopo averlo premuto).
+function avvisoResiduoScontoHtml(f, rs) {
+  return '<div class="avviso-tasto avviso-residuo-sconto"><span aria-hidden="true">⚠️</span> <span>' + esc(fraseResiduoSconto(rs)) + '</span> ' +
+    '<button type="button" class="btn-primary" onclick="chiudiConScontoCassa(\'' + esc(f.id) + '\')">✂️ Chiudi con lo sconto di cassa</button></div>'
+}
 function frasePerQrSconto(f, righe) {
   var cand = []
   ;(righe || []).forEach(function (r) { if (r && r.tipo_riga === 'testo') cand.push(r.descrizione) })
@@ -27701,7 +27772,8 @@ async function disegnaBoxQrApp(f) {
   var pol = polizzaDi(f.id)
   var corpo
   if (!st.previsto) {
-    corpo = '<div class="qrapp-motivo">ℹ️ ' + esc(st.motivo) + '</div>'
+    corpo = st.residuoSconto ? avvisoResiduoScontoHtml(f, st.residuoSconto)   // 104.9b
+      : '<div class="qrapp-motivo">ℹ️ ' + esc(st.motivo) + '</div>'
   } else {
     var lista = st.controlli.map(function (c) {
       return '<li class="' + (c.ok ? 'qr-ok' : 'qr-ko') + '"><span aria-hidden="true">' + (c.ok ? '✅' : '❌') + '</span> <strong>' + c.n + '. ' + esc(c.nome) + (c.ok ? ' — a posto' : ' — NO') + ':</strong> ' + esc(c.testo) + '</li>'
@@ -28466,15 +28538,71 @@ function altezzaFatturaSulFoglioMm(conNota) {
     return null
   }
 }
+// ── 104.9b (controllo A3, 8.12.2026) — una fattura più lunga del foglio di oltre il 18 % va avanti sul foglio dopo.
+// Se dopo l'ultima riga delle voci non c'è posto per riepilogo IVA, totali, coordinate di pagamento e piè di pagina,
+// il browser mandava sul foglio dopo le sole coordinate (IBAN, banca, scadenza) e il piè di pagina: un foglio quasi vuoto.
+// Adesso in quel caso l'ultima riga va sul foglio dopo (salto di pagina prima di lei) e si porta dietro il resto:
+// IBAN e piè di pagina non stanno mai da soli. La misura è quella di altezzaFatturaSulFoglioMm (copia larga 180 mm).
+var MARGINE_CODA_MM = 6   // prudenza: la stampa non è identica alla misura a schermo
+function togliSaltoCoda() {
+  Array.prototype.forEach.call(document.querySelectorAll('#fatture-print .inv-salto-prima'), function (r) { r.classList.remove('inv-salto-prima') })
+}
+// Vero se ha messo il salto prima dell'ultima riga.
+function segnaSaltoCoda(conNota) {
+  togliSaltoCoda()
+  try {
+    var inv = document.querySelector('#fatture-print .inv')
+    if (!inv) return false
+    var righeVere = inv.querySelectorAll('.inv-table > tbody > tr')
+    if (righeVere.length < 2) return false
+    var mm = mmPerPixel()
+    var copia = inv.cloneNode(true)
+    var qr = copia.querySelector('#fatture-qrpage'); if (qr && qr.parentNode) qr.parentNode.removeChild(qr)
+    var fo = copia.querySelector('.inv-footer')
+    if (fo) { fo.style.marginTop = '0'; fo.style.paddingTop = '6mm' }
+    Array.prototype.forEach.call(copia.querySelectorAll('.inv-qrnota-pagina'), function (n) {
+      n.style.display = conNota ? 'block' : 'none'; n.style.marginTop = '10px'; n.style.fontSize = '11px'
+    })
+    var lg = copia.querySelector('.inv-logo'); if (lg) lg.style.height = '68px'
+    copia.style.cssText = 'position:absolute;left:-99999px;top:0;width:180mm;max-width:180mm;min-height:0;display:block;visibility:hidden'
+    document.body.appendChild(copia)
+    var y0 = copia.getBoundingClientRect().top
+    var tab = copia.querySelector('.inv-table')
+    var righe = copia.querySelectorAll('.inv-table > tbody > tr')
+    var th = copia.querySelector('.inv-table > thead')
+    var thH = th ? th.getBoundingClientRect().height * mm : 0
+    var pos = Array.prototype.map.call(righe, function (r) { var b = r.getBoundingClientRect(); return { su: (b.top - y0) * mm, giu: (b.bottom - y0) * mm } })
+    var fineTab = (tab.getBoundingClientRect().bottom - y0) * mm
+    var fine = copia.getBoundingClientRect().height * mm
+    document.body.removeChild(copia)
+    // Si riempiono i fogli riga per riga (sui fogli dopo il primo l'intestazione della tabella si ripete).
+    var inizio = 0, foglio = 0
+    pos.forEach(function (r) {
+      if ((r.giu - inizio) + (foglio ? thH : 0) > FOGLIO_FATTURA_MM) { inizio = r.su; foglio++ }
+    })
+    var ultima = pos[pos.length - 1]
+    var usato = (fineTab - inizio) + (foglio ? thH : 0)
+    var coda = fine - fineTab
+    if (usato + coda + MARGINE_CODA_MM <= FOGLIO_FATTURA_MM) return false   // il resto sta sotto l'ultima riga
+    if (ultima.su <= inizio + 0.5) return false                              // l'ultima riga è già la prima del suo foglio
+    righeVere[righeVere.length - 1].classList.add('inv-salto-prima')
+    return true
+  } catch (e) {
+    console.warn('Misura delle righe della fattura non riuscita:', e.message || e)
+    return false
+  }
+}
 // Torna lo zoom messo (1 = niente).
 function adattaFatturaAlFoglio(conNota) {
   document.body.classList.remove('fattura-stretta')
   var fp = el('fatture-print')
   if (!fp) return 1
   fp.style.removeProperty('--fattura-stretta')
+  if (typeof togliSaltoCoda === 'function') togliSaltoCoda()
   var h = altezzaFatturaSulFoglioMm(conNota)
   var utile = FOGLIO_FATTURA_MM - 5   // prudenza: la stampa non è identica alla misura a schermo
-  if (h == null || h <= utile || h > FOGLIO_FATTURA_MM * (1 + STRINGI_FATTURA_MAX)) return 1
+  if (h != null && h > FOGLIO_FATTURA_MM * (1 + STRINGI_FATTURA_MAX)) { if (typeof segnaSaltoCoda === 'function') segnaSaltoCoda(conNota); return 1 }   // 104.9b
+  if (h == null || h <= utile) return 1
   var z = Math.floor(utile / h * 1000) / 1000
   fp.style.setProperty('--fattura-stretta', String(z))
   document.body.classList.add('fattura-stretta')
