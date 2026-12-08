@@ -11532,8 +11532,24 @@ function renderDetailActions(f) {
 async function preparaPagamentoPrimaDiStampare() {
   var f = currentDetailFattura
   if (!f) return true
+  html('fatture-stampa-avviso', '')   // 104.9c — l'avviso della stampa di prima non vale più
+  // 104.9c (Direttore, 8.12.2026, controllo della 104.9b) — residuo non più grande dello sconto: non si stampa il QR dell'app
+  // e NEMMENO la polizza della banca allegata (porta l'importo scritto nel portale: il cliente pagherebbe di nuovo).
+  var stRS = null
+  try { if (typeof caricaPerResiduo === 'function') await caricaPerResiduo() } catch (_) { /* il residuo resta quello letto */ }
+  try { stRS = await statoQrCompleto(f, righeDetailCorrenti) } catch (eRS) { console.warn('Stato del QR prima della stampa:', eRS.message || eRS) }
+  if (stRS && stRS.residuoSconto) {
+    var postoRS = el('fatture-qrpage'); if (postoRS) postoRS.innerHTML = ''
+    var postoRS2 = el('fatture-qrpage2'); if (postoRS2) postoRS2.innerHTML = ''
+    if (typeof azzeraPaginaFattura === 'function') azzeraPaginaFattura()
+    if (typeof adattaFatturaAlFoglio === 'function') adattaFatturaAlFoglio(false)
+    html('fatture-stampa-avviso', avvisoResiduoScontoHtml(f, stRS.residuoSconto))
+    return true
+  }
   var fatto = false
   try { fatto = await preparaPolizzaPerStampa(f.id) } catch (e) { console.warn('Sezione pagamento in stampa:', e.message || e) }
+  // 104.9c — con la polizza della banca allegata e incassi già registrati: sotto «🖨 Stampa», sempre, l'importo da controllare
+  if (polizzaDi(f.id) && typeof avvisoPolizzaIncassiHtml === 'function') html('fatture-stampa-avviso', avvisoPolizzaIncassiHtml(f))
   if (!fatto && typeof adattaFatturaAlFoglio === 'function') adattaFatturaAlFoglio(false)   // 104.9 — senza QR né polizza: niente foglio col solo piè di pagina
   // 104.8 C — il primo QR c'è, ma la frase dello sconto chiede un secondo QR che non si può fare: si dice, e si chiede.
   if (fatto && !polizzaDi(f.id) && typeof QRF !== 'undefined') {
@@ -11545,8 +11561,6 @@ async function preparaPagamentoPrimaDiStampare() {
   }
   if (fatto || polizzaDi(f.id) || typeof QRF === 'undefined') return true
   var st = await statoQrCompleto(f, righeDetailCorrenti)
-  // 104.9b — residuo non più grande dello sconto: si stampa senza QR, e accanto ai tasti il riquadro giallo con ✂️
-  if (st.residuoSconto) { html('fatture-stampa-avviso', avvisoResiduoScontoHtml(f, st.residuoSconto)); return true }
   if (!st.previsto || st.stampa) return true
   return window.confirm(fraseQrNonStampato(st) + '\n\nStampo la fattura SENZA QR?')
 }
@@ -27475,7 +27489,7 @@ function statoQrFattura(f, righe) {
   // tempo non deve niente. Il QR non si fa (chiederebbe 20), la stampa esce senza QR e si dice di chiudere con lo sconto di cassa.
   var scR = (typeof scontoPerResiduoQr === 'function') ? scontoPerResiduoQr(f, righe) : null
   if (iq.parziale && scR != null && !(iq.residuo > scR + 0.005)) {
-    st.residuoSconto = { residuo: iq.residuo, sconto: scR }
+    st.residuoSconto = { residuo: iq.residuo, sconto: scR, polizza: !!(typeof polizzaDi === 'function' && polizzaDi(f.id)) }   // 104.9c: anche la polizza
     st.motivo = fraseResiduoSconto(st.residuoSconto)
     return st
   }
@@ -27646,7 +27660,20 @@ function scontoPerResiduoQr(f, righe) {
 function fraseResiduoSconto(rs) {
   var uguale = Math.round(rs.residuo * 100) === Math.round(rs.sconto * 100)
   return 'Il residuo (CHF ' + fmtNumIt(rs.residuo) + ') è ' + (uguale ? 'uguale allo' : 'minore dello') + ' sconto (CHF ' + fmtNumIt(rs.sconto) +
-    '): se il cliente ha pagato in tempo, chiudi con «✂️ Chiudi con lo sconto di cassa». Il QR non si stampa.'
+    '): se il cliente ha pagato in tempo, chiudi con «✂️ Chiudi con lo sconto di cassa». ' +
+    (rs.polizza ? 'Il QR e la polizza allegata non si stampano.' : 'Il QR non si stampa.')   // 104.9c
+}
+// 104.9c — polizza della banca allegata e incassi già registrati (o fattura già pagata): la polizza porta l'importo scritto nel
+// portale della banca, che l'app non può cambiare. Vuoto se non ci sono incassi.
+function avvisoPolizzaIncassiHtml(f) {
+  if (!f || typeof importoQrDi !== 'function') return ''
+  var iq = importoQrDi(f), v = String(f.valuta || 'CHF').toUpperCase(), testo = ''
+  if (iq.ignoto) testo = 'È allegata la «🏦 Polizza QR della banca», ma gli incassi non si sono letti: non so quanto resta da pagare. Controlla l’importo sulla polizza prima di spedire (ricarica la pagina).'
+  else if (iq.pagata) testo = 'È allegata la «🏦 Polizza QR della banca», ma la fattura è già incassata per intero: la polizza chiede ancora l’importo scritto nel portale della banca. Non spedirla al cliente.'
+  else if (iq.parziale) testo = 'È allegata la «🏦 Polizza QR della banca»: si stampa con l’importo scritto nel portale della banca, che l’app non può cambiare. ' +
+    'Controlla l’importo sulla polizza: deve essere il residuo ' + v + ' ' + fmtNumIt(iq.residuo) + ', non il totale ' + v + ' ' + fmtNumIt(iq.totale) + '. Se è un altro, rifai la polizza nel portale della banca prima di spedire.'
+  if (!testo) return ''
+  return '<div class="avviso-tasto avviso-polizza-incassi"><span aria-hidden="true">⚠️</span> <span>' + esc(testo) + '</span></div>'
 }
 // Il riquadro giallo con la frase e il tasto ✂️ (nel riquadro del QR e accanto a «🖨 Stampa» dopo averlo premuto).
 function avvisoResiduoScontoHtml(f, rs) {
@@ -27773,7 +27800,7 @@ async function disegnaBoxQrApp(f) {
   var corpo
   if (!st.previsto) {
     corpo = st.residuoSconto ? avvisoResiduoScontoHtml(f, st.residuoSconto)   // 104.9b
-      : '<div class="qrapp-motivo">ℹ️ ' + esc(st.motivo) + '</div>'
+      : '<div class="qrapp-motivo">ℹ️ ' + esc(st.motivo) + '</div>' + (pol && typeof avvisoPolizzaIncassiHtml === 'function' ? avvisoPolizzaIncassiHtml(f) : '')   // 104.9c
   } else {
     var lista = st.controlli.map(function (c) {
       return '<li class="' + (c.ok ? 'qr-ok' : 'qr-ko') + '"><span aria-hidden="true">' + (c.ok ? '✅' : '❌') + '</span> <strong>' + c.n + '. ' + esc(c.nome) + (c.ok ? ' — a posto' : ' — NO') + ':</strong> ' + esc(c.testo) + '</li>'

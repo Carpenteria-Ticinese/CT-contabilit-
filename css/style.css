@@ -620,6 +620,10 @@ tr.riga-orig-ai > td:first-child { box-shadow: inset 4px 0 0 #7c3aed; }
 .fid-campo.fid-modo { flex: 1.6 1 200px; }
 .fid-campo .form-label { margin-bottom: 4px; }
 .fid-fisso { padding: 8px 0; font-size: 13px; color: var(--text3); }
+/* 104.9c (controllo della 104.9b) — «Data di» con una sola scelta («Da classificare»): a 1366 px si vedeva l'etichetta e sotto una
+   parola grigia, come un campo mancante. Adesso è un campo come gli altri, solo da leggere (grigio chiaro, con il bordo). */
+.fid-campo .fid-fisso { padding: 8px 12px; font-size: 14px; color: var(--text); background: var(--surface2, #f1f3f5);
+  border: 1px solid var(--border); border-radius: 6px; line-height: 1.5; }
 .fid-msg { font-size: 12.5px; color: var(--err); margin-top: 4px; }
 .fid-msg:empty { display: none; }
 /* 104.9 — «✔️ Applica» accanto alle date e la riga che dice cosa ha fatto il filtro (Umberto, 8.12) */
