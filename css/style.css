@@ -622,6 +622,14 @@ tr.riga-orig-ai > td:first-child { box-shadow: inset 4px 0 0 #7c3aed; }
 .fid-fisso { padding: 8px 0; font-size: 13px; color: var(--text3); }
 .fid-msg { font-size: 12.5px; color: var(--err); margin-top: 4px; }
 .fid-msg:empty { display: none; }
+/* 104.9 — «✔️ Applica» accanto alle date e la riga che dice cosa ha fatto il filtro (Umberto, 8.12) */
+.fid-campo.fid-applica { flex: 0 0 auto; }
+.fid-applica-gruppo { flex: 0 0 auto; display: flex; align-items: flex-end; }
+.fid-esito:empty { display: none; }
+.fid-esito { margin-top: 6px; }
+.fid-esito-ok { font-size: 15px; padding: 6px 10px; border-radius: 6px; background: var(--ok-bg, #e8f5e9); border: 1px solid var(--ok, #2e7d32); }
+.avviso-tasto { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 15px; line-height: 1.45; padding: 8px 12px; border-radius: 8px;
+  background: var(--warn-bg); border: 2px solid var(--warn); margin-top: 6px; }
 
 /* 84 — lo stralcio come perdita, nella scheda e nell'anteprima dell'export. */
 .stralcio-box { border-left: 4px solid #b45309; }
@@ -1758,6 +1766,14 @@ tr.riga-trovata { outline: 3px solid var(--primary); outline-offset: -3px; }
     display: flex; flex-direction: column; min-height: 265mm;
   }
   #fatture-print .inv-footer { margin-top: auto; padding-top: 6mm; background: #fff; }
+  /* 104.9 (Umberto, 8.12: Ticozzi 2026-11-013 «fattura, poi una pagina bianca, poi la polizza») — una fattura alta
+     255–285 mm riempie il primo foglio e il piè di pagina (con la riga «… è nella pagina seguente») finiva DA SOLO sul
+     foglio dopo: un foglio che sembra bianco, poi la polizza o il QR. Il piè di pagina non resta mai da solo: si porta
+     dietro il blocco delle coordinate di pagamento, che non si spezza. Vale per ogni fattura (con o senza QR). */
+  #fatture-print .inv-footer { break-before: avoid; page-break-before: avoid; }
+  #fatture-print .inv-pay { break-inside: avoid; page-break-inside: avoid; }
+  /* 104.9 — fattura che supera il foglio di poco: il testo si stringe un poco (adattaFatturaAlFoglio), la polizza e il QR no. */
+  body.fattura-stretta #fatture-print .inv > :not(#fatture-qrpage) { zoom: var(--fattura-stretta, 1); }
   /* Con la polizza in fondo lo spazio è poco: il piè di pagina le sta appena sopra. */
   body.polizza-in-fondo #fatture-print .inv-footer { padding-top: 2mm; }
 
@@ -1947,6 +1963,9 @@ tr.riga-trovata { outline: 3px solid var(--primary); outline-offset: -3px; }
   .grid-3, .grid-2 { grid-template-columns: 1fr; }
   .form-row { flex-direction: column; gap: 0; }
   .mov-desc { max-width: 180px; }
+  /* 104.9 — al telefono i tasti sotto ogni movimento («Classifica», «Modifica», «Elimina») vanno a capo: su una riga sola
+     allargavano la colonna e «Spese della ditta» scorreva di lato (anche nella 104.8). */
+  .recent-item .row-actions { flex-wrap: wrap; white-space: normal; }
   .page-header { flex-wrap: wrap; gap: 12px; }
   .page-title { font-size: 18px; }
 
@@ -3832,6 +3851,12 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 .qrapp-conto { font-size: 18px; margin: 4px 0 10px; }
 .qrapp-cifre { font-size: 26px; font-weight: 800; letter-spacing: .04em; margin-left: 8px; }
 .qrapp-importo { font-size: 22px; font-weight: 800; margin-top: 4px; }
+/* 104.9 — con incassi gia' registrati il QR porta il residuo: la riga che lo dice, sopra il conto e l'importo */
+.qrapp-residuo { font-size: 17px; line-height: 1.45; background: var(--warn-bg); border: 2px solid var(--warn); border-radius: 8px; padding: 8px 12px; margin: 4px 0 10px; }
+.inv-qr-importo:empty { display: none; }
+/* 104.9 — nel modulo della fattura: quando nasce il QR (riga piena, non suggerimento grigio) */
+.qr-quando:empty { display: none; }
+.qr-quando { font-size: 15px; line-height: 1.45; margin-top: 10px; padding: 8px 12px; border-radius: 8px; background: var(--info-bg, #e8f0fe); border: 1px solid var(--border); }
 .qrapp-controlli { list-style: none; padding: 0; margin: 6px 0 10px; font-size: 15px; line-height: 1.5; }
 .qrapp-controlli li { padding: 4px 0; }
 .qrapp-controlli li.qr-ko { color: var(--err); }
@@ -3851,6 +3876,14 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 
 /* 104.8 — il cambio (EUR/USD) nei moduli: la riga sotto i due campi. Icona e parole, mai solo il colore. */
 .cambio-avviso:empty { display: none; }
+/* 104.9 (Umberto, 8.12: i campi del cambio non comparivano) — i due campi seguono il valore SCELTO nella tendina «Valuta»,
+   anche se il JavaScript non ha visto l'evento: EUR o USD = si vedono, CHF = no. Vince sullo style messo dal JS. */
+#form-inserimento:has(#f-valuta option[value="EUR"]:checked, #f-valuta option[value="USD"]:checked) #f-cambio-riga,
+#fatture-edit-view:has(#f-fat-valuta option[value="EUR"]:checked, #f-fat-valuta option[value="USD"]:checked) #f-fat-cambio-riga,
+#acquisti-edit-view:has(#a-valuta option[value="EUR"]:checked, #a-valuta option[value="USD"]:checked) #a-cambio-riga { display: flex !important; }
+#form-inserimento:has(#f-valuta option[value="CHF"]:checked) #f-cambio-riga,
+#fatture-edit-view:has(#f-fat-valuta option[value="CHF"]:checked) #f-fat-cambio-riga,
+#acquisti-edit-view:has(#a-valuta option[value="CHF"]:checked) #a-cambio-riga { display: none !important; }
 .cambio-avviso { margin: -4px 0 12px; }
 .cambio-nota { font-size: 15px; line-height: 1.45; padding: 6px 10px; border-radius: 6px; margin-top: 4px; }
 .cambio-nota.ok     { background: var(--ok-bg, #e8f5e9); border: 1px solid var(--ok, #2e7d32); }
@@ -3913,3 +3946,5 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 .sconto-frase-campi .form-group { flex: 1 1 180px; margin-bottom: 0; }
 .sconto-frase-anteprima { margin: 12px 0; font-size: 16px; line-height: 1.5; }
 .sconto-frase-anteprima .frase { background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; }
+/* 104.9 — «Data da», «Data a» e «✔️ Applica» insieme: il tasto sta accanto alle date (al telefono va sotto) */
+.fid-date-gruppo { flex: 3 1 380px; display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
