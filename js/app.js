@@ -27801,12 +27801,13 @@ function frasePerQrSconto(f, righe) {
   var cand = []
   ;(righe || []).forEach(function (r) { if (r && r.tipo_riga === 'testo') cand.push(r.descrizione) })
   if (f && f.note) cand.push(f.note)
-  var trovato = null
+  var trovato = null, prontaSb = null
   cand.forEach(function (testo) {
     if (trovato && trovato.pronta) return
     var s = scontoDaTesto(testo)
     if (!s) return
     var pr = fraseProntaDaTesto(testo)
+    if (!pr && !prontaSb) prontaSb = fraseProntaSbagliata(testo)   // 104.9e9 (riserva del controllore)
     var fi = pr ? null : testoFissoDaTesto(testo)   // 104.9e2 — il testo fisso di Umberto: dopo la frase pronta, prima di un testo a mano
     if (pr) trovato = { giorni: pr.giorni, sconto: pr.sconto, testo: testo, pronta: pr }
     else if (fi && !(trovato && trovato.fisso)) trovato = { giorni: fi.giorni, sconto: fi.sconto, testo: testo, pronta: null, fisso: fi }
@@ -27833,6 +27834,8 @@ function frasePerQrSconto(f, righe) {
   if (trovato && trovato.fisso && !trovato.pronta && totF != null && scontoFissoTroppo(trovato.fisso.sconto, totF)) {
     trovato.troppo = { sconto: trovato.fisso.sconto, totale: safeNum(totF) }; trovato.fisso = null
   }
+  // 104.9e9 (riserva del controllore) — frase pronta con la somma che non torna: la riga gialla dice questo, non «a mano».
+  if (trovato && prontaSb && !trovato.pronta && !trovato.fisso && !trovato.spezzato && !trovato.conflitto && !trovato.troppo) trovato.prontaSbagliata = prontaSb
   return trovato
 }
 function statoQrSconto(f, righe, st) {
@@ -27854,6 +27857,7 @@ function statoQrSconto(f, righe, st) {
   // 104.9e3 (A1) — incasso dopo il termine dello sconto: niente secondo QR, il primo porta il residuo (statoQrFattura lo dice).
   if (st.scontoTardi) return { previsto: false, rossi: [], tardi: st.scontoTardi }
   if (!campo && !x.pronta && x.fisso) return { previsto: false, rossi: [], fisso: true, sconto: x.sconto, giorni: x.giorni }
+  if (!campo && !x.pronta && x.prontaSbagliata) return { previsto: false, rossi: [], prontaSbagliata: x.prontaSbagliata }   // 104.9e9
   if (!campo && !x.pronta) return { previsto: false, rossi: [], libero: true, testoLibero: x.testo }
   var tot = round2(safeNum(f.totale) || 0)
   var gQ2 = campo ? campo.giorni : x.giorni
@@ -28043,6 +28047,9 @@ function boxQrScontoHtml(f, q2) {
   if (q2 && q2.fisso) {   // 104.9e2
     return '<div class="qrapp-sconto-no">✂️ Secondo QR (importo scontato): nessuno. Nella fattura c\'è il testo fisso dello sconto (CHF ' + esc(fmtNumIt(q2.sconto)) +
       ' entro ' + esc(String(q2.giorni)) + ' giorni): vale come sconto di cassa, ma il secondo QR si fa solo con lo sconto salvato (scheda «✂️ Sconto per pagamento rapido», nella modifica della fattura).</div>'
+  }
+  if (q2 && q2.prontaSbagliata) {   // 104.9e9 (riserva del controllore) — la frase pronta c'è, ma la somma non torna
+    return '<div class="qrapp-sconto-no">✂️ Secondo QR (importo scontato): nessuno. ' + esc(fraseProntaSbagliataTesto(q2.prontaSbagliata)) + '</div>'
   }
   if (q2 && q2.libero) {   // 104.8 (Fable F1)
     return '<div class="qrapp-sconto-no">✂️ Secondo QR (importo scontato): nessuno. Nella fattura c\'è uno sconto scritto a mano, non la frase pronta: ' +
@@ -30582,6 +30589,24 @@ function scontoDaTesto(testo) {
 // questo termine è dovuto il saldo intero di CHF Z.», con X + Y = Z al centesimo. Torna { giorni, sconto, scontato, saldo } o null.
 // Solo questa frase (o lo sconto salvato nelle colonne) fa il secondo QR e lo sconto salvato: un testo libero con «sconto … CHF»
 // e «entro N giorni» no («sconto di CHF 500 sul legname. Pagabile entro 30 giorni» faceva un secondo QR da 9'000).
+// 104.9e9 (riserva del controllore) — la frase pronta c'è («… sconto di CHF X: l'importo da pagare è quindi di CHF Y … saldo intero
+// di CHF Z»), ma non torna (X + Y ≠ Z) o manca una cifra: torna le cifre lette (o null dove mancano), per dire il motivo vero.
+function fraseProntaSbagliata(testo) {
+  var t = String(testo || '').replace(/\s+/g, ' ')
+  if (!/In caso di pagamento entro \d{1,3} giorni dalla data di emissione della fattura,? è previsto uno sconto di CHF /i.test(t)) return null
+  if (!/importo da pagare è quindi di/i.test(t) || fraseProntaDaTesto(testo)) return null
+  var s = scontoDaTesto(t.slice(t.search(/In caso di pagamento entro/i)))
+  var mS = t.match(/importo da pagare è quindi di CHF ?([0-9][0-9'’ .,]*[0-9])/i), mT = t.match(/saldo intero di CHF ?([0-9][0-9'’ .,]*[0-9])/i)
+  return { sconto: s && s.importo > 0 ? s.importo : null, scontato: mS ? importoDaTestoCHF(mS[1]) : null, saldo: mT ? importoDaTestoCHF(mT[1]) : null }
+}
+function fraseProntaSbagliataTesto(ps) {
+  if (ps.sconto != null && ps.scontato != null && ps.saldo != null) {
+    return 'La frase pronta dello sconto non torna: sconto CHF ' + fmtNumIt(ps.sconto) + ' + importo da pagare CHF ' + fmtNumIt(ps.scontato) +
+      ' non fa il saldo intero CHF ' + fmtNumIt(ps.saldo) + '. Correggi il testo. Finché non è corretto, per l\'app non è uno sconto di cassa.'
+  }
+  return 'Nella frase pronta dello sconto manca una cifra (lo sconto, l\'importo da pagare o il saldo intero): correggi il testo. ' +
+    'Finché non è corretto, per l\'app non è uno sconto di cassa.'
+}
 function fraseProntaDaTesto(testo) {
   var t = String(testo || '').replace(/\s+/g, ' ')
   if (!/In caso di pagamento entro \d{1,3} giorni dalla data di emissione della fattura,? è previsto uno sconto di CHF /i.test(t)) return null
@@ -30636,7 +30661,8 @@ var RE_FORMATO = null
 try { RE_FORMATO = new RegExp('[\\p{Cf}\\p{Mn}\\p{Me}\\p{Co}\\p{Cn}\\p{Cc}\\p{Cs}]', 'u') } catch (_) { RE_FORMATO = null }
 var RIEMPITIVI = [0x3164, 0x115f, 0x1160, 0xffa0]
 // 104.9e8 — nella frase fissa diventano uno spazio normale solo: spazio, tab, U+00A0, U+202F (gli spazi ammessi nelle migliaia).
-var RE_SPAZI_OK = new RegExp('[ \t' + String.fromCharCode(0xa0, 0x202f) + ']+', 'g')
+// 104.9e9 — uno per uno (senza «+»): due spazi di fila restano due. Prima diventavano uno, e «1  000.00» si leggeva 1'000.
+var RE_SPAZI_OK = new RegExp('[\t' + String.fromCharCode(0xa0, 0x202f) + ']', 'g')
 function carattereInvisibile(ch) {
   if (!ch || ch === '\n') return false
   var c = ch.charCodeAt(0)
@@ -30659,7 +30685,7 @@ function aCapoVicinoImporto(dopo) {   // `dopo` = il testo subito dopo «sconto 
   var cifre = dopo.slice(d1).match(/^\d+(?:[ '’]\d+)*(?:[.,](?:\d{2}(?!\d)|[-–]+))?/)[0]
   var finito = /[.,](?:\d{2}|[-–]+)$/.test(cifre)   // con i decimali: l'importo è finito
   var resto = dopo.slice(d1 + cifre.length)
-  var a = resto.match(/^ ?([.,'’]?) ?\n\s*/)   // 104.9e7 (R7) — anche uno spazio PRIMA dell'apostrofo: «CHF 1 '» ↵ «000.00»
+  var a = resto.match(/^ *([.,'’]?) *\n\s*/)   // 104.9e9: « *», gli spazi di fila non diventano più uno solo (RE_SPAZI_OK). 104.9e7 (R7) — anche uno spazio PRIMA dell'apostrofo: «CHF 1 '» ↵ «000.00»
   if (!a) return false   // nessun a capo subito dopo le cifre
   if (/['’]/.test(a[1])) return true   // «1'» ↵ «000»: l'importo continua
   var poi = resto.slice(a[0].length)
@@ -30671,56 +30697,99 @@ function aCapoVicinoImporto(dopo) {   // `dopo` = il testo subito dopo «sconto 
   if (!conMoneta && /^(?:CHF|fr\.?|franchi)(?![a-z])/i.test(poi)) return true   // «30» ↵ «CHF»
   return false
 }
-// 104.9e7 (Direttore, punto 2) e 104.9e8 (Direttore: LISTA BIANCA, niente più liste di caratteri vietati) — l'importo della frase
-// fissa, dalla prima cifra dopo «sconto di» alla fine, compresi i caratteri attaccati all'ultima cifra fino alla moneta, al punto,
-// all'a capo o allo spazio normale, può avere SOLO: cifre; un separatore delle migliaia (spazio normale — U+00A0 e U+202F sono già
-// diventati spazio —, ' o ’) con gruppi di esattamente 3 cifre dopo un primo gruppo di 1–3; i decimali «.00», «,00» o «.–».
-// Ogni altro carattere attaccato a una cifra o fra due cifre = importo non chiaro. Un carattere invisibile in QUALSIASI punto fra
-// «sconto di» e la fine dell'importo = non chiaro. Torna null (chiaro o non è il caso), 'cifra' (uno spazio o un invisibile fra
-// due cifre: la frase lo dice) o 'segno' (un altro carattere vicino alle cifre). `dopo` come sopra.
-function importoNonChiaro(dopo) {
-  var d1 = dopo.search(/\d/)
-  if (d1 < 0) return null
-  var prima = dopo.slice(0, d1)
-  if (!/^[^\dA-Za-z]*(?:(?:CHF|fr\.?|franchi)[^\dA-Za-z]*)?$/i.test(prima)) return null   // dopo «sconto di» non c'è subito un importo
-  if (haInvisibili(prima)) return 'segno'
-  var resto = dopo.slice(d1)
-  var m = resto.match(/^(?:\d{1,3}(?:[ '’]\d{3}(?!\d))+|\d+)(?:[.,]\d{2}(?!\d)|[.,][-–]+)?/)[0]
-  var finito = /[.,](?:\d{2}|[-–]+)$/.test(m)
+// 104.9e9 (Direttore: «basta toppe una per una») — la lettura dell'importo della frase fissa è una REGOLA A TOKEN, in 3 parti.
+// (Sostituisce le regole e7/e8 su cifre e segni; restano uguali le regole dell'a capo (e6), degli invisibili (e8) e del 10 % (e6).)
+// Prima dell'importo (fra «sconto di», la moneta e la prima cifra): solo spazi; un carattere invisibile, una cifra non ASCII o un
+// separatore = non chiaro.
+// A) L'importo è uno solo, stretto: cifre ASCII, separatori delle migliaia (spazio — U+00A0 e U+202F sono già diventati spazio —,
+//    ' o ’) con gruppi di esattamente 3 cifre dopo un primo gruppo di 1–3; poi, se ci sono, i decimali .00 ,00 .– .- .—.
+// B) SUBITO dopo l'importo, senza spazio, solo: moneta (CHF, Fr., franchi, EUR, €) e punteggiatura di chiusura ) ] » " ” ’ . , : ; ! …
+//    in qualsiasi ordine, poi spazio, a capo o fine del testo. Qualsiasi altro carattere attaccato = non chiaro.
+// C) Senza decimali l'importo può continuare: se il pezzo dopo lo spazio comincia con una cifra (di qualsiasi scrittura) o con un
+//    separatore (' ’ , . - – —), o contiene una cifra, o comincia con un carattere invisibile = non chiaro. Con i decimali è finito.
+// Torna { valore } (in CHF o, con EUR/€ dopo, { valore, valuta: 'EUR' }), { perche: 'cifra' | 'segno' } (non chiaro) o null
+// (dopo «sconto di» non c'è un importo: non è il testo fisso). `dopo` = il testo subito dopo «sconto di», a capo = \n.
+var RE_ND = null
+try { RE_ND = new RegExp('\\p{Nd}', 'u') } catch (_) { RE_ND = null }
+function cifraQualsiasi(ch) {
+  if (!ch) return false
+  if (ch >= '0' && ch <= '9') return true
+  if (RE_ND) return RE_ND.test(ch)
+  var c = ch.charCodeAt(0)
+  return (c >= 0x660 && c <= 0x669) || (c >= 0x6f0 && c <= 0x6f9) || (c >= 0x966 && c <= 0x96f) || (c >= 0x9e6 && c <= 0x9ef) || (c >= 0xff10 && c <= 0xff19)
+}
+// sul testo intero (con 'u' vale anche per le cifre fuori dal piano base, es. U+1D7CE): carattere per carattere non le vedeva
+function haCifraQualsiasi(s) {
+  if (RE_ND) return RE_ND.test(s)
+  for (var i = 0; i < s.length; i++) { var c = s.charCodeAt(i); if (cifraQualsiasi(s.charAt(i)) || (c >= 0xd800 && c <= 0xdfff)) return true }
+  return false
+}
+var SEPARATORI_TOKEN = '\'’,.-–—'
+function letturaImportoFisso(dopo) {
+  var pre = dopo.match(/^ *(?:(?:CHF|franchi|fr\.?)(?![a-z]) *)?/i)[0]
+  var c = dopo.charAt(pre.length)
+  if (!(c >= '0' && c <= '9')) {
+    if (!c || c === '\n') return null
+    if (carattereInvisibile(c) || cifraQualsiasi(c) || SEPARATORI_TOKEN.indexOf(c) >= 0) return { perche: 'segno' }
+    return null
+  }
+  var resto = dopo.slice(pre.length)
+  // un solo TIPO di separatore delle migliaia (\1): «1 000'000» si ferma a «1 000», e il resto lo giudica la parte C
+  var m = resto.match(/^(?:\d{1,3}([ '’])\d{3}(?!\d)(?:\1\d{3}(?!\d))*|\d+)(?:[.,]\d{2}(?!\d)|\.[-–—])?/)[0]   // decimali solo .00 ,00 .– .- .—
+  var finito = /[.,]/.test(m)
+  var dec = m.match(/[.,](\d{2})$/)
+  var valore = Number(m.replace(/[.,].*$/, '').replace(/[ '’]/g, '')) + (dec ? Number(dec[1]) / 100 : 0)
   var dopoNum = resto.slice(m.length)
-  var att = dopoNum.match(/^[^ \nA-Za-z]*/)[0]   // attaccato all'importo, fino a uno spazio normale, un a capo o una lettera
-  if (att) {
-    var finoCifra = att.match(/^[^\d]*/)[0]
-    if (finoCifra.length < att.length) {   // dopo c'è un'altra cifra: qualcosa fra due cifre
-      return /^\s*$/.test(togliInvisibili(finoCifra)) ? 'cifra' : 'segno'
-    }
-    if (att !== '.' && att !== ',') return 'segno'   // solo il punto o la virgola di fine frase
+  var suf = dopoNum.match(/^(?:CHF|EUR|€|franchi|fr\.?|[)\]»"”’.,:;!…])*/i)[0]
+  var dopoSuf = dopoNum.slice(suf.length)
+  var c2 = dopoSuf.charAt(0)
+  if (c2 && c2 !== ' ' && c2 !== '\n') {   // B: qualcosa di non ammesso attaccato all'importo
+    var j = 0
+    while (j < dopoNum.length && dopoNum.charAt(j) !== '\n' && (carattereInvisibile(dopoNum.charAt(j)) || /\s/.test(dopoNum.charAt(j)))) j++
+    return { perche: (j > 0 && /[0-9]/.test(dopoNum.charAt(j))) ? 'cifra' : 'segno' }   // «1» + invisibile o spazio strano + «000»
   }
-  var poi = dopoNum.slice(att.length)
-  if (!finito && !att && poi.charAt(0) === ' ') {   // «CHF 1 00.00», «30 0 CHF», «CHF 1 '000.00»: uno spazio e poi altre cifre
-    var t2 = poi.slice(1).match(/^[^ \n]*/)[0]
-    if (/^[^A-Za-z]*\d/.test(t2)) return 'cifra'
+  if (!finito && (c2 === ' ' || c2 === '\n')) {   // C (anche dopo un a capo: il pezzo dopo si guarda lo stesso)
+    var tok = dopoSuf.replace(/^[ \n]+/, '').match(/^[^ \n]*/)[0]
+    var t0 = tok.charAt(0), c0 = tok.charCodeAt(0)
+    if (c0 >= 0xd800 && c0 <= 0xdbff) t0 = tok.slice(0, 2)   // carattere fuori dal piano base: intero
+    if (tok && (cifraQualsiasi(t0) || SEPARATORI_TOKEN.indexOf(t0) >= 0)) return { perche: 'cifra' }
+    if (tok && (carattereInvisibile(t0) || haCifraQualsiasi(tok))) return { perche: 'segno' }
   }
-  return null
+  // la moneta: prima dell'importo, attaccata dopo, o come parola subito dopo lo spazio («30 CHF»). Senza moneta («sconto di 30 %»)
+  // non è un importo in franchi: null, come prima (la frase fissa vuole CHF, Fr. o franchi).
+  if (/EUR|€/i.test(suf)) return { valore: valore, valuta: 'EUR' }
+  var moneta = /[a-z]/i.test(pre) || /CHF|franchi|fr/i.test(suf) || /^ +(?:CHF|franchi|fr\.?)(?![a-z])/i.test(dopoSuf)
+  return moneta ? { valore: valore } : null
 }
 function testiFissiDaTesto(testo, spezzati) {
   var raw = String(testo || '').replace(/\r\n?|[\u2028\u2029\u0085\v\f]/g, '\n').replace(RE_SPAZI_OK, ' ')   // 104.9e8: solo questi spazi; gli altri (e U+FEFF) restano e si giudicano
   var out = [], re = /In caso di pagamento entro/gi, m
   while ((m = re.exec(raw))) {
     var ini = raw.slice(m.index).match(RE_INIZIO_FISSO)
-    var perche = !ini ? null : aCapoVicinoImporto(raw.slice(m.index + ini[0].length)) ? 'acapo'
-      : importoNonChiaro(raw.slice(m.index + ini[0].length))   // 104.9e7, e8 (lista bianca)
+    var giorniIni = ini ? Number((ini[0].match(/entro\s+(\d{1,3})/i) || [])[1]) || null : null
+    var lett = ini ? letturaImportoFisso(raw.slice(m.index + ini[0].length)) : null   // 104.9e9 — regola a token
+    var perche = !ini ? null : aCapoVicinoImporto(raw.slice(m.index + ini[0].length)) ? 'acapo' : (lett && lett.perche) || null
     if (perche) {   // 104.9e6
-      if (spezzati) spezzati.push({ giorni: Number((ini[0].match(/entro\s+(\d{1,3})/i) || [])[1]) || null, perche: perche })
+      if (spezzati) spezzati.push({ giorni: giorniIni, perche: perche })
       continue
     }
     var frRaw = fraseDa(raw, m.index)
     var fr = frRaw.replace(/\s+/g, ' ').trim()
     if (!/^In caso di pagamento entro \d{1,3} giorni dalla data di emissione della fattura,? è previsto uno sconto di (?:CHF|fr\.?|franchi|[0-9])/i.test(fr)) continue
     if (/importo da pagare è quindi di/i.test(fr)) continue
+    if (lett && lett.valuta === 'EUR') continue   // in euro: non è il testo fisso in CHF (resta a mano, come prima)
     var s = scontoDaTesto(fr)
-    if (!s || s.ambiguo || !(s.importo > 0)) continue
-    out.push({ giorni: s.giorni, sconto: s.importo })
+    // 104.9e9 — l'importo è SOLO quello della regola a token. Se la lettura di prima (scontoDaTesto) dà un altro numero, o la cifra
+    // non è chiara per lei, o la regola non trova un importo dove lei lo trova: non si sceglie. Non chiaro, a mano con la riga
+    // gialla. Mai un numero diverso.
+    var vale = lett && lett.valore > 0 ? lett.valore : null
+    var sImp = s && !s.ambiguo && s.importo > 0 ? s.importo : null
+    if (vale == null && !sImp) continue   // nessun importo per nessuna delle due (come prima: «a mano» senza riga del testo fisso)
+    if (vale == null || (s && s.ambiguo) || (sImp != null && Math.round(vale * 100) !== Math.round(sImp * 100))) {
+      if (spezzati) spezzati.push({ giorni: giorniIni, perche: 'segno' })
+      continue
+    }
+    out.push({ giorni: (s && s.giorni) || giorniIni, sconto: vale })
   }
   return out
 }
@@ -30920,7 +30989,8 @@ function scontoProntoFattura(righe, note) {
   // 104.9e4 — due testi fissi diversi: nessuno sconto (niente importo), ma si ricorda per dirlo (scontoAManoDi)
   if (x && x.conflitto) return { conflitto: x.conflitto }
   // 104.9e5 (R3) — a capo dentro l'importo: nessuno sconto, ma si ricorda per dirlo (scontoAManoDi)
-  return (x && x.spezzato) ? { spezzato: true, giorni: x.giorniSpezzato || null, perche: x.spezzatoPerche || 'acapo' } : null
+  if (x && x.spezzato) return { spezzato: true, giorni: x.giorniSpezzato || null, perche: x.spezzatoPerche || 'acapo' }
+  return (x && x.prontaSbagliata) ? { prontaSbagliata: x.prontaSbagliata } : null   // 104.9e9
 }
 function segnaScontiTestoFattura(id, righe, note) {
   var st = scontoTestoFattura(righe || [], note)
@@ -30951,6 +31021,7 @@ function scontoAManoDi(f) {
   if (am && cf) am.conflitto = cf
   if (am && !cf && scontiProntaCache[f.id] && scontiProntaCache[f.id].spezzato) { am.spezzato = true; am.perche = scontiProntaCache[f.id].perche || 'acapo' }   // 104.9e5 (R3), e7
   if (am && tr) am.troppo = tr   // 104.9e6
+  if (am && !cf && pc && pc.prontaSbagliata) am.prontaSbagliata = pc.prontaSbagliata   // 104.9e9
   // 104.9e3 (B2) — lo sconto del testo è in CHF, la fattura in un'altra moneta: lo si dice così, non «scritto a mano»
   if (am && String(f.valuta || 'CHF').toUpperCase() !== 'CHF') am.altraValuta = String(f.valuta).toUpperCase()
   return am
@@ -30961,6 +31032,7 @@ function fraseScontoAMano(am, valuta) {
   }
   if (am && am.spezzato) return fraseSpezzato(am.perche)   // 104.9e5 (R3), e7
   if (am && am.troppo) return fraseScontoTroppo(am.troppo.sconto, am.troppo.totale)   // 104.9e6
+  if (am && am.prontaSbagliata) return fraseProntaSbagliataTesto(am.prontaSbagliata)   // 104.9e9
   if (am && am.altraValuta) {
     return 'Lo sconto scritto nella fattura è in CHF (CHF ' + fmtNumIt(am.sconto) + ' entro ' + am.giorni + ' giorni' + (am.entro ? ', fino al ' + fmtDate(am.entro) : '') +
       '), ma la fattura è in ' + am.altraValuta + ': per l\'app non è uno sconto di cassa.'
@@ -31060,7 +31132,7 @@ function domandaScontoCassa(f, s, residuo, ultimo) {
   if (am) {
     // 104.9e (Umberto, 8.12.2026: «(a)») — lo sconto scritto a mano: si chiude solo se lo decide Umberto, con la ⚠️ che lo dice.
     avvisi.push(fraseScontoAMano(am, f.valuta) + ' Chiudi solo se è davvero uno sconto di cassa e il cliente ha pagato in tempo.')
-    if (!am.altraValuta && !am.conflitto && !am.spezzato && !am.troppo && cent(am.sconto) !== cent(residuo)) avvisi.push('Lo sconto scritto a mano è ' + vf + fmtNumIt(am.sconto) + ', il residuo è ' + vf + fmtNumIt(residuo) + '.')
+    if (!am.altraValuta && !am.conflitto && !am.spezzato && !am.troppo && !am.prontaSbagliata && cent(am.sconto) !== cent(residuo)) avvisi.push('Lo sconto scritto a mano è ' + vf + fmtNumIt(am.sconto) + ', il residuo è ' + vf + fmtNumIt(residuo) + '.')
     if (ultimo && (!am.entro || ultimo.data > am.entro)) {
       avvisi.push('L\'ultimo incasso è del ' + fmtDate(ultimo.data) + ', ' +
         (am.entro ? 'dopo il termine dello sconto (' + fmtDate(am.entro) + ').' :'e la fattura non ha la data: il termine dello sconto non si conta.'))
