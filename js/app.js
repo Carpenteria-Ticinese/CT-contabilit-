@@ -9289,8 +9289,9 @@ async function emettiFatturaCorrente() {
     html('fatture-edit-banner', avvisoIndirizzoClienteHtml('modulo'))
     return
   }
-  // 104.9f4 (Direttore) — caselle dello sconto in errore: all'uscita della fattura si ferma (non esce con la frase e senza sconto salvato).
-  if (fermaEmissionePerSconto()) return
+  // 104.9f4/f5 (Direttore) — il controllo comune dello sconto (caselle, testo ≠ salvato, CHF su EUR): all'uscita della fattura si ferma.
+  var ckSc = controlloScontoModulo()
+  if (ckSc.blocco) { mostraBloccoEmissione('modulo', ckSc); return }
 
   // 104 — prima del numero: il totale deve essere la somma di quello che si stamperà.
   var hdr104 = collectFatturaHeader()
@@ -9321,47 +9322,112 @@ async function emettiFatturaCorrente() {
     sumRows = sumRows.concat(righeAvvisoEmissione(ibanConf, valoreCantiere('v')))   // 104
     var avvSc = avvisoScontoAlto(fatturaRighe, el('f-fat-note') ? el('f-fat-note').value : '', recalcFatturaTotals().totale)   // 104.4 R3
     if (avvSc) sumRows.push(['⚠️ Sconto', avvSc])
-    var scEmConf = testoScontoEmissione()   // 104.9f4 — lo sconto che si salva con l'emissione, come nella correzione
-    if (scEmConf) sumRows.push(['✂️ Sconto per pagamento rapido', scEmConf])
+    sumRows.push(['✂️ Sconto per pagamento rapido', ckSc.riga])   // 104.9f5 — sempre: lo sconto che resta salvato, oppure «nessuno»
   }
   sumRows.push(['Totale', fmtNum2(tot) + ' ' + valuta, true])
   openEmitConfirm(emitSummaryRows(sumRows), doEmitCorrente)
 }
 
-// 104.9f4 (Direttore) — l'errore delle caselle dello sconto ('' = a posto o vuote). Le caselle ci sono solo nel modulo.
-function erroreCaselleSconto() {
-  if (!el('f-sc-sconto')) return ''
-  var d = datiFraseSconto()
-  return d && !d.vuoto && d.errore ? d.errore : ''
+// ── 104.9f5 (Direttore, ricontrollo f4) — UN SOLO CONTROLLO DELLO SCONTO PER OGNI STRADA CHE EMETTE ─────────────────────────────
+// Le strade che danno il numero (le sole due chiamate a tm_conta_emetti_fattura):
+//   1. modulo «📨 Emetti (assegna numero)» → emettiFatturaCorrente (conferma) → doEmitCorrente;
+//   2. scheda della bozza «📨 Emetti» → emettiFatturaById (conferma) → doEmitById.
+// (Elenco, rate del contratto e «Modifica bozza» non emettono: aprono la scheda o il modulo, che passano di qui.)
+// Il controllo si fa prima della conferma e di nuovo subito prima del numero, sui dati salvati (controlloScontoAlNumero).
+//   a) caselle dello sconto in errore → blocco;
+//   b) il testo dice uno sconto chiaro diverso dal salvato (importo o giorni) → blocco, con «✏️ Cambia lo sconto salvato»;
+//   c) la frase dello sconto dice CHF su una fattura non in CHF → blocco;
+//   d) altrimenti la riga della conferma «✂️ Sconto per pagamento rapido»: «CHF X entro N giorni» oppure «nessuno».
+// d = { tipo, valuta, righe, note, campo (lo sconto salvato dopo l'emissione), erroreCaselle, prima (salvato prima, se si toglie) }
+function controlloScontoEmissione(d) {
+  var out = { blocco: '', cambia: false, riga: '' }
+  if (!d || d.tipo === 'nota_credito') return out
+  var v = String(d.valuta || 'CHF').toUpperCase()
+  if (d.erroreCaselle) { out.blocco = 'Le caselle dello sconto hanno un errore: correggile o svuotale prima di emettere. ' + d.erroreCaselle; return out }
+  var tr = scontoTrovatoFattura(d.righe || [], d.note || '')
+  if (v !== 'CHF' && tr && testoDiceChf(tr.frase)) {
+    out.blocco = 'La frase dello sconto dice CHF, ma la fattura è in ' + v + ': correggi la frase (o toglila) prima di emettere.'
+    return out
+  }
+  var c = d.campo
+  if (v === 'CHF' && c && tr && tr.importo > 0) {
+    var gDiv = tr.giorni != null && tr.giorni !== c.giorni
+    if (Math.round(tr.importo * 100) !== Math.round(c.importo * 100) || gDiv) {
+      out.blocco = 'Il testo dice sconto CHF ' + fmtNumIt(tr.importo) + (gDiv ? ' entro ' + tr.giorni + ' giorni' : '') + ', lo sconto salvato è CHF ' +
+        fmtNumIt(c.importo) + (gDiv ? ' entro ' + c.giorni + ' giorni' : '') + ': correggi uno dei due prima di emettere.'
+      out.cambia = true
+      return out
+    }
+  }
+  if (c) {
+    out.riga = v + ' ' + fmtNumIt(c.importo) + ' entro ' + c.giorni + ' giorni' + (tr ? '' : ' (nel testo della fattura la frase dello sconto non c’è: il cliente non la legge)')
+  } else {
+    out.riga = 'nessuno'
+    if (d.prima) out.riga += '. Lo sconto salvato si toglie (era ' + v + ' ' + fmtNumIt(d.prima.importo) + ' entro ' + d.prima.giorni + ' giorni): le caselle dello sconto sono vuote.'
+    else if (tr) out.riga += v === 'CHF' ? '. Nel testo c’è una frase dello sconto: dopo l’emissione l’app chiede «Lo salvo?».'
+                                         : '. Fattura in ' + v + ': lo sconto si registra a mano quando arriva il pagamento.'
+  }
+  return out
 }
-// Caselle in errore → non si emette: riquadro giallo accanto a «📨 Emetti» (e in cima). Torna true se si è fermato.
-function fermaEmissionePerSconto() {
-  var errSc = erroreCaselleSconto()
-  if (!errSc) return false
-  var testo = 'Le caselle dello sconto hanno un errore: correggile o svuotale prima di emettere. ' + errSc + ' La fattura non è emessa.'
-  showFattureBanner('fatture-edit-banner', 'warn', testo)
-  html('f-fat-salva-esito', '<div class="avviso-tasto avviso-emetti-sconto"><span aria-hidden="true">⚠️</span> <span>' + esc(testo) + '</span></div>')
-  var x = el('f-fat-salva-esito')
+// Il modulo: quello che persistBozza salverà (scontoPerSalvare può rifare la frase nelle righe), provato su una copia delle righe.
+function controlloScontoModulo() {
+  var sc = { campo: null }, righeSim = fatturaRighe
+  if (el('f-sc-sconto')) {
+    var vere = fatturaRighe
+    fatturaRighe = JSON.parse(JSON.stringify(vere || []))
+    try { sc = scontoPerSalvare() } finally { righeSim = fatturaRighe; fatturaRighe = vere }
+  }
+  return controlloScontoEmissione({ tipo: editorTipo, valuta: getVal('f-fat-valuta') || 'CHF', righe: righeSim, note: getVal('f-fat-note'),
+    campo: (sc.errore || colonnaScontoAssente) ? null : sc.campo, erroreCaselle: sc.errore || '', prima: sc.errore ? null : _scontoPrimaEditor })
+}
+// Subito prima del numero, sui dati SALVATI (fattura e righe riletti dal database): l'ultima porta, uguale per le due strade.
+async function controlloScontoAlNumero(id) {
+  const { data: fs, error: e1 } = await sb.from('tm_conta_fatture').select('*').eq('id', id).eq('azienda_id', currentAziendaId).maybeSingle()
+  if (e1) throw e1
+  if (!fs) throw new Error('fattura non trovata: ricarica l\'elenco')
+  const { data: rr, error: e2 } = await sb.from('tm_conta_fatture_righe').select('*').eq('fattura_id', id).order('ordine')
+  if (e2) throw e2
+  return controlloScontoEmissione({ tipo: fs.tipo, valuta: fs.valuta, righe: rr || [], note: fs.note, campo: scontoCampoDi(fs) })
+}
+// Il riquadro giallo accanto al tasto premuto (modulo: sotto «📨 Emetti (assegna numero)»; scheda: subito dopo «📨 Emetti»).
+function bloccoEmissioneHtml(dove, ck, id) {
+  var testo = ck.blocco + ' La fattura non è emessa.'
+  var tasto = !ck.cambia ? '' : dove === 'scheda'
+    ? '<button type="button" class="btn-secondary" onclick="cambiaScontoSalvato(&#39;' + esc(id) + '&#39;)">✏️ Cambia lo sconto salvato</button>'
+    : '<button type="button" class="btn-secondary" onclick="vaiAlleCaselleSconto()">✏️ Cambia lo sconto salvato</button>'
+  return '<div class="avviso-tasto avviso-emetti-sconto"' + (dove === 'scheda' ? ' id="sconto-domanda"' : '') + '><span aria-hidden="true">⚠️</span> <span>' +
+    esc(testo) + '</span>' + (tasto ? ' ' + tasto : '') + '</div>'
+}
+function mostraBloccoEmissione(dove, ck, id) {
+  var testo = ck.blocco + ' La fattura non è emessa.', x = null
+  if (dove === 'scheda') {
+    showFattureBanner('fatture-detail-banner', 'warn', testo)
+    var vecchio = el('fatture-emetti-esito'); if (vecchio && vecchio.parentNode) vecchio.parentNode.removeChild(vecchio)
+    var b = document.querySelector('#fatture-detail-actions button[onclick^="emettiFatturaById"]')
+    if (b) b.insertAdjacentHTML('afterend', '<div id="fatture-emetti-esito" class="stampa-avviso-slot" role="status">' + bloccoEmissioneHtml('scheda', ck, id) + '</div>')
+    x = el('fatture-emetti-esito')
+  } else {
+    showFattureBanner('fatture-edit-banner', 'warn', testo)
+    html('f-fat-salva-esito', bloccoEmissioneHtml('modulo', ck))
+    x = el('f-fat-salva-esito')
+  }
   if (x && x.scrollIntoView) { try { x.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
+}
+function vaiAlleCaselleSconto() {
+  var c = el('f-sc-sconto')
+  if (!c) return
+  try { c.scrollIntoView({ block: 'center' }) } catch (_) {}
+  try { c.focus() } catch (_) {}
+}
+// 104.9f4 — nomi di prima, per chi li chiama: ora passano dal controllo comune.
+function fermaEmissionePerSconto() {
+  var ck = controlloScontoModulo()
+  if (!ck.blocco) return false
+  mostraBloccoEmissione('modulo', ck)
   return true
 }
-// La riga della conferma dell'emissione: lo sconto che si salva (stessa regola di scontoPerSalvare, senza toccare le righe).
-function testoScontoEmissione() {
-  if (!el('f-sc-sconto') || colonnaScontoAssente) return ''
-  var d = datiFraseSconto(), campo = null
-  if (d.errore) return ''
-  if (d.vuoto) {
-    var c = frasePerQrSconto({ note: getVal('f-fat-note') }, fatturaRighe)
-    if (String(getVal('f-fat-valuta') || 'CHF').toUpperCase() === 'CHF' &&
-        c && c.pronta && Math.round(c.pronta.saldo * 100) === Math.round(totaleEditorFattura() * 100)) campo = { giorni: c.pronta.giorni, importo: round2(c.pronta.sconto) }
-  } else campo = { giorni: d.giorni, importo: d.sconto }
-  var v = String(getVal('f-fat-valuta') || 'CHF').toUpperCase(), pr = _scontoPrimaEditor
-  if (campo) return 'Emettendo, lo sconto per pagamento rapido salvato è ' + v + ' ' + fmtNumIt(campo.importo) + ' entro ' + campo.giorni + ' giorni.'
-  if (pr) return 'Lo sconto salvato si toglie (era ' + v + ' ' + fmtNumIt(pr.importo) + ' entro ' + pr.giorni + ' giorni): le caselle dello sconto sono vuote.'
-  return ''
-}
 async function doEmitCorrente() {
-  if (fermaEmissionePerSconto()) return   // 104.9f4 — le caselle cambiate dopo il riepilogo: si ferma lo stesso
+  if (fermaEmissionePerSconto()) return   // 104.9f4/f5 — le caselle o il testo cambiati dopo il riepilogo: si ferma lo stesso
   var btn = el('btn-emetti'); if (btn) { btn.disabled = true; btn.textContent = '⏳ Emissione…' }
   try {
     await persistBozza()
@@ -9371,6 +9437,8 @@ async function doEmitCorrente() {
     await assicuraScadenzaBozza(editorFatturaId)   // 92 — la scadenza la decide il programma, non il ripiego del database
     var hdrSalv = collectFatturaHeader()   // 104.5 — le righe appena salvate, rilette, contro il totale
     await controllaRigheSalvate(editorFatturaId, hdrSalv.totale, hdrSalv.arrotondamento)
+    var ckNum = await controlloScontoAlNumero(editorFatturaId)   // 104.9f5 — l'ultima porta, sui dati salvati
+    if (ckNum.blocco) { mostraBloccoEmissione('modulo', { blocco: 'La bozza è salvata, ma: ' + ckNum.blocco, cambia: ckNum.cambia }); return }
     const { data, error } = await sb.rpc('tm_conta_emetti_fattura', { p_fattura_id: editorFatturaId })
     if (error) throw error
     var emessa = Array.isArray(data) ? data[0] : data
@@ -9421,6 +9489,9 @@ async function emettiFatturaById(id) {
     showFattureBanner('fatture-detail-banner', 'err', 'Manca l\'importo dello sconto: apri la bozza con «Modifica» e scrivi la cifra dopo «CHF» nel testo dello sconto (o togli il testo). La fattura non è emessa.')
     return
   }
+  // 104.9f5 (Direttore) — il controllo comune dello sconto, come nel modulo (qui senza caselle: lo sconto salvato e il testo salvato).
+  var ckSi = (f && f.id === id) ? controlloScontoEmissione({ tipo: f.tipo, valuta: f.valuta, righe: righeDetailCorrenti || [], note: f.note, campo: scontoCampoDi(f) }) : null
+  if (ckSi && ckSi.blocco) { mostraBloccoEmissione('scheda', ckSi, id); return }
   if (f && f.id === id) {
     var tLbl = f.tipo === 'nota_credito' ? 'Nota di credito' : 'Fattura'
     sumRows = [['Tipo', tLbl], ['Cliente', f.cliente_nome || '—'], ['Data', f.data_emissione ? fmtDate(f.data_emissione) : 'oggi (all\'emissione)']]
@@ -9431,6 +9502,7 @@ async function emettiFatturaById(id) {
       sumRows = sumRows.concat(righeAvvisoEmissione(ibanConfId, f.cantiere_id))   // 104
       var avvScId = avvisoScontoAlto(righeDetailCorrenti || [], f.note, f.totale)   // 104.4 R3
       if (avvScId) sumRows.push(['⚠️ Sconto', avvScId])
+      if (ckSi) sumRows.push(['✂️ Sconto per pagamento rapido', ckSi.riga])   // 104.9f5 — sempre, come nel modulo
     }
     sumRows.push(['Totale', fmtNum2(safeNum(f.totale)) + ' ' + (f.valuta || 'CHF'), true])
   } else {
@@ -9449,6 +9521,8 @@ async function doEmitById(id) {
     if (eSalv) throw eSalv
     if (!fSalv) throw new Error('fattura non trovata: ricarica l\'elenco')
     await controllaRigheSalvate(id, fSalv.totale, fSalv.arrotondamento)
+    var ckNumS = await controlloScontoAlNumero(id)   // 104.9f5 — l'ultima porta, sui dati salvati (come per il modulo)
+    if (ckNumS.blocco) { html('fatture-detail-banner', ''); mostraBloccoEmissione('scheda', ckNumS, id); return }
     const { error } = await sb.rpc('tm_conta_emetti_fattura', { p_fattura_id: id })
     if (error) throw error
     // 72·3 — su una fattura normale torna vuoto dopo una lettura.
@@ -11575,6 +11649,11 @@ function renderDetailActions(f) {
   if (f.stato === 'bozza') {
     a += '<button class="btn-secondary" onclick="editFattura(\'' + f.id + '\')">✏️ Modifica bozza</button>'
     a += '<button class="btn-primary" onclick="emettiFatturaById(\'' + f.id + '\')">📨 Emetti</button>'
+    // 104.9f5 — se l'emissione si fermerebbe (testo ≠ sconto salvato, CHF su EUR), lo si dice già qui, accanto al tasto.
+    if (f.tipo !== 'nota_credito') {
+      var ckBz = controlloScontoEmissione({ tipo: f.tipo, valuta: f.valuta, righe: righeDetailCorrenti || [], note: f.note, campo: scontoCampoDi(f) })
+      if (ckBz.blocco) a += '<div id="fatture-emetti-esito" class="stampa-avviso-slot" role="status">' + bloccoEmissioneHtml('scheda', ckBz, f.id) + '</div>'
+    }
     // Elimina SOLO sulle bozze (numero non ancora assegnato). Mai sulle emesse.
     a += '<button class="btn-secondary" onclick="deleteBozza(\'' + f.id + '\')">🗑️ Elimina</button>'
   } else if (f.stato === 'emessa') {
@@ -34014,7 +34093,8 @@ function apriTestoEmailFattura() {
   if (box && box.setAttribute) box.setAttribute('data-per', f.id)
   // 104.9f4 — l'avviso «Il testo contiene CHF …» si vede subito dopo il clic (sul telefono il riquadro è sotto tutti i tasti).
   var avvVal = document.querySelector ? document.querySelector('#mail-fatt-valuta .avviso-valuta-testo') : null
-  if (avvVal && avvVal.scrollIntoView) { try { avvVal.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
+  // 104.9f5 — «center», non «nearest»: con «nearest» il bordo basso restava a filo (o pochi px fuori) sul telefono.
+  if (avvVal && avvVal.scrollIntoView) { try { avvVal.scrollIntoView({ block: 'center' }) } catch (_) {} }
 }
 async function copiaNegliAppunti(testo) {
   try { await navigator.clipboard.writeText(testo); return true } catch (_) { /* ripiego qui sotto */ }
@@ -34028,8 +34108,13 @@ async function copiaNegliAppunti(testo) {
   } catch (__) { return false }
 }
 // 104.9f4 (Direttore) — un modello scritto a mano può dire ancora «CHF» (o «Fr.») su una fattura in EUR: avviso giallo, non blocca.
+// 104.9f5 (Direttore) — anche «Franchi»/«franchi», «SFr.», «sFr», «Fr» senza punto davanti a una cifra, «CHF» attaccato alla cifra.
 function testoDiceChf(testo) {
-  return /chf/i.test(String(testo || '')) || /(^|[^a-z])fr\.(?=[\s\d:\u00a0\[])/i.test(String(testo || '')) || /(^|[^a-z])fr\.$/i.test(String(testo || ''))
+  var t = String(testo || '')
+  return /chf/i.test(t) ||                                                   // CHF, chf, CHF300, 300CHF
+    /(^|[^a-zà-ÿ])franchi(?![a-zà-ÿ])/i.test(t) ||                         // Franchi, franchi
+    /(^|[^a-zà-ÿ])s?fr\.(?=[\s\d:\u00a0\u202f\[]|$)/i.test(t) ||           // Fr. / SFr. / sFr. (+ spazio, cifra, «:», «[», fine)
+    /(^|[^a-zà-ÿ])s?fr(?=[\s\u00a0\u202f]*[\d\[])/i.test(t)                // Fr 300, SFr 300, sFr300, Fr [importo]
 }
 function avvisoValutaTesto(testo, valuta) {
   var v = String(valuta || 'CHF').toUpperCase()
