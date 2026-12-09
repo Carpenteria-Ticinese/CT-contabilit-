@@ -7487,6 +7487,9 @@ async function salvaCorrezione() {
         (rataCambia ? 'Rata «' + c.rata.descrizione + '»: ' + fmtNumIt(c.rata.importo) + ' → ' + fmtNumIt(impDopo) +
                       ' CHF (IVA esclusa), insieme alla fattura.\n' : '') +
         (eccessoConTotale(c.id, dopo) > 0.005 ? 'Pagato in eccesso ' + String(header.valuta || 'CHF').toUpperCase() + ' ' + fmtNumIt(eccessoConTotale(c.id, dopo)) + ': il nuovo totale è sotto quanto è già stato pagato. I pagamenti non si toccano.\n' : '') +   // 104
+        // 104.9f2 (controllo 104.9f, punto 2) — salvare scrive anche lo sconto salvato: la conferma lo nomina
+        (scCorr.campo ? 'Salvando, lo sconto per pagamento rapido diventa ' + String(header.valuta || 'CHF').toUpperCase() + ' ' + fmtNumIt(scCorr.campo.importo) +
+                        ' entro ' + scCorr.campo.giorni + ' giorni.\n' : '') +
         'Motivo: «' + c.motivo + '»\n\n' +
         'Numero e data di emissione restano. La versione di prima va nello storico della fattura e non si cancella.')) return
     await maybeSaveNewIbanToRubrica()
@@ -31104,11 +31107,12 @@ function domandaScontoTestoHtml(f, cambia) {
   if (tr) {
     var imp = (tr.importo > 0 && String(f.valuta || 'CHF').toUpperCase() === 'CHF') ? fmtNumIt(tr.importo) : ''
     return '<div class="avviso-tasto sconto-domanda" id="sconto-domanda"><span aria-hidden="true">⚠️</span> <span>Nel testo c’è uno sconto per pagamento rapido: «' +
-      esc(tr.frase) + '». Lo salvo?</span>' +
+      esc(tr.frase) + '». Lo salvo?' + (cambia && scontoCampoDi(f) ? ' Sostituisce lo sconto salvato di ' + v + ' ' + esc(fmtNumIt(scontoCampoDi(f).importo)) + '.' : '') + '</span>' +
       '<div class="sconto-domanda-campi"><label>Sconto ' + v + ' <input id="sconto-domanda-importo" type="text" inputmode="decimal" autocomplete="off" size="9" value="' + esc(imp) + '"></label> ' +
       '<label>entro <input id="sconto-domanda-giorni" type="text" inputmode="numeric" autocomplete="off" size="4" value="' + esc(tr.giorni != null ? String(tr.giorni) : '') + '"> giorni</label></div>' +
       '<div class="sconto-domanda-tasti"><button type="button" class="btn-primary" onclick="salvaScontoDalTesto(&#39;' + id + '&#39;)">💾 Salva</button> ' +
-      (cambia ? '' : '<button type="button" class="btn-secondary" onclick="nonEUnoSconto(&#39;' + id + '&#39;)">✖️ Non è uno sconto</button>') + '</div>' +
+      (cambia ? '<button type="button" class="btn-secondary" onclick="annullaCambioSconto(&#39;' + id + '&#39;)">↩️ Annulla</button>'
+              : '<button type="button" class="btn-secondary" onclick="nonEUnoSconto(&#39;' + id + '&#39;)">✖️ Non è uno sconto</button>') + '</div>' +
       '<div class="sconto-domanda-esito" id="sconto-domanda-esito"></div></div>'
   }
   var dv = avvisoScontoDiverso(f)
@@ -31137,14 +31141,17 @@ async function salvaScontoDalTesto(id) {
   if (!(imp < tot)) { esitoDomandaSconto('Lo sconto deve essere più piccolo del totale (' + String(f.valuta || 'CHF').toUpperCase() + ' ' + fmtNumIt(tot) + ').'); return }
   if (colonnaScontoAssente) { esitoDomandaSconto('Non salvato: nel database mancano ancora le colonne dello sconto (SQL della 104.8).'); return }
   var pl = { sconto_cassa_giorni: g, sconto_cassa_importo: imp }
+  var vSc = String(f.valuta || 'CHF').toUpperCase()
   const { data, error } = await sb.from('tm_conta_fatture').update(pl).eq('id', id).eq('azienda_id', currentAziendaId).select('id')
   if (error && erroreColonnaSconto(error)) { colonnaScontoAssente = true; esitoDomandaSconto('Non salvato: nel database mancano ancora le colonne dello sconto (SQL della 104.8).'); return }
   if (error) { esitoDomandaSconto('Non salvato: ' + (error.message || error)); return }
   if (!data || data.length !== 1) { esitoDomandaSconto('Non salvato: il database non ha cambiato nessuna riga (permessi?).'); return }
   scontiCampoCache[id] = { giorni: g, importo: imp }
   scadeCache('scontiTesto')
+  // 104.9f2 (Umberto: «ogni sconto salvato su una fattura emessa deve restare scritto, con chi e quando») — la storia la scrive il
+  // database (trigger di CONT_1049f2_storia_sconto.sql, su tm_conta_audit), chiunque cambi le colonne: l'app non scrive niente.
   await viewFattura(id)
-  showCantieriBanner('ok', 'Sconto per pagamento rapido salvato alle ' + oraAdesso() + ': ' + String(f.valuta || 'CHF').toUpperCase() + ' ' + fmtNumIt(imp) + ' entro ' + g + ' giorni.')
+  showCantieriBanner('ok', 'Sconto per pagamento rapido salvato alle ' + oraAdesso() + ': ' + vSc + ' ' + fmtNumIt(imp) + ' entro ' + g + ' giorni.')
 }
 function nonEUnoSconto(id) {
   var tr = scontiTrovatoCache[id]
@@ -31153,6 +31160,13 @@ function nonEUnoSconto(id) {
   var box = el('sconto-domanda')
   if (box) box.outerHTML = '<div class="sol-stato-riga sconto-tasto-nota" id="sconto-domanda">✂️ Ricordato in questo browser: la frase non è uno sconto. Nessuno sconto salvato.</div>'
   if (currentDetailFattura && currentDetailFattura.id === id) viewFattura(id)
+}
+// 104.9f2 (controllo 104.9f) — «↩️ Annulla» in «✏️ Cambia»: torna all'avviso, niente salvato.
+function annullaCambioSconto(id) {
+  var f = currentDetailFattura
+  var box = el('sconto-domanda')
+  if (!f || f.id !== id || !box) return
+  box.outerHTML = domandaScontoTestoHtml(f) || ''
 }
 function cambiaScontoSalvato(id) {
   var f = currentDetailFattura
@@ -33800,14 +33814,19 @@ function oggettoFatturaPerMail(f, righe) {
   var r = (righe || []).filter(function (x) { return x && String(x.descrizione || '').trim() && x.tipo_riga !== 'testo' })[0]
   return r ? String(r.descrizione).trim().split('\n')[0].slice(0, 120) : ''
 }
-// La riga dello sconto: SOLO se nella fattura c'è il testo dello sconto, con la cifra.
+// La riga dello sconto nell'e-mail per il cliente.
+// 104.9f2 (controllo 104.9f, NO) — SOLO lo sconto salvato o quello della rata (scontoCassaConTesto non legge più il testo): senza
+// «💾 Salva», o dopo «✖️ Non è uno sconto», nell'e-mail non c'è nessuno sconto; con 30 salvato e 50 nel testo dice 30.
+// Prima leggeva scontiTestoCache (la lettura libera del testo): «CHF 1 milione» diventava «sconto di CHF 1.00».
 function rigaScontoMail(f) {
-  var st = f ? scontiTestoCache[f.id] : null
-  if (!st || !(st.importo > 0) || f.tipo === 'nota_credito') return ''
-  var s = scontoCassaDi(f, { sconto_cassa_giorni: st.giorni, sconto_cassa_importo: st.importo })
-  if (!s) return ''
-  return 'Pagando entro il ' + (s.entro ? fmtDate(s.entro) : st.giorni + ' giorni dalla data della fattura') +
-    ' può versare CHF ' + fmtNumIt(s.scontato) + ' invece di CHF ' + fmtNumIt(s.totale) + ' (sconto di CHF ' + fmtNumIt(s.sconto) + ').'
+  if (!f || f.tipo === 'nota_credito') return ''
+  var s = scontoCassaConTesto(f)
+  if (!s || !(s.sconto > 0)) return ''
+  var tot = round2(safeNum(f.totale) || 0), sc = round2(s.sconto), v = String(f.valuta || 'CHF').toUpperCase()
+  if (!(sc < tot)) return ''
+  var g = safeNum(s.giorni)
+  return (s.entro ? 'Pagando entro il ' + fmtDate(s.entro) : 'Pagando entro ' + (g > 0 ? g + ' giorni dalla data della fattura' : 'il termine dello sconto')) +
+    ' può versare ' + v + ' ' + fmtNumIt(round2(tot - sc)) + ' invece di ' + v + ' ' + fmtNumIt(tot) + ' (sconto di ' + v + ' ' + fmtNumIt(sc) + ').'
 }
 function datiMailFattura(f, righe) {
   var nc = f.tipo === 'nota_credito'
