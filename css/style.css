@@ -3978,3 +3978,12 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 .sconto-frase-anteprima .frase { background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; }
 /* 104.9 — «Data da», «Data a» e «✔️ Applica» insieme: il tasto sta accanto alle date (al telefono va sotto) */
 .fid-date-gruppo { flex: 3 1 380px; display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+
+/* 104.9f — la domanda gialla «Lo salvo?» sotto i tasti della fattura (sconto per pagamento rapido) */
+.sconto-domanda { margin-top: 8px; max-width: 100%; box-sizing: border-box; }
+.sconto-domanda > span:not([aria-hidden]) { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.sconto-domanda-campi, .sconto-domanda-tasti, .sconto-domanda-esito { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.sconto-domanda-campi input { font-size: 16px; padding: 6px 8px; min-height: 40px; box-sizing: border-box; max-width: 9em; }
+.sconto-domanda-tasti button { min-height: 44px; }
+.sconto-diverso { margin-top: 8px; max-width: 100%; box-sizing: border-box; }
+.sconto-diverso > span:not([aria-hidden]) { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
