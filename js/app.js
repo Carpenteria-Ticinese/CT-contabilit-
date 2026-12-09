@@ -30725,6 +30725,46 @@ function haCifraQualsiasi(s) {
   return false
 }
 var SEPARATORI_TOKEN = '\'’,.-–—'
+// 104.9e10 (ricontrollo R12: «CHF 1 OOO.–» leggeva 1) — senza decimali, il pezzo dopo lo spazio «sembra un numero» se:
+// - contiene un carattere numerico di qualsiasi tipo (\p{N}: cifre in apice o pedice, ½, cifre romane Unicode);
+// - comincia con una lettera che sembra una cifra (O o l I | e le O, o, I, i cirilliche e greche): «OOO», «lOOO.–», «Ol»;
+// - è fatto solo di queste lettere e di quelle di «k», «mila», «mln», «milioni» («kO», «OkO», «mila»);
+// - comincia con «k», «mila», «mio», «mln», «milioni» o «mia» e dopo ci sono solo lettere che sembrano cifre o segni;
+// - ha due lettere che sembrano cifre di fila (O o I | cirilliche e greche, non la «l»): «kOO», «milaOO»;
+// - finisce con una forma di decimali (.– .00 ,00 .- .— e anche ,OO), qualunque cosa ci sia prima.
+// Costa un clic in più a chi scrive «CHF 30 IVA inclusa» o «CHF 30 o più» senza decimali: meglio di un importo sbagliato.
+var RE_N = null
+try { RE_N = new RegExp('\\p{N}', 'u') } catch (_) { RE_N = null }
+var SEMBRA_CIFRA = 'Ool|I' + String.fromCharCode(0x41e, 0x43e, 0x406, 0x456, 0x39f, 0x3bf, 0x399, 0x3b9)
+var SEMBRA_CIFRA_FORTE = 'OoI|' + String.fromCharCode(0x41e, 0x43e, 0x406, 0x456, 0x39f, 0x3bf, 0x399, 0x3b9)
+var LETTERE_NUMERO = SEMBRA_CIFRA + 'kKmMiIaAnN'
+function haNumericoQualsiasi(s) {
+  if (RE_N) return RE_N.test(s)
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i)
+    if (cifraQualsiasi(s.charAt(i)) || c === 0xb2 || c === 0xb3 || c === 0xb9 || (c >= 0xbc && c <= 0xbe) || (c >= 0x2070 && c <= 0x2089) ||
+      (c >= 0x2150 && c <= 0x218b) || (c >= 0x2460 && c <= 0x24ff) || (c >= 0xd800 && c <= 0xdfff)) return true
+  }
+  return false
+}
+function pezzoSembraNumero(tok) {
+  if (haNumericoQualsiasi(tok)) return true
+  if (/(?:[.,]\d{2}|[.,][Oo]{2}|\.[-–—])[)\]»"”’.,:;!…]*$/.test(tok)) return true
+  var t = tok.replace(/[)\]»"”’.,:;!…]+$/, '')
+  if (!t) return false
+  if (SEMBRA_CIFRA.indexOf(t.charAt(0)) >= 0) return true
+  var i, solo = true
+  for (i = 0; i < t.length; i++) if (LETTERE_NUMERO.indexOf(t.charAt(i)) < 0) { solo = false; break }
+  if (solo) return true
+  var mp = t.match(/^(?:milioni|mila|mln|mio|mia|k)/i)
+  if (mp) {
+    var r = t.slice(mp[0].length), ok = true
+    for (i = 0; i < r.length; i++) if (SEMBRA_CIFRA.indexOf(r.charAt(i)) < 0 && /[A-Za-zÀ-ÿ]/.test(r.charAt(i))) { ok = false; break }
+    if (ok) return true
+  }
+  for (i = 1; i < t.length; i++) if (SEMBRA_CIFRA_FORTE.indexOf(t.charAt(i)) >= 0 && SEMBRA_CIFRA_FORTE.indexOf(t.charAt(i - 1)) >= 0) return true
+  return false
+}
 function letturaImportoFisso(dopo) {
   var pre = dopo.match(/^ *(?:(?:CHF|franchi|fr\.?)(?![a-z]) *)?/i)[0]
   var c = dopo.charAt(pre.length)
@@ -30754,6 +30794,7 @@ function letturaImportoFisso(dopo) {
     if (c0 >= 0xd800 && c0 <= 0xdbff) t0 = tok.slice(0, 2)   // carattere fuori dal piano base: intero
     if (tok && (cifraQualsiasi(t0) || SEPARATORI_TOKEN.indexOf(t0) >= 0)) return { perche: 'cifra' }
     if (tok && (carattereInvisibile(t0) || haCifraQualsiasi(tok))) return { perche: 'segno' }
+    if (tok && pezzoSembraNumero(tok)) return { perche: 'segno' }   // 104.9e10 (R12)
   }
   // la moneta: prima dell'importo, attaccata dopo, o come parola subito dopo lo spazio («30 CHF»). Senza moneta («sconto di 30 %»)
   // non è un importo in franchi: null, come prima (la frase fissa vuole CHF, Fr. o franchi).
