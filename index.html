@@ -2781,6 +2781,7 @@
               <code>[importo]</code> · <code>[nuovo termine]</code> ·
               <code>[data 1º sollecito]</code> · <code>[data 2º]</code>.
               L'importo è quello che resta da incassare, note di credito già detratte.
+              «CHF [importo]» esce con la moneta della fattura (per una fattura in EUR: «EUR …»); <code>[valuta]</code> = la moneta.
             </div>
             <div class="form-actions">
               <button type="button" class="btn-primary" onclick="salvaImpostazioniSolleciti()">💾 Salva i solleciti</button>
@@ -2870,7 +2871,8 @@
           Segnaposto: <code>[nome]</code> = il cliente · <code>[documento]</code> = «fattura» o «nota di credito» ·
           <code>[numero]</code> = il numero · <code>[data]</code> = la data della fattura · <code>[oggetto]</code> = il cantiere
           (o la prima riga) · <code>[importo]</code> = il totale · <code>[scadenza]</code> = la data di scadenza ·
-          <code>[sconto]</code> = la frase dello sconto, solo se nella fattura c&rsquo;è il testo dello sconto (se no la riga sparisce).
+          <code>[sconto]</code> = la frase dello sconto, solo se nella fattura c&rsquo;è uno sconto salvato (o della rata); se no la riga sparisce ·
+          <code>[valuta]</code> = la moneta della fattura. «CHF [importo]» esce con la moneta della fattura (per una fattura in EUR: «EUR …»).
           Il testo finisce con «Cordiali saluti»: la firma la mette la tua posta, oppure quella qui sotto.
         </div>
         <div class="form-actions">

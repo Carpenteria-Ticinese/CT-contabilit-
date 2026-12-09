@@ -7482,14 +7482,21 @@ async function salvaCorrezione() {
     // 93 — la rata collegata segue l'imponibile: lo si dice prima di salvare.
     var impDopo = round2(safeNum(header.totale_imponibile) || 0)
     var rataCambia = !!(c.rata && Math.abs(impDopo - c.rata.importo) > 0.005)
+    var scPrimaCorr = c.scontoPrima || null, vCorr = String(header.valuta || 'CHF').toUpperCase()
     if (!window.confirm('Salvare la correzione della fattura n. ' + c.numero + '?\n\n' +
         'Totale: ' + fmtNumIt(c.totalePrima) + ' → ' + fmtNumIt(dopo) + ' ' + (header.valuta || 'CHF') + '\n' +
         (rataCambia ? 'Rata «' + c.rata.descrizione + '»: ' + fmtNumIt(c.rata.importo) + ' → ' + fmtNumIt(impDopo) +
                       ' CHF (IVA esclusa), insieme alla fattura.\n' : '') +
         (eccessoConTotale(c.id, dopo) > 0.005 ? 'Pagato in eccesso ' + String(header.valuta || 'CHF').toUpperCase() + ' ' + fmtNumIt(eccessoConTotale(c.id, dopo)) + ': il nuovo totale è sotto quanto è già stato pagato. I pagamenti non si toccano.\n' : '') +   // 104
         // 104.9f2 (controllo 104.9f, punto 2) — salvare scrive anche lo sconto salvato: la conferma lo nomina
-        (scCorr.campo ? 'Salvando, lo sconto per pagamento rapido diventa ' + String(header.valuta || 'CHF').toUpperCase() + ' ' + fmtNumIt(scCorr.campo.importo) +
-                        ' entro ' + scCorr.campo.giorni + ' giorni.\n' : '') +
+        // 104.9f3 (ricontrollo f2, NO) — caselle in errore: lo sconto salvato NON si tocca e lo si dice. Si toglie solo svuotando le caselle.
+        (scCorr.errore
+          ? (scPrimaCorr ? 'Lo sconto salvato resta com\'è (' + vCorr + ' ' + fmtNumIt(scPrimaCorr.importo) + ' entro ' + scPrimaCorr.giorni + ' giorni): ' +
+                           'le caselle dello sconto hanno un errore. ' + scCorr.errore + '\n'
+                         : 'Lo sconto per pagamento rapido non si salva: ' + scCorr.errore + '\n')
+          : scCorr.campo ? 'Salvando, lo sconto per pagamento rapido diventa ' + vCorr + ' ' + fmtNumIt(scCorr.campo.importo) + ' entro ' + scCorr.campo.giorni + ' giorni.\n'
+          : scPrimaCorr ? 'Lo sconto salvato si toglie (era ' + vCorr + ' ' + fmtNumIt(scPrimaCorr.importo) + ' entro ' + scPrimaCorr.giorni + ' giorni): le caselle dello sconto sono vuote.\n'
+          : '') +
         'Motivo: «' + c.motivo + '»\n\n' +
         'Numero e data di emissione restano. La versione di prima va nello storico della fattura e non si cancella.')) return
     await maybeSaveNewIbanToRubrica()
@@ -7518,8 +7525,9 @@ async function salvaCorrezione() {
       avvisoCambioCorr = 'Salvata SENZA il cambio (' + testoCambio(cambioCorr.cambio) + '): nel database manca ancora la colonna del cambio.'
     }
     // 104.8 — lo sconto salvato: non è fra i campi fermi di una emessa, si scrive qui a parte (come il cambio).
-    var avvisoScontoCorr = scCorr.avviso ? 'Correzione salvata, ma lo ' + scCorr.avviso : ''
-    if (!colonnaScontoAssente) {
+    var avvisoScontoCorr = scCorr.avviso ? 'Correzione salvata, ma lo ' + scCorr.avviso +
+      (scCorr.errore && scPrimaCorr ? ' Lo sconto salvato resta com\'è (' + vCorr + ' ' + fmtNumIt(scPrimaCorr.importo) + ' entro ' + scPrimaCorr.giorni + ' giorni).' : '') : ''
+    if (!colonnaScontoAssente && !scCorr.errore) {   // 104.9f3 — caselle in errore: sconto_cassa_* non si toccano
       var plSc = {}; metteScontoNelPayload(plSc, scCorr.campo)
       const { data: dSc, error: eSc } = await sb.from('tm_conta_fatture').update(plSc).eq('id', c.id).eq('azienda_id', currentAziendaId).select('id')
       if (eSc && erroreColonnaSconto(eSc)) colonnaScontoAssente = true
@@ -8052,6 +8060,7 @@ async function editFattura(id, correzione) {
     // 83 — dopo la rata, che riscrive il titolo.
     if (inCorrezione) {
       el('fatture-edit-title').textContent = 'Correzione della fattura n. ' + f.numero
+      if (correzione) correzione.scontoPrima = scontoCampoDi(f)   // 104.9f3 — lo sconto salvato prima: con le caselle in errore resta com'è
       impostaModoCorrezione(correzione)
     }
     // 104 — una fattura che ha già la sua riga, senza un calcolo da rifare: la tiene.
@@ -8383,7 +8392,7 @@ function scontoPerSalvare() {
     if (c && c.pronta && Math.round(c.pronta.saldo * 100) === Math.round(totaleEditorFattura() * 100)) out.campo = { giorni: c.pronta.giorni, importo: round2(c.pronta.sconto) }
     return out
   }
-  if (d.errore) { out.avviso = 'sconto per pagamento rapido NON salvato: ' + d.errore; return out }
+  if (d.errore) { out.avviso = 'sconto per pagamento rapido NON salvato: ' + d.errore; out.errore = d.errore; return out }   // 104.9f3 — la correzione allora non tocca lo sconto salvato
   out.campo = { giorni: d.giorni, importo: d.sconto }
   var cent = function (v) { return Math.round((safeNum(v) || 0) * 100) }
   var nell = fraseScontoNellEditor()
@@ -25436,9 +25445,11 @@ function compilaTestoSollecito(testo, v) {
     '[data 2º sollecito]': v.data2,
     '[data 2° sollecito]': v.data2,
     '[data 2º]': v.data2,
-    '[data 2°]': v.data2
+    '[data 2°]': v.data2,
+    '[valuta]': v.valuta || 'CHF'
   }
-  var out = String(testo || '')
+  // 104.9f3 (ricontrollo f2) — «CHF [importo]» scritto fisso nel testo (anche salvato prima) esce con la moneta della fattura.
+  var out = String(testo || '').split('CHF [importo]').join('[valuta] [importo]')
   Object.keys(mappa).forEach(function (k) {
     out = out.split(k).join(mappa[k] == null ? '—' : String(mappa[k]))
   })
@@ -25495,7 +25506,8 @@ function renderSollecitoPrint(d) {
     importo: fmtNumIt(d.residuo),
     nuovoTermine: fmtDate(d.nuovoTermine),
     data1: d.data1 ? fmtDate(d.data1) : null,
-    data2: d.data2 ? fmtDate(d.data2) : null
+    data2: d.data2 ? fmtDate(d.data2) : null,
+    valuta: String(d.valuta || 'CHF').toUpperCase()
   })
 
   // 61h — il calcolo in calce: SOLO sul terzo, e solo se le spese ci sono.
@@ -27896,7 +27908,9 @@ function statoQrSconto(f, righe, st) {
     q2.scontato = round2(st.iq.residuo - x.sconto)
   }
   if (!st.stampa) q2.rossi.push('il primo QR (' + (st.parziale ? 'residuo' : 'saldo intero') + ') non si stampa: senza il primo, nemmeno il secondo.')
-  if (q2.rossi.length || !st.dati) return q2
+  // 104.9f3 (ricontrollo f2) — con un motivo rosso il secondo QR non si stampa: nessun importo scontato (era «totale − sconto» anche col residuo).
+  if (q2.rossi.length) { q2.scontato = null; return q2 }
+  if (!st.dati) return q2
   var msg = QRF.pulisciTesto('Fattura ' + f.numero + '. ' + q2.nota)
   if (msg.length > 140) msg = QRF.pulisciTesto(q2.nota)
   q2.dati = Object.assign({}, st.dati, { importo: q2.scontato, messaggio: msg })
@@ -28024,12 +28038,16 @@ function boxQrScontoHtml(f, q2) {
   if (q2 && q2.tardi) {   // 104.9e3 (A1)
     return '<div class="qrapp-sconto-no">✂️ Secondo QR (importo scontato): nessuno. Incasso dopo il termine dello sconto: lo sconto non spetta, il QR qui sopra chiede il residuo.</div>'
   }
+  if ((!q2 || !q2.previsto) && valutaNonChf(f)) {   // 104.9f3 — in EUR il secondo QR non si fa e lo sconto non si salva
+    return '<div class="qrapp-sconto-no">✂️ Secondo QR (importo scontato): nessuno. Si fa solo per le fatture in CHF; in ' + esc(valutaNonChf(f)) +
+      ' lo sconto per pagamento rapido si registra a mano quando arriva il pagamento.</div>'
+  }
   if (!q2 || !q2.previsto) {
     return '<div class="qrapp-sconto-no">✂️ Secondo QR (importo scontato): nessuno. Si fa quando la fattura ha la frase dello sconto ' +
       '(«➕ Metti la frase nella fattura», nella modifica della fattura).</div>'
   }
   return '<div class="qrapp-sconto">' +
-    '<div class="qrapp-sconto-titolo">✂️ Secondo QR: importo scontato' + (q2.scontato != null ? ' <span class="qrapp-importo-2">CHF ' + esc(fmtNumIt(q2.scontato)) + '</span>' : '') + '</div>' +
+    '<div class="qrapp-sconto-titolo">✂️ Secondo QR: importo scontato' + (q2.stampa && q2.scontato != null ? ' <span class="qrapp-importo-2">CHF ' + esc(fmtNumIt(q2.scontato)) + '</span>' : '') + '</div>' +
     (q2.stampa
       ? '<div class="fase-banner ok"><span class="icon" aria-hidden="true">✅</span><div class="msg">Si stampa sulla pagina dopo il primo QR, con sopra in grande: «' + esc(q2.nota) + '». ' +
           'Sconto CHF ' + esc(fmtNumIt(q2.sconto)) + ' su CHF ' + esc(fmtNumIt(q2.saldo)) + (q2.parziale ? ' (il residuo: già pagati CHF ' + esc(fmtNumIt(q2.iq.pagato)) + ')' : '') + '. ' +
@@ -31083,11 +31101,25 @@ function nonScontoDetto(id, frase) {
 // La frase trovata, se va chiesta: fattura emessa (non nota di credito, non ferma), senza sconto salvato né della rata, e non già
 // detta «Non è uno sconto» in questo browser. Altrimenti null.
 function scontoDaChiedere(f) {
+  if (valutaNonChf(f)) return null   // 104.9f3 — in EUR lo sconto non si salva (scontoEurDaDire)
+  return scontoTrovatoSenzaRisposta(f)
+}
+function scontoTrovatoSenzaRisposta(f) {
   if (!f || f.tipo === 'nota_credito' || f.stato !== 'emessa' || stralcioAttivo(f.id)) return null
   if (scontoCassaFattura(f) || scontoCampoDi(f)) return null
   var tr = scontiTrovatoCache[f.id]
   if (!tr || nonScontoDetto(f.id, tr.frase)) return null
   return tr
+}
+// 104.9f3 (Direttore, ricontrollo f2) — fattura in EUR (o altra moneta non CHF): lo sconto per pagamento rapido NON si salva, è la
+// regola di prima (in EUR lo sconto si fa a mano). La frase trovata si dice con «Ok, capito» (ricordato come «Non è uno sconto»).
+// Le fatture non CHF che hanno GIÀ uno sconto salvato (o della rata) restano come sono: qui non si chiede niente.
+function valutaNonChf(f) {
+  var v = String((f && f.valuta) || 'CHF').toUpperCase()
+  return v !== 'CHF' ? v : ''
+}
+function scontoEurDaDire(f) {
+  return valutaNonChf(f) ? scontoTrovatoSenzaRisposta(f) : null
 }
 // Lo sconto salvato e il testo dicono cose diverse (solo con una lettura chiara): il cliente legge il testo. Torna la frase o ''.
 function avvisoScontoDiverso(f) {
@@ -31102,8 +31134,15 @@ function avvisoScontoDiverso(f) {
 }
 // Il riquadro giallo sotto i tasti: la domanda, o l'avviso del testo diverso. '' se non serve.
 function domandaScontoTestoHtml(f, cambia) {
-  var tr = cambia ? scontiTrovatoCache[f.id] : scontoDaChiedere(f)
   var id = esc(f.id), v = esc(String(f.valuta || 'CHF').toUpperCase())
+  var te = cambia ? null : scontoEurDaDire(f)
+  if (te) {   // 104.9f3 — in EUR niente «💾 Salva»
+    return '<div class="avviso-tasto sconto-domanda sconto-eur" id="sconto-domanda"><span aria-hidden="true">⚠️</span> <span>Nel testo c’è uno sconto per pagamento rapido: «' +
+      esc(te.frase) + '». Fattura in ' + v + ': lo sconto per pagamento rapido non si salva. Quando arriva il pagamento, lo registri a mano.</span>' +
+      '<div class="sconto-domanda-tasti"><button type="button" class="btn-secondary" onclick="nonEUnoSconto(&#39;' + id + '&#39;, true)">✔️ Ok, capito</button></div></div>'
+  }
+  if (cambia && valutaNonChf(f)) return ''
+  var tr = cambia ? scontiTrovatoCache[f.id] : scontoDaChiedere(f)
   if (tr) {
     var imp = (tr.importo > 0 && String(f.valuta || 'CHF').toUpperCase() === 'CHF') ? fmtNumIt(tr.importo) : ''
     return '<div class="avviso-tasto sconto-domanda" id="sconto-domanda"><span aria-hidden="true">⚠️</span> <span>Nel testo c’è uno sconto per pagamento rapido: «' +
@@ -31118,7 +31157,7 @@ function domandaScontoTestoHtml(f, cambia) {
   var dv = avvisoScontoDiverso(f)
   if (!dv) return ''
   return '<div class="avviso-tasto sconto-diverso" id="sconto-domanda"><span aria-hidden="true">⚠️</span> <span>' + esc(dv) + '</span> ' +
-    '<button type="button" class="btn-secondary" onclick="cambiaScontoSalvato(&#39;' + id + '&#39;)">✏️ Cambia lo sconto salvato</button></div>'
+    (valutaNonChf(f) ? '' : '<button type="button" class="btn-secondary" onclick="cambiaScontoSalvato(&#39;' + id + '&#39;)">✏️ Cambia lo sconto salvato</button>') + '</div>'   // 104.9f3 — in EUR non si cambia
 }
 // «1'000.00», «1 000,50», «30» → numero; null se non è un importo.
 function importoDaCasella(t) {
@@ -31133,6 +31172,7 @@ function esitoDomandaSconto(testo) {
 async function salvaScontoDalTesto(id) {
   var f = currentDetailFattura
   if (!f || f.id !== id) return
+  if (valutaNonChf(f)) { esitoDomandaSconto('Fattura in ' + valutaNonChf(f) + ': lo sconto per pagamento rapido non si salva. Quando arriva il pagamento, lo registri a mano.'); return }   // 104.9f3
   var imp = importoDaCasella(el('sconto-domanda-importo') ? el('sconto-domanda-importo').value : '')
   var g = Number(String(el('sconto-domanda-giorni') ? el('sconto-domanda-giorni').value : '').trim())
   var tot = safeNum(f.totale) || 0
@@ -31153,12 +31193,14 @@ async function salvaScontoDalTesto(id) {
   await viewFattura(id)
   showCantieriBanner('ok', 'Sconto per pagamento rapido salvato alle ' + oraAdesso() + ': ' + vSc + ' ' + fmtNumIt(imp) + ' entro ' + g + ' giorni.')
 }
-function nonEUnoSconto(id) {
+function nonEUnoSconto(id, eur) {
   var tr = scontiTrovatoCache[id]
   if (!tr) return
   try { localStorage.setItem(chiaveNonSconto(id, tr.frase), '1') } catch (_) { esitoDomandaSconto('Questo browser non può ricordare la risposta.'); return }
   var box = el('sconto-domanda')
-  if (box) box.outerHTML = '<div class="sol-stato-riga sconto-tasto-nota" id="sconto-domanda">✂️ Ricordato in questo browser: la frase non è uno sconto. Nessuno sconto salvato.</div>'
+  if (box) box.outerHTML = '<div class="sol-stato-riga sconto-tasto-nota" id="sconto-domanda">' + (eur
+    ? '✂️ Ricordato in questo browser: lo sconto di questa fattura si registra a mano quando arriva il pagamento.'
+    : '✂️ Ricordato in questo browser: la frase non è uno sconto. Nessuno sconto salvato.') + '</div>'
   if (currentDetailFattura && currentDetailFattura.id === id) viewFattura(id)
 }
 // 104.9f2 (controllo 104.9f) — «↩️ Annulla» in «✏️ Cambia»: torna all'avviso, niente salvato.
@@ -33838,22 +33880,26 @@ function datiMailFattura(f, righe) {
     oggetto: oggettoFatturaPerMail(f, righe),
     importo: fmtNumIt(safeNum(f.totale) || 0),
     scadenza: f.data_scadenza ? fmtDate(f.data_scadenza) : '',
-    sconto: rigaScontoMail(f)
+    sconto: rigaScontoMail(f),
+    valuta: String(f.valuta || 'CHF').toUpperCase()   // 104.9f3 — «Importo: CHF [importo]» esce con la moneta della fattura
   }
 }
 // I segnaposto, sostituiti. Una riga che resta vuota perché il dato non c'è (lo sconto, la scadenza) sparisce.
 function compilaTestoMail(testo, v) {
-  var righe = String(testo || '').replace(/\r\n/g, '\n').split('\n')
+  // 104.9f3 (ricontrollo f2) — la moneta scritta fissa nel modello («CHF [importo]», anche nei modelli già salvati) è quella della
+  // fattura: per una fattura in EUR esce «EUR 300.00». [valuta] = la moneta, anche da sola.
+  var righe = String(testo || '').replace(/\r\n/g, '\n').replace(/CHF \[importo\]/g, '[valuta] [importo]').split('\n')
   var fuori = []
   righe.forEach(function (riga) {
     var vuota = false
-    var r = riga.replace(/\[(nome|documento|numero|data|oggetto|importo|scadenza|sconto)\]/g, function (_, k) {
+    var r = riga.replace(/\[(nome|documento|numero|data|oggetto|importo|scadenza|sconto|valuta)\]/g, function (_, k) {
+      if (k === 'valuta') return v.valuta || 'CHF'
       var x = v[k] == null ? '' : String(v[k])
       if (!x) vuota = true
       return x
     })
     if (vuota) r = r.replace(/ per: \.$/, '.')   // «per: .» senza oggetto
-    if (vuota && !r.replace(/[\s:.,;–-]|CHF|Da pagare entro il|per/g, '').trim()) return   // la riga non dice più niente
+    if (vuota && !r.replace(/[\s:.,;–-]|CHF|EUR|USD|Da pagare entro il|per/g, '').trim()) return   // la riga non dice più niente
     fuori.push(r)
   })
   return fuori.join('\n').replace(/\n{3,}/g, '\n\n').trim()
