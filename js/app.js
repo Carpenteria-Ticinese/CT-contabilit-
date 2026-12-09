@@ -30630,7 +30630,26 @@ function fraseDaInizio(t, inizio) {
 // riunisce mai niente. Lo sconto resta «a mano», con la riga gialla e la ⚠️ al ✂️. La riunione delle migliaia della 104.9e5 è tolta.
 // Un a capo PRIMA di «sconto di» non conta; uno DOPO la moneta o dopo un importo finito (con i decimali: «30.00», «30.–») chiude la frase.
 var RE_INIZIO_FISSO = /^In\s+caso\s+di\s+pagamento\s+entro\s+\d{1,3}\s+giorni\s+dalla\s+data\s+di\s+emissione\s+della\s+fattura,?\s+è\s+previsto\s+uno\s+sconto\s+di/i
+// 104.9e8 (Direttore) — caratteri di formato o invisibili: classi Unicode Cf, Mn, Me, Co, Cn, Cc (non l'a capo), Cs, e i
+// riempitivi Hangul U+3164, U+115F, U+1160, U+FFA0. Se il browser non conosce \p{…}, una lista di intervalli (fallback).
+var RE_FORMATO = null
+try { RE_FORMATO = new RegExp('[\\p{Cf}\\p{Mn}\\p{Me}\\p{Co}\\p{Cn}\\p{Cc}\\p{Cs}]', 'u') } catch (_) { RE_FORMATO = null }
+var RIEMPITIVI = [0x3164, 0x115f, 0x1160, 0xffa0]
+// 104.9e8 — nella frase fissa diventano uno spazio normale solo: spazio, tab, U+00A0, U+202F (gli spazi ammessi nelle migliaia).
+var RE_SPAZI_OK = new RegExp('[ \t' + String.fromCharCode(0xa0, 0x202f) + ']+', 'g')
+function carattereInvisibile(ch) {
+  if (!ch || ch === '\n') return false
+  var c = ch.charCodeAt(0)
+  if (RIEMPITIVI.indexOf(c) >= 0) return true
+  if (RE_FORMATO) return RE_FORMATO.test(ch)
+  return c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0xad || (c >= 0x300 && c <= 0x36f) || c === 0x61c || c === 0x17b4 || c === 0x17b5 ||
+    (c >= 0x180b && c <= 0x180f) || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) ||
+    (c >= 0xfe00 && c <= 0xfe0f) || c === 0xfeff || (c >= 0xfff0 && c <= 0xfffb) || (c >= 0xd800 && c <= 0xf8ff)
+}
+function haInvisibili(s) { for (var i = 0; i < s.length; i++) if (carattereInvisibile(s.charAt(i))) return true; return false }
+function togliInvisibili(s) { var o = ''; for (var i = 0; i < s.length; i++) if (!carattereInvisibile(s.charAt(i))) o += s.charAt(i); return o }
 function aCapoVicinoImporto(dopo) {   // `dopo` = il testo subito dopo «sconto di», con gli a capo come \n
+  dopo = togliInvisibili(dopo)   // 104.9e8 (R9) — «CHF 1» + U+200B ↵ «000.00»: l'a capo conta lo stesso
   var d1 = dopo.search(/\d/)
   if (d1 < 0) return false
   var prima = dopo.slice(0, d1)
@@ -30652,32 +30671,45 @@ function aCapoVicinoImporto(dopo) {   // `dopo` = il testo subito dopo «sconto 
   if (!conMoneta && /^(?:CHF|fr\.?|franchi)(?![a-z])/i.test(poi)) return true   // «30» ↵ «CHF»
   return false
 }
-// 104.9e7 (Direttore, punto 2) — una cifra con uno spazio (o un carattere invisibile) dentro, che non è un separatore delle
-// migliaia valido: «CHF 1 00.00» (si leggeva 1), «CHF 3» + spazio invisibile + «0.00» (si leggeva 3). Valido solo: un solo spazio,
-// apostrofo o ’ fra gruppi di esattamente 3 cifre dopo il primo (1–3 cifre): «CHF 1 000.00», «CHF 1'000.00». `dopo` come sopra
-// (spazi già ridotti a uno; i caratteri invisibili restano: U+200B–U+200D, U+2060, U+00AD).
-var INVISIBILI = '\u200b\u200c\u200d\u2060\u00ad'
-var RE_INVISIBILI = new RegExp('[' + INVISIBILI + ']')
-function cifraNonChiara(dopo) {
+// 104.9e7 (Direttore, punto 2) e 104.9e8 (Direttore: LISTA BIANCA, niente più liste di caratteri vietati) — l'importo della frase
+// fissa, dalla prima cifra dopo «sconto di» alla fine, compresi i caratteri attaccati all'ultima cifra fino alla moneta, al punto,
+// all'a capo o allo spazio normale, può avere SOLO: cifre; un separatore delle migliaia (spazio normale — U+00A0 e U+202F sono già
+// diventati spazio —, ' o ’) con gruppi di esattamente 3 cifre dopo un primo gruppo di 1–3; i decimali «.00», «,00» o «.–».
+// Ogni altro carattere attaccato a una cifra o fra due cifre = importo non chiaro. Un carattere invisibile in QUALSIASI punto fra
+// «sconto di» e la fine dell'importo = non chiaro. Torna null (chiaro o non è il caso), 'cifra' (uno spazio o un invisibile fra
+// due cifre: la frase lo dice) o 'segno' (un altro carattere vicino alle cifre). `dopo` come sopra.
+function importoNonChiaro(dopo) {
   var d1 = dopo.search(/\d/)
-  if (d1 < 0) return false
-  if (!new RegExp('^[\\s' + INVISIBILI + ']*(?:(?:CHF|fr\\.?|franchi)[\\s' + INVISIBILI + ']*)?$', 'i').test(dopo.slice(0, d1))) return false
-  var tok = dopo.slice(d1).match(new RegExp('^\\d+(?:[ \'’' + INVISIBILI + ']+\\d+)*'))[0]
-  var gruppi = tok.split(/[^\d]+/)
-  if (gruppi.length < 2) return false
-  if (RE_INVISIBILI.test(tok)) return true
-  if (/[^\d][^\d]/.test(tok)) return true   // due separatori di fila: «1 '000»
-  if (gruppi[0].length > 3) return true
-  for (var i = 1; i < gruppi.length; i++) if (gruppi[i].length !== 3) return true
-  return false
+  if (d1 < 0) return null
+  var prima = dopo.slice(0, d1)
+  if (!/^[^\dA-Za-z]*(?:(?:CHF|fr\.?|franchi)[^\dA-Za-z]*)?$/i.test(prima)) return null   // dopo «sconto di» non c'è subito un importo
+  if (haInvisibili(prima)) return 'segno'
+  var resto = dopo.slice(d1)
+  var m = resto.match(/^(?:\d{1,3}(?:[ '’]\d{3}(?!\d))+|\d+)(?:[.,]\d{2}(?!\d)|[.,][-–]+)?/)[0]
+  var finito = /[.,](?:\d{2}|[-–]+)$/.test(m)
+  var dopoNum = resto.slice(m.length)
+  var att = dopoNum.match(/^[^ \nA-Za-z]*/)[0]   // attaccato all'importo, fino a uno spazio normale, un a capo o una lettera
+  if (att) {
+    var finoCifra = att.match(/^[^\d]*/)[0]
+    if (finoCifra.length < att.length) {   // dopo c'è un'altra cifra: qualcosa fra due cifre
+      return /^\s*$/.test(togliInvisibili(finoCifra)) ? 'cifra' : 'segno'
+    }
+    if (att !== '.' && att !== ',') return 'segno'   // solo il punto o la virgola di fine frase
+  }
+  var poi = dopoNum.slice(att.length)
+  if (!finito && !att && poi.charAt(0) === ' ') {   // «CHF 1 00.00», «30 0 CHF», «CHF 1 '000.00»: uno spazio e poi altre cifre
+    var t2 = poi.slice(1).match(/^[^ \n]*/)[0]
+    if (/^[^A-Za-z]*\d/.test(t2)) return 'cifra'
+  }
+  return null
 }
 function testiFissiDaTesto(testo, spezzati) {
-  var raw = String(testo || '').replace(/\r\n?|[\u2028\u2029\u0085\v\f]/g, '\n').replace(/[^\S\n]+/g, ' ')
+  var raw = String(testo || '').replace(/\r\n?|[\u2028\u2029\u0085\v\f]/g, '\n').replace(RE_SPAZI_OK, ' ')   // 104.9e8: solo questi spazi; gli altri (e U+FEFF) restano e si giudicano
   var out = [], re = /In caso di pagamento entro/gi, m
   while ((m = re.exec(raw))) {
     var ini = raw.slice(m.index).match(RE_INIZIO_FISSO)
     var perche = !ini ? null : aCapoVicinoImporto(raw.slice(m.index + ini[0].length)) ? 'acapo'
-      : cifraNonChiara(raw.slice(m.index + ini[0].length)) ? 'cifra' : null   // 104.9e7
+      : importoNonChiaro(raw.slice(m.index + ini[0].length))   // 104.9e7, e8 (lista bianca)
     if (perche) {   // 104.9e6
       if (spezzati) spezzati.push({ giorni: Number((ini[0].match(/entro\s+(\d{1,3})/i) || [])[1]) || null, perche: perche })
       continue
@@ -30699,8 +30731,14 @@ var FRASE_SCONTO_SPEZZATO = 'Nella frase dello sconto («In caso di pagamento en
 // 104.9e7 (Direttore, punto 2) — una cifra con uno spazio o un carattere invisibile dentro («CHF 1 00.00»): frase propria, che dice il vero.
 var FRASE_SCONTO_CIFRA = 'Nella frase dello sconto («In caso di pagamento entro …») l\'importo non è chiaro (uno spazio o un carattere invisibile fra le cifre): ' +
   'l\'app non è sicura di quanto è lo sconto. Correggi il testo. Finché non è corretto, per l\'app non è uno sconto di cassa.'
-function fraseSpezzato(perche) { return perche === 'cifra' ? FRASE_SCONTO_CIFRA : FRASE_SCONTO_SPEZZATO }
-function motivoSpezzato(perche) { return perche === 'cifra' ? 'l\'importo non è chiaro: uno spazio o un carattere invisibile fra le cifre' : 'c\'è un a capo vicino all\'importo' }
+// 104.9e8 — un altro carattere vicino alle cifre («CHF 1.000,00», «30.00)», un carattere invisibile prima o dopo l'importo).
+var FRASE_SCONTO_SEGNO = 'Nella frase dello sconto («In caso di pagamento entro …») l\'importo non è chiaro (un segno o un carattere invisibile vicino all\'importo): ' +
+  'l\'app non è sicura di quanto è lo sconto. Correggi il testo. Finché non è corretto, per l\'app non è uno sconto di cassa.'
+function fraseSpezzato(perche) { return perche === 'cifra' ? FRASE_SCONTO_CIFRA : perche === 'segno' ? FRASE_SCONTO_SEGNO : FRASE_SCONTO_SPEZZATO }
+function motivoSpezzato(perche) {
+  return perche === 'cifra' ? 'l\'importo non è chiaro: uno spazio o un carattere invisibile fra le cifre'
+    : perche === 'segno' ? 'l\'importo non è chiaro: un segno o un carattere invisibile vicino all\'importo' : 'c\'è un a capo vicino all\'importo'
+}
 // 104.9e6 (Direttore) — protezione in più: un testo fisso con uno sconto più grande del 10 % del totale (la soglia di avvisoScontoAlto,
 // SOGLIA_SCONTO_TESTO) non vale da solo: resta a mano, con la riga gialla.
 function scontoFissoTroppo(sconto, totale) {
