@@ -12374,7 +12374,8 @@ function renderAcquistoDetail(a, righe, erroreRighe) {
   // 79·1 — l'avviso della conferma, in cima alla scheda.
   html('acquisti-avviso-conferma', bloccoAvvisoConferma(a))
 
-  // 105 — annullata: si guarda soltanto. Il database rifiuta ogni cambio.
+  // 105 — annullata: si guarda soltanto. Il database (CONT_105d) rifiuta ogni cambio: campi,
+  // righe, rate, pagamenti, classificazioni e allegati (togliere, cambiare, aggiungere).
   if (a.annullato_il) {
     html('acquisti-detail-actions',
       '<div class="fase-banner err" role="status"><span class="icon" aria-hidden="true">🚫</span><div class="msg">' +
@@ -12457,11 +12458,11 @@ async function loadAcquistiList() {
   }
 }
 
-// 105 — senza CONT_105b sul database la colonna annullato_il non c'è: lo si dice in parole.
+// 105 — senza CONT_105d sul database la colonna annullato_il non c'è: lo si dice in parole.
 function testoErroreSql105(e) {
   var m = String((e && e.message) || e || '')
   if (/annullato_(il|motivo|da)/.test(m) && (String((e && e.code) || '') === '42703' || /does not exist|schema cache|not find/i.test(m))) {
-    return 'manca l\'SQL CONT_105 sul database (annullo di fatture d\'acquisto e movimenti): chiedi al Direttore. (' + m + ')'
+    return 'manca l\'SQL CONT_105d sul database (annullo di fatture d\'acquisto e movimenti): chiedi al Direttore. (' + m + ')'
   }
   return m
 }
@@ -13913,7 +13914,7 @@ async function annullaDocumentoContabile(tabella, id, descrizione, bannerId) {
   } catch (e) {
     var msg = (e && e.message) || String(e)
     if (/tm_conta_annulla_documento/.test(msg) && /not find|does not exist|schema cache/i.test(msg)) {
-      msg = 'manca l\'SQL CONT_105 sul database: chiedi al Direttore. Niente è cambiato.'
+      msg = 'manca l\'SQL CONT_105d sul database: chiedi al Direttore. Niente è cambiato.'
     } else if (/password_recente|Riscrivi la password/i.test(msg)) {
       msg = 'la password vale 5 minuti: premi di nuovo «🚫 Annulla» e riscrivila. Niente è cambiato.'
     }
