@@ -587,14 +587,14 @@ async function confermaPasswordLogin() {
     var giusta = await verificaPasswordLogin(pw)
     pw = null
     if (!giusta) {
-      showFattureBanner('pw-errore', 'err', 'Password sbagliata. Non ho aperto niente.')
+      showFattureBanner('pw-errore', 'err', 'Password sbagliata: non è stato fatto niente. Riscrivila.')   // 105 — vale per aprire e per annullare
       inp.focus()
       return
     }
     chiudiPasswordLogin(true)
   } catch (e) {
     pw = null
-    showFattureBanner('pw-errore', 'err', 'Non ho aperto niente: ' + (e.message || e))
+    showFattureBanner('pw-errore', 'err', 'Password non controllata, non è stato fatto niente: ' + (e.message || e))
   } finally {
     if (btn) btn.disabled = false
   }
@@ -1010,7 +1010,7 @@ async function loadCanalA() {
 }
 
 // ─── CANALE B — legge tm_conta_movimenti_propri ────────────────────────────
-async function loadCanalB() {
+async function loadCanalB(opz) {   // opz.ferma (file per il fiduciario): un errore ferma, non dà []
   await richiediAccesso('loadCanalB')   // 52·B1: mai un elenco vuoto per silenzio
   try {
     const { data, error } = await leggiTutto(function () { return sb
@@ -1042,6 +1042,8 @@ async function loadCanalB() {
     console.warn('Canale B:', e.message)
     // 105 (prova d'uso 10.12) — prima solo in console: «PROPRI 0» sembrava «nessun movimento». Si dice a schermo.
     canalAErrori.push('Spese della ditta (movimenti propri): ' + testoErroreSql105(e))
+    // 105 (controllo 10.12, NO-3) — nel file per il fiduciario: niente file senza questi costi.
+    if (opz && opz.ferma) throw new Error('Spese della ditta (movimenti propri): ' + testoErroreSql105(e))
     return []
   }
 }
@@ -3907,9 +3909,11 @@ async function startEditMovimento(id) {
     if (error) throw error
     // 105 — un movimento annullato non apre il modulo: si dice e basta.
     if (data && data.annullato_il) {
-      alert('🚫 Movimento ANNULLATO il ' + fmtDate(String(data.annullato_il).slice(0, 10)) +
-        (data.annullato_motivo ? '.\nMotivo: «' + data.annullato_motivo + '»' : '') +
-        '.\n\nNon si modifica più: resta nella storia (10 anni) e non conta nei totali, nelle scadenze e nel file per il fiduciario.')
+      var testoAnn = 'Movimento ANNULLATO il ' + fmtDate(String(data.annullato_il).slice(0, 10)) +
+        (data.annullato_motivo ? '. Motivo: «' + data.annullato_motivo + '»' : '') +
+        '. Non si modifica più: resta nella storia (10 anni) e non conta nei totali, nelle scadenze e nel file per il fiduciario.'
+      // 105 (controllo 10.12) — accanto alla riga cliccata (Archivio, Scadenze…); la finestra solo se non c'è un clic
+      if (!avvisoAccantoAlClic(testoAnn, '🚫')) alert('🚫 ' + testoAnn)
       return
     }
 
@@ -3986,18 +3990,21 @@ function exitEditMode() {
 
 async function annullaMovimento(id, descrizione) {   // 105 — era deleteMovimento: niente più DELETE
   if (!currentAziendaId) return
+  // 105 (controllo 10.12, NO-2) — il riquadro della pagina dove si è: «Da classificare» o «Spese della ditta».
+  var banner = currentPage === 'movimenti' ? 'movimenti-banner' : 'inserimento-banner'
   if (isBloccato('proprio', id)) {
-    esitoAnnullo('inserimento-banner', 'err', 'questo movimento è in un periodo consegnato (bloccato): non si annulla. Niente è cambiato.')
+    esitoAnnullo(banner, 'err', 'questo movimento è in un periodo consegnato (bloccato): non si annulla. Niente è cambiato.')
     return
   }
-  var ok = await annullaDocumentoContabile('tm_conta_movimenti_propri', id, descrizione || '', 'inserimento-banner')
+  var ok = await annullaDocumentoContabile('tm_conta_movimenti_propri', id, descrizione || '', banner)
   if (!ok) return
   if (editingMovimentoId === id) exitEditMode()
   try {
     await loadRecentiInseriti()
     await refreshDaClassificareCount()
-    if (currentPage === 'movimenti') await loadDaClassificare()
+    if (currentPage === 'movimenti') await loadDaClassificare()   // svuota il riquadro: l'esito si rimette sotto
   } catch (_) { /* refresh UI non bloccante */ }
+  esitoAnnullo(banner, 'ok', ultimoEsitoAnnulloOk)
 }
 var deleteMovimento = annullaMovimento
 
@@ -4404,7 +4411,7 @@ async function loadExportDataset(force) {
     // 105 · C6 — le fonti mancate si copiano SUBITO: un'altra parte che richiama
     // loadCanalA (es. il conteggio «Da classificare») azzera canalAErrori.
     erroriCanalA = canalAErrori.slice()
-    var canalB = await loadCanalB()
+    var canalB = await loadCanalB({ ferma: true })   // 105 (NO-3) — non lette = file fermo
     movimentiAll = canalA.concat(canalB)
   } catch (e) { throw erroreLetturaExport('movimenti (App Cantieri e inseriti a mano)', e) }
 
@@ -12243,8 +12250,10 @@ function showAcquistiView(which) {
 }
 
 // ── Vista di SOLA LETTURA della fattura d'acquisto ───────────────────────────
+var acquistoInVistaId = null   // 105 — la scheda aperta (per l'esito dell'annullo)
 async function viewAcquisto(id) {
   if (!currentAziendaId) return
+  acquistoInVistaId = id
   showAcquistiView('detail')
   html('acquisti-detail-banner', '')
   html('acquisti-detail-actions', '')
@@ -13406,6 +13415,13 @@ async function editAcquisto(id) {
   try {
     const { data, error } = await sb.from('tm_conta_fatture_acquisto').select('*').eq('id', id).eq('azienda_id', currentAziendaId).single()
     if (error) throw error
+    // 105 (controllo 10.12) — annullata (anche da un'altra finestra): il modulo non si apre.
+    if (data && data.annullato_il) {
+      await viewAcquisto(id)
+      showFattureBanner('acquisti-detail-banner', 'warn', '🚫 Questa fattura è annullata: non si modifica più. ' +
+        'Resta nella storia (10 anni) e non conta nei totali.')
+      return
+    }
     // 56·4a — le righe. Se non si leggono il form NON si apre: salvare con
     // l'editor vuoto le cancellerebbe (replaceRigheAcquisto cancella e
     // riscrive), e un errore chiaro e' meglio di righe sparite in silenzio.
@@ -13820,14 +13836,27 @@ document.addEventListener('click', function (ev) {
 function togliAvvisiAnnullo() {
   document.querySelectorAll('.avviso-annullo-vicino').forEach(function (n) { n.parentNode && n.parentNode.removeChild(n) })
 }
+// 105 (controllo 10.12) — l'ultimo elemento cliccato (tasto, riga dell'elenco): un avviso che nasce
+// da lui gli va accanto. Vale 15 secondi: oltre, il clic è di un'altra cosa.
+var ultimoClic = { el: null, t: 0 }
+document.addEventListener('click', function (ev) {
+  var b = ev.target && ev.target.closest ? ev.target.closest('button, [onclick]') : null   // anche la riga o la scheda (telefono) dell'elenco
+  if (b) { ultimoClic.el = b; ultimoClic.t = Date.now() }
+}, true)
+function avvisoAccantoAlClic(testo, icona) {
+  var b = ultimoClic.el && Date.now() - ultimoClic.t < 15000 ? ultimoClic.el : null
+  return !!b && avvisoAccantoElemento(b, testo, icona)
+}
 function avvisoAccantoAnnullo(testo) {
+  return avvisoAccantoElemento(tastoAnnulloPremuto, testo)
+}
+function avvisoAccantoElemento(b, testo, icona) {
   togliAvvisiAnnullo()
-  var b = tastoAnnulloPremuto
   if (!b || !b.isConnected) return false
   var box = document.createElement('div')
   box.className = 'avviso-tasto avviso-annullo-vicino'
   box.setAttribute('role', 'alert')
-  box.innerHTML = '<span aria-hidden="true">⚠️</span> <span>' + escRighe(testo) + '</span>' +
+  box.innerHTML = '<span aria-hidden="true">' + (icona || '⚠️') + '</span> <span>' + escRighe(testo) + '</span>' +
     '<button type="button" class="btn-secondary" onclick="togliAvvisiAnnullo()">✖ Chiudi</button>'
   var tr = b.closest('tr'), dove
   if (tr && tr.parentNode) {
@@ -13884,8 +13913,8 @@ async function motivoPerNonAnnullare(tabella, id) {
 }
 
 // Il motivo, scritto da chi annulla: almeno 5 caratteri. null = ha rinunciato.
-function chiediMotivoAnnullo(cosa, descrizione) {
-  var testo = cosa + (descrizione ? ' «' + descrizione + '»' : '') + ' verrà ANNULLATO.\n\n' +
+function chiediMotivoAnnullo(cosa, descrizione, femminile) {
+  var testo = cosa + (descrizione ? ' «' + descrizione + '»' : '') + ' verrà ' + (femminile ? 'ANNULLATA' : 'ANNULLATO') + '.\n\n' +
     'Non sparisce: resta nella storia con chi, quando e il motivo, e non conta più nei totali, nelle scadenze e nel file per il fiduciario.\n\n' +
     'Scrivi il motivo (almeno 5 lettere):'
   for (var tentativi = 0; tentativi < 10; tentativi++) {
@@ -13899,6 +13928,7 @@ function chiediMotivoAnnullo(cosa, descrizione) {
 }
 
 // Ritorna true se annullato, false se no (e lo ha già detto a schermo).
+var ultimoEsitoAnnulloOk = ''
 async function annullaDocumentoContabile(tabella, id, descrizione, bannerId) {
   var cosa = COSA_DI_TABELLA[tabella]
   if (!cosa || !currentAziendaId) return false
@@ -13918,7 +13948,7 @@ async function annullaDocumentoContabile(tabella, id, descrizione, bannerId) {
     esitoAnnullo(bannerId, 'err', cosa + ' non si annulla: ' + motivoNo + '. Niente è cambiato.')
     return false
   }
-  var motivo = chiediMotivoAnnullo(cosa, descrizione)
+  var motivo = chiediMotivoAnnullo(cosa, descrizione, tabella === 'tm_conta_fatture_acquisto')   // «la fattura … ANNULLATA»
   if (motivo === null) return false
   var passata = await chiediPasswordLogin('Stai per annullare: ' + (descrizione || cosa) + '.')
   if (!passata) return false
@@ -13927,7 +13957,8 @@ async function annullaDocumentoContabile(tabella, id, descrizione, bannerId) {
     if (error) throw error
     if (!data || data.id !== id) throw new Error('il database non ha confermato l\'annullo: ricarica la pagina e controlla.')
     // showFattureBanner scrive il testo con escRighe: niente esc() qui (il 26.11 il motivo usciva con &amp;).
-    esitoAnnullo(bannerId, 'ok', '🚫 Annullato. Resta nella storia con il motivo: «' + motivo + '».')
+    ultimoEsitoAnnulloOk = '🚫 Annullato. Resta nella storia con il motivo: «' + motivo + '».'
+    esitoAnnullo(bannerId, 'ok', ultimoEsitoAnnulloOk)
     return true
   } catch (e) {
     var msg = (e && e.message) || String(e)
@@ -13944,14 +13975,26 @@ async function annullaDocumentoContabile(tabella, id, descrizione, bannerId) {
 async function annullaAcquisto(id) {
   var a = (acquistiList || []).filter(function (x) { return x.id === id })[0]
   var descr = a ? ((a.fornitore || '') + (a.numero_fornitore ? ' n. ' + a.numero_fornitore : '')).trim() : ''
-  var ok = await annullaDocumentoContabile('tm_conta_fatture_acquisto', id, descr, 'acquisti-list-banner')
+  // 105 (controllo 10.12, NO-1) — premuto dalla SCHEDA: l'esito nel riquadro della scheda (sopra
+  // i tasti) e la scheda si rilegge: annullata = sola lettura, niente «✏️ Modifica», niente
+  // «➕ Registra pagamento», niente «🚫 Annulla». Dall'elenco: il riquadro dell'elenco, come prima.
+  var dallaScheda = schedaAcquistoAperta(id)
+  var ok = await annullaDocumentoContabile('tm_conta_fatture_acquisto', id, descr,
+    dallaScheda ? 'acquisti-detail-banner' : 'acquisti-list-banner')
   if (!ok) return
-  if (editingAcquistoId === id) acquistiBackToList()
+  if (dallaScheda) {
+    await viewAcquisto(id)   // svuota il riquadro: l'esito si rimette subito dopo
+    esitoAnnullo('acquisti-detail-banner', 'ok', ultimoEsitoAnnulloOk)
+  } else if (editingAcquistoId === id) acquistiBackToList()
   try { await loadAcquistiList() } catch (_) {}
   try { await refreshDaClassificareCount() } catch (_) {}
 }
 // Il nome vecchio resta per chi lo chiama ancora: fa l'annullo, mai un DELETE.
 var deleteAcquisto = annullaAcquisto
+function schedaAcquistoAperta(id) {
+  var v = el('acquisti-detail-view')
+  return currentPage === 'acquisti' && acquistoInVistaId === id && !!v && v.style.display !== 'none'
+}
 
 // FASE 8 — vedi la nota su setIncassata: sostituita dai pagamenti.
 async function toggleAcquistoPagato(id, toPagato) {
