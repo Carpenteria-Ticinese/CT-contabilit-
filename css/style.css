@@ -3989,3 +3989,5 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 .sconto-domanda-tasti button { min-height: 44px; }
 .sconto-diverso { margin-top: 8px; max-width: 100%; box-sizing: border-box; }
 .sconto-diverso > span:not([aria-hidden]) { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+/* 105 (prova d'uso 10.12) — a 1366 px «🚫 Annulla» finiva fuori dalla tabella (taglio a destra): i tasti degli acquisti vanno a capo. */
+@media (max-width: 1700px) { #acquisti-table td.row-actions { flex-wrap: wrap; white-space: normal; min-width: 170px; } }   /* sugli schermi larghi restano in fila */

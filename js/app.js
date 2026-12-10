@@ -1002,7 +1002,7 @@ async function loadCanalA() {
     } catch (e) {
       console.warn('Canale A / acquisti:', e.message)
       // 105 — si dice a schermo e ferma il file del fiduciario (controllaDatasetCompleto)
-      canalAErrori.push('Fatture d\'acquisto: ' + ((e && e.message) || e))
+      canalAErrori.push('Fatture d\'acquisto: ' + testoErroreSql105(e))
     }
   }
 
@@ -1040,6 +1040,8 @@ async function loadCanalB() {
     })
   } catch (e) {
     console.warn('Canale B:', e.message)
+    // 105 (prova d'uso 10.12) — prima solo in console: «PROPRI 0» sembrava «nessun movimento». Si dice a schermo.
+    canalAErrori.push('Spese della ditta (movimenti propri): ' + testoErroreSql105(e))
     return []
   }
 }
@@ -6155,7 +6157,7 @@ async function initArchivioPage() {
     archivioDocs = null
     html('arch-risultati', '')
     html('archivio-banner', '<div class="fase-banner err" role="alert"><span class="icon" aria-hidden="true">❌</span>' +
-      '<div class="msg">Archivio non caricato: ' + esc(e.message || e) + '. Non mostro un elenco a metà: riprova.</div></div>')
+      '<div class="msg">Archivio non caricato: ' + esc(testoErroreSql105(e)) + '. Non mostro un elenco a metà: riprova.</div></div>')
   }
 }
 
@@ -12459,7 +12461,7 @@ async function loadAcquistiList() {
 function testoErroreSql105(e) {
   var m = String((e && e.message) || e || '')
   if (/annullato_(il|motivo|da)/.test(m) && (String((e && e.code) || '') === '42703' || /does not exist|schema cache|not find/i.test(m))) {
-    return 'manca l\'SQL CONT_105 sul database (annullo delle fatture d\'acquisto): chiedi al Direttore. (' + m + ')'
+    return 'manca l\'SQL CONT_105 sul database (annullo di fatture d\'acquisto e movimenti): chiedi al Direttore. (' + m + ')'
   }
   return m
 }
@@ -14634,7 +14636,7 @@ async function loadRecentiInseriti() {
     renderMovimentiPropri()
   } catch (e) {
     html('inserimento-contatore', '')
-    html('inserimento-recenti', '<p style="color:var(--err);font-size:13px">Errore: ' + esc(e.message) + '</p>')
+    html('inserimento-recenti', '<p style="color:var(--err);font-size:13px">Errore: ' + esc(testoErroreSql105(e)) + '</p>')
   }
 }
 
@@ -19220,12 +19222,12 @@ async function initCruscottoPage() {
     // stralci: «Da incassare» è la cifra unica.
     await caricaPerResiduo(true)
     // 104.7 — valute e cambi dei documenti: la vista non li ha. Se non si leggono, l'avviso lo dice sopra i riquadri.
-    try { await loadValuteScadenze(true); erroreValuteCruscotto = null } catch (eV) { erroreValuteCruscotto = eV.message || String(eV) }
+    try { await loadValuteScadenze(true); erroreValuteCruscotto = null } catch (eV) { erroreValuteCruscotto = testoErroreSql105(eV) }
     // 60 — i dati dell'export, per i conti. Se non si leggono la Situazione
     // resta com'e' e il riquadro dei conti dice perche'.
     try { await loadScarti(true) } catch (_) { /* senza, le scartate contano fra le non classificate */ }   // 88
     try { perContoDataset = await loadExportDataset(true); perContoErrore = null }
-    catch (eD) { perContoDataset = null; perContoErrore = eD.message || String(eD) }
+    catch (eD) { perContoDataset = null; perContoErrore = testoErroreSql105(eD) }
     // 72 — la mappa dei conti per i ricavi per gruppo. Non bloccante: senza,
     // i conti svizzeri finiscono sotto «Non assegnato» e la vista lo dice.
     try { await loadMappaContoGruppo(true) } catch (eM) { console.warn('Mappa conti non letta:', eM.message || eM) }
@@ -19233,7 +19235,7 @@ async function initCruscottoPage() {
     setCruscottoModo('anno')     // default all'apertura: anno in corso
   } catch (e) {
     html('cru-riquadri', '')
-    showCruscottoBanner('err', 'Cruscotto non caricato: ' + (e.message || e))
+    showCruscottoBanner('err', 'Cruscotto non caricato: ' + testoErroreSql105(e))
   }
 }
 
