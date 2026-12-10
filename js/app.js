@@ -7470,7 +7470,7 @@ function avvisoScontoCorrezione(c, header, scCorr, scPrimaCorr, vCorr, dopo) {
   var campo = scCorr.errore ? scPrimaCorr : scCorr.campo
   var rata = null
   try { rata = scontoCassaFattura({ id: c.id, tipo: editorTipo, totale: dopo, data_emissione: header.data_emissione }) } catch (_) { rata = null }
-  var ck = controlloScontoEmissione({ tipo: editorTipo, valuta: vCorr, righe: fatturaRighe, note: getVal('f-fat-note'), campo: campo, rata: rata })
+  var ck = controlloScontoEmissione({ tipo: editorTipo, valuta: vCorr, righe: fatturaRighe, note: getVal('f-fat-note'), campo: campo, rata: rata, totale: dopo })
   if (ck.blocco) return ck.blocco.replace(/prima di emettere\.?$/, 'prima di salvare: il cliente legge il testo.')
   if (campo && ck.nonLetta) {
     return 'Lo sconto salvato è ' + vCorr + ' ' + fmtNumIt(campo.importo) + ' entro ' + campo.giorni + ' giorni, ma nel testo c’è anche: «' + ck.nonLetta +
@@ -9373,7 +9373,11 @@ async function emettiFatturaCorrente() {
   sumRows.push(['Totale', fmtNum2(tot) + ' ' + valuta, true])
   // 104.9f8 (Fable P2) — quello che la conferma mostra: dopo il salvataggio, all'ultima porta, i dati riletti devono dire lo stesso.
   var scMod = (el('f-sc-sconto') && !colonnaScontoAssente) ? scontoPerSalvareSuCopia() : { campo: null }
-  var firmaMod = firmaConferma(tot, valuta, scMod.errore ? null : scMod.campo, editorTipo === 'nota_credito' ? null : rataDelModulo())
+  // 104.9f9 (Fable N1) — anche IBAN, cliente e testo, come li salverà il modulo (le righe con la frase dello sconto rifatta, se va rifatta).
+  var righeFirma = []
+  var righeVere = fatturaRighe
+  try { fatturaRighe = scMod.righe || righeVere; righeFirma = righeFatturaPayload(editorFatturaId) } finally { fatturaRighe = righeVere }
+  var firmaMod = firmaConferma(tot, valuta, scMod.errore ? null : scMod.campo, editorTipo === 'nota_credito' ? null : rataDelModulo(), firmaDatiFattura(collectFatturaHeader(), righeFirma))
   openEmitConfirm(emitSummaryRows(sumRows), function () { doEmitCorrente(firmaMod) })
 }
 
@@ -9410,11 +9414,26 @@ function controlloScontoEmissione(d) {
   }
   if (d.erroreCaselle) { out.blocco = 'Le caselle dello sconto hanno un errore: correggile o svuotale prima di emettere. ' + d.erroreCaselle; return out }
   var c = d.campo
+  // 104.9f9 (Fable N2) — uno sconto che non è più piccolo del totale: il cliente pagherebbe 0 (o meno). Si ferma.
+  var totD = safeNum(d.totale)
+  if (c && totD != null && !(round2(c.importo) < round2(totD))) {
+    out.blocco = 'Lo sconto salvato (' + v + ' ' + fmtNumIt(c.importo) + ') ' + (round2(c.importo) > round2(totD) ? 'è più grande del' : 'è uguale al') +
+      ' totale (' + v + ' ' + fmtNumIt(totD) + '): correggi lo sconto o il totale prima di emettere.'
+    out.cambia = true
+    return out
+  }
   // 104.9f8 (Fable P1) — la fattura di una rata del contratto con lo sconto di cassa: la stampa dice «Se pagato entro 10 giorni …
   // sconto di cassa 2 %: 294.00», l'e-mail «può versare 294.00». La riga della conferma lo dice (mai «nessuno»). Con anche uno sconto
   // salvato, o una frase dello sconto con un'altra cifra, il cliente leggerebbe due sconti: si ferma.
   var ra = d.rata
   if (ra && ra.sconto > 0) {
+    // 104.9f9 (Fable N2) — lo sconto della rata (fisso o in %) non più piccolo del totale: «CHF 0.00 invece di …». Si ferma.
+    var lordoR = round2(ra.pct != null ? ra.sconto : ra.importoFisso)
+    if (!(lordoR < round2(ra.totale)) || !(ra.scontato > 0.005)) {
+      out.blocco = 'Lo sconto della rata (' + v + ' ' + fmtNumIt(lordoR) + ') ' + (lordoR > round2(ra.totale) ? 'è più grande del' : 'è uguale al') +
+        ' totale (' + v + ' ' + fmtNumIt(ra.totale) + '): controlla il contratto.'
+      return out
+    }
     var rataDescr = (ra.pct != null ? fmtPctSconto(ra.pct) : v + ' ' + fmtNumIt(ra.importoFisso)) + ' entro ' + ra.giorni + ' giorni: ' + v + ' ' + fmtNumIt(ra.scontato)
     out.rata = rataDescr
     if (c) {
@@ -9521,6 +9540,7 @@ function controlloScontoModulo() {
   return controlloScontoEmissione({ tipo: editorTipo, valuta: vMod, righe: righeSim, note: getVal('f-fat-note'),
     campo: (sc.errore || colonnaScontoAssente) ? null : sc.campo, erroreCaselle: sc.errore || '', prima: sc.errore ? null : _scontoPrimaEditor,
     caselleNonChf: vMod !== 'CHF' && !!el('f-sc-sconto') && !datiFraseSconto().vuoto,   // 104.9f7
+    totale: recalcFatturaTotals().totale,   // 104.9f9
     rata: rataDelModulo() })   // 104.9f8 (Fable P1)
 }
 // 104.9f8 (Fable P1) — la bozza aperta nel modulo è nata da una rata con lo sconto di cassa: lo sconto, sul totale di adesso.
@@ -9533,11 +9553,24 @@ function rataDelModulo() {
 }
 // 104.9f8 (Fable P2) — quello che la conferma mostra (totale, moneta, sconto salvato, sconto della rata), in una stringa: all'ultima
 // porta si rifà dai dati riletti e si confronta. Diversa = la fattura è cambiata dopo la conferma (un'altra finestra): si ferma.
-function firmaConferma(totale, valuta, campo, rata) {
+function firmaConferma(totale, valuta, campo, rata, dati) {
   var cent = function (x) { return Math.round((safeNum(x) || 0) * 100) }
   return [cent(totale), String(valuta || 'CHF').toUpperCase(),
     campo ? cent(campo.importo) + '/' + campo.giorni : '-',
-    (rata && rata.sconto > 0) ? cent(rata.sconto) + '/' + rata.giorni : '-'].join('|')
+    (rata && rata.sconto > 0) ? cent(rata.sconto) + '/' + rata.giorni : '-', dati || ''].join('|')
+}
+// 104.9f9 (Fable N1) — il resto di quello che la conferma (e la fattura) mostra: IBAN (quello che si stampa), cliente con
+// l'indirizzo e il paese, e un'impronta del testo (righe nell'ordine, tipo e descrizione, poi le note). f = testata (modulo:
+// collectFatturaHeader; database: la fattura riletta); righe = come sono salvate (modulo: righeFatturaPayload).
+function firmaDatiFattura(f, righe) {
+  var n = function (s) { return String(s == null ? '' : s).replace(/\r\n?/g, '\n').replace(/[ \t\u00a0]+/g, ' ').replace(/ *\n */g, '\n').trim() }
+  var iban = String((f && f.iban && String(f.iban).trim()) ? f.iban : ((aziendaInfo && aziendaInfo.iban) || '')).replace(/\s+/g, '').toUpperCase()
+  var testo = (righe || []).filter(function (r) { return r && n(r.descrizione) })
+    .map(function (r) { return (r.tipo_riga || 'voce') + ':' + n(r.descrizione) }).join('\n') + '\nNOTE:' + n(f && f.note)
+  var h = 5381
+  for (var i = 0; i < testo.length; i++) h = ((h * 33) ^ testo.charCodeAt(i)) >>> 0
+  return [iban, n(f && f.cliente_nome), n(f && f.cliente_indirizzo), String((f && f.cliente_paese) || PAESE_PREDEFINITO).trim().toUpperCase(),
+    testo.length + '#' + h.toString(36)].join('¦')
 }
 // 104.9f8 (Fable minore) — una fattura non in CHF con «sconto di EUR» senza la cifra (mancaImportoSconto legge solo CHF).
 function mancaImportoScontoNonChf(righe, note, valuta) {
@@ -9595,9 +9628,9 @@ async function controlliPrimaDelNumero(id, firmaMostrata) {
     rata = scontoCassaFattura(fs)
   }
   var campo = scontoCampoDi(fs)
-  var ck = controlloScontoEmissione({ tipo: fs.tipo, valuta: fs.valuta, righe: righe, note: fs.note, campo: campo, rata: rata })
+  var ck = controlloScontoEmissione({ tipo: fs.tipo, valuta: fs.valuta, righe: righe, note: fs.note, campo: campo, rata: rata, totale: fs.totale })
   var out = { blocco: '', cambia: false, riga: ck.riga, valuta: ck.valuta || String(fs.valuta || 'CHF').toUpperCase(), tipo: '',
-              fs: fs, righe: righe, rata: rata, firma: firmaConferma(fs.totale, fs.valuta, campo, rata) }
+              fs: fs, righe: righe, rata: rata, firma: firmaConferma(fs.totale, fs.valuta, campo, rata, firmaDatiFattura(fs, righe)) }   // 104.9f9 N1
   var ferma = function (tipo, testo) { out.tipo = tipo; out.blocco = testo; return out }
   if (firmaMostrata && firmaMostrata !== out.firma) return ferma('cambiata', 'La fattura è cambiata dopo la conferma: riaprila e controlla.')
   if (!righe.length) return ferma('righe', 'La fattura non ha righe salvate: apri la bozza con «✏️ Modifica bozza» e salvala di nuovo.')
@@ -11947,7 +11980,7 @@ function renderDetailActions(f) {
     a += '<button class="btn-primary" onclick="emettiFatturaById(\'' + f.id + '\')">📨 Emetti</button>'
     // 104.9f5 — se l'emissione si fermerebbe (testo ≠ sconto salvato, CHF su EUR), lo si dice già qui, accanto al tasto.
     if (f.tipo !== 'nota_credito') {
-      var ckBz = controlloScontoEmissione({ tipo: f.tipo, valuta: f.valuta, righe: righeDetailCorrenti || [], note: f.note, campo: scontoCampoDi(f),
+      var ckBz = controlloScontoEmissione({ tipo: f.tipo, valuta: f.valuta, righe: righeDetailCorrenti || [], note: f.note, campo: scontoCampoDi(f), totale: f.totale,
         rata: scontoCassaFattura(f) })   // 104.9f8 — la rata, se i contratti sono già letti (al clic si rileggono sempre)
       if (ckBz.blocco) a += '<div id="fatture-emetti-esito" class="stampa-avviso-slot" role="status">' + bloccoEmissioneHtml('scheda', ckBz, f.id) + '</div>'
     }
