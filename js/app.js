@@ -9344,30 +9344,84 @@ function controlloScontoEmissione(d) {
   if (!d || d.tipo === 'nota_credito') return out
   var v = String(d.valuta || 'CHF').toUpperCase()
   if (d.erroreCaselle) { out.blocco = 'Le caselle dello sconto hanno un errore: correggile o svuotale prima di emettere. ' + d.erroreCaselle; return out }
-  var tr = scontoTrovatoFattura(d.righe || [], d.note || '')
+  // 104.9f6 (Direttore, NO 1 del ricontrollo f5) — la frase si legge anche nella moneta della fattura (EUR su EUR), con le stesse regole.
+  out.valuta = v
+  var tr = scontoTrovatoFattura(d.righe || [], d.note || '', v)
   if (v !== 'CHF' && tr && testoDiceChf(tr.frase)) {
     out.blocco = 'La frase dello sconto dice CHF, ma la fattura è in ' + v + ': correggi la frase (o toglila) prima di emettere.'
     return out
   }
   var c = d.campo
-  if (v === 'CHF' && c && tr && tr.importo > 0) {
+  // a) del f6 — una cifra chiara nella moneta della fattura: si confronta col salvato, come in CHF.
+  if (c && tr && tr.importo > 0) {
     var gDiv = tr.giorni != null && tr.giorni !== c.giorni
     if (Math.round(tr.importo * 100) !== Math.round(c.importo * 100) || gDiv) {
-      out.blocco = 'Il testo dice sconto CHF ' + fmtNumIt(tr.importo) + (gDiv ? ' entro ' + tr.giorni + ' giorni' : '') + ', lo sconto salvato è CHF ' +
+      out.blocco = 'Il testo dice sconto ' + v + ' ' + fmtNumIt(tr.importo) + (gDiv ? ' entro ' + tr.giorni + ' giorni' : '') + ', lo sconto salvato è ' + v + ' ' +
         fmtNumIt(c.importo) + (gDiv ? ' entro ' + c.giorni + ' giorni' : '') + ': correggi uno dei due prima di emettere.'
       out.cambia = true
       return out
     }
   }
+  // b) del f6 — una frase con lo sconto che l'app non sa leggere con certezza (percentuale, cifra non chiara, scritta a mano):
+  // mai «non c'è». La riga la riporta fra virgolette, accanto al salvato. Non blocca: decide Umberto.
+  // c) del f6 — «non c'è» solo quando nel testo (righe di solo testo e note) non c'è proprio nessuna parola dello sconto.
+  // Ogni frase del testo con una parola dello sconto. Quella letta (tr) non si ripete; un'altra frase dello sconto accanto a una letta
+  // («… sconto di CHF 30.00 …» e «… sconto del 2 % …») si dice anche lei: il cliente legge tutte e due.
+  var frasi = frasiConParolaSconto(d.righe || [], d.note || '')
+  var nonLetta = '', anche = ''
+  if (!tr) nonLetta = frasi[0] || ''
+  else if (!(tr.importo > 0)) nonLetta = tr.frase || frasi[0] || ''
+  else {
+    var nL = normFraseSconto(tr.frase)
+    anche = frasi.filter(function (f) { var n = normFraseSconto(f); return n && nL.indexOf(n) < 0 && n.indexOf(nL) < 0 })[0] || ''
+  }
+  var nonSaLeggere = 'L’app non sa leggere questa frase con certezza: controlla che dicano la stessa cosa.'
+  var controlla = nonLetta ? '. Nel testo: «' + nonLetta + '». ' + nonSaLeggere : ''
+  var ancheTxt = anche ? '. Nel testo c’è anche: «' + anche + '». ' + nonSaLeggere : ''
+  out.nonLetta = nonLetta || anche
   if (c) {
-    out.riga = v + ' ' + fmtNumIt(c.importo) + ' entro ' + c.giorni + ' giorni' + (tr ? '' : ' (nel testo della fattura la frase dello sconto non c’è: il cliente non la legge)')
+    out.riga = v + ' ' + fmtNumIt(c.importo) + ' entro ' + c.giorni + ' giorni' +
+      (nonLetta ? controlla : tr ? ancheTxt : ' (nel testo della fattura la frase dello sconto non c’è: il cliente non la legge)')
   } else {
     out.riga = 'nessuno'
-    if (d.prima) out.riga += '. Lo sconto salvato si toglie (era ' + v + ' ' + fmtNumIt(d.prima.importo) + ' entro ' + d.prima.giorni + ' giorni): le caselle dello sconto sono vuote.'
-    else if (tr) out.riga += v === 'CHF' ? '. Nel testo c’è una frase dello sconto: dopo l’emissione l’app chiede «Lo salvo?».'
-                                         : '. Fattura in ' + v + ': lo sconto si registra a mano quando arriva il pagamento.'
+    var aMano = v === 'CHF' ? '' : ' Fattura in ' + v + ': lo sconto si registra a mano quando arriva il pagamento.'
+    if (d.prima) out.riga += '. Lo sconto salvato si toglie (era ' + v + ' ' + fmtNumIt(d.prima.importo) + ' entro ' + d.prima.giorni + ' giorni): le caselle dello sconto sono vuote' +
+      (nonLetta ? controlla : tr ? '. Nel testo resta la frase: «' + tr.frase + '».' + aMano + (ancheTxt ? ancheTxt.slice(1) : '') : '.')
+    else if (tr) out.riga += (v === 'CHF' ? '. Nel testo c’è una frase dello sconto: dopo l’emissione l’app chiede «Lo salvo?».'
+                                          : '. Nel testo: «' + tr.frase + '».' + aMano) + (ancheTxt ? ancheTxt.slice(1) : '')
+    else if (nonLetta) out.riga += controlla
   }
   return out
+}
+// 104.9f6 — le frasi del testo (righe di solo testo, poi note) con una parola dello sconto («sconto», «scontato», «Skonto»), in ordine.
+// Una frase: dall'ultimo «. » o a capo prima della parola fino alla fine della frase (fraseDa). Al massimo 300 caratteri.
+function frasiConParolaSconto(righe, note) {
+  var cand = [], out = []
+  ;(righe || []).forEach(function (r) { if (r && r.tipo_riga === 'testo' && r.descrizione) cand.push(String(r.descrizione)) })
+  if (note) cand.push(String(note))
+  cand.forEach(function (t) {
+    var re = /scont|skont/gi, m, finoA = -1
+    while ((m = re.exec(t))) {
+      if (m.index < finoA) continue   // la stessa frase
+      var k = m.index, ini = Math.max(t.lastIndexOf('. ', k) + 1, t.lastIndexOf('\n', k) + 1, 0)
+      var raw = String(fraseDa(t, ini) || '')
+      finoA = ini + raw.length
+      var f = raw.replace(/\s+/g, ' ').trim()
+      if (f.search(/scont|skont/i) < 0) { f = t.replace(/\s+/g, ' ').trim(); finoA = t.length }   // la frase deve contenere la parola
+      if (f.length > 300) f = f.slice(0, 297) + '…'
+      if (f && out.indexOf(f) < 0) out.push(f)
+    }
+  })
+  return out
+}
+function fraseConParolaSconto(righe, note) { return frasiConParolaSconto(righe, note)[0] || '' }
+function normFraseSconto(s) { return String(s || '').replace(/…$/, '').replace(/\s+/g, ' ').trim().toLowerCase() }
+// Dal riquadro del riuso, o della scheda di una bozza non in CHF: apre la bozza nel modulo, sulle caselle dello sconto.
+async function apriCaselleSconto(id) {
+  var o = el('riuso-overlay')
+  if (o && o.style.display !== 'none') chiudiRiuso()
+  await editFattura(id)
+  vaiAlleCaselleSconto()
 }
 // Il modulo: quello che persistBozza salverà (scontoPerSalvare può rifare la frase nelle righe), provato su una copia delle righe.
 function controlloScontoModulo() {
@@ -9392,9 +9446,13 @@ async function controlloScontoAlNumero(id) {
 // Il riquadro giallo accanto al tasto premuto (modulo: sotto «📨 Emetti (assegna numero)»; scheda: subito dopo «📨 Emetti»).
 function bloccoEmissioneHtml(dove, ck, id) {
   var testo = ck.blocco + ' La fattura non è emessa.'
-  var tasto = !ck.cambia ? '' : dove === 'scheda'
+  // 104.9f6 — nella scheda di una bozza in CHF il tasto apre la domanda lì; in EUR (la domanda lì non c'è) e dal riuso del numero
+  // apre la bozza nel modulo, sulle caselle dello sconto.
+  var tasto = !ck.cambia ? '' : (dove === 'scheda' && (ck.valuta || 'CHF') === 'CHF')
     ? '<button type="button" class="btn-secondary" onclick="cambiaScontoSalvato(&#39;' + esc(id) + '&#39;)">✏️ Cambia lo sconto salvato</button>'
-    : '<button type="button" class="btn-secondary" onclick="vaiAlleCaselleSconto()">✏️ Cambia lo sconto salvato</button>'
+    : (dove === 'scheda' || dove === 'riuso')
+      ? '<button type="button" class="btn-secondary" onclick="apriCaselleSconto(&#39;' + esc(id) + '&#39;)">✏️ Cambia lo sconto salvato</button>'
+      : '<button type="button" class="btn-secondary" onclick="vaiAlleCaselleSconto()">✏️ Cambia lo sconto salvato</button>'
   return '<div class="avviso-tasto avviso-emetti-sconto"' + (dove === 'scheda' ? ' id="sconto-domanda"' : '') + '><span aria-hidden="true">⚠️</span> <span>' +
     esc(testo) + '</span>' + (tasto ? ' ' + tasto : '') + '</div>'
 }
@@ -9406,6 +9464,9 @@ function mostraBloccoEmissione(dove, ck, id) {
     var b = document.querySelector('#fatture-detail-actions button[onclick^="emettiFatturaById"]')
     if (b) b.insertAdjacentHTML('afterend', '<div id="fatture-emetti-esito" class="stampa-avviso-slot" role="status">' + bloccoEmissioneHtml('scheda', ck, id) + '</div>')
     x = el('fatture-emetti-esito')
+  } else if (dove === 'riuso') {   // 104.9f6 — nella finestra del riuso, subito sopra «🔁 Riusa il numero»
+    html('riuso-errore', bloccoEmissioneHtml('riuso', ck, id))
+    x = el('riuso-errore')
   } else {
     showFattureBanner('fatture-edit-banner', 'warn', testo)
     html('f-fat-salva-esito', bloccoEmissioneHtml('modulo', ck))
@@ -11535,13 +11596,33 @@ async function riusaNumero(id) {
     el('riuso-motivo').value = ''
     el('riuso-numero').value = ''
     html('riuso-errore', '')
+    html('riuso-sconto', '')
     el('riuso-overlay').style.display = 'flex'
     el('riuso-bozza').focus()
+    aggiornaRiusoSconto()   // 104.9f6 — la riga dello sconto della bozza scelta (non si aspetta: la finestra è già aperta)
   } catch (e) {
     showFattureBanner('fatture-detail-banner', 'err', 'Numero NON riusato: ' + (e.message || e))
   }
 }
 
+// 104.9f6 — la riga «✂️ Sconto per pagamento rapido» della bozza scelta (letta dal database, come all'ultima porta di «📨 Emetti»).
+// Se il controllo fermerebbe il riuso, il riquadro compare già qui, prima del clic.
+async function aggiornaRiusoSconto() {
+  var id = getVal('riuso-bozza')
+  if (!el('riuso-sconto')) return
+  if (!id) { html('riuso-sconto', ''); return }
+  html('riuso-sconto', '<div class="riuso-sconto-riga">✂️ Sconto per pagamento rapido: lo leggo…</div>')
+  try {
+    var ck = await controlloScontoAlNumero(id)
+    if (getVal('riuso-bozza') !== id) return
+    html('riuso-sconto', '<div class="riuso-sconto-riga"><strong>✂️ Sconto per pagamento rapido:</strong> ' +
+      esc(ck.blocco ? 'la fattura nuova non si può emettere così (vedi il riquadro giallo qui sotto).' : (ck.riga || 'nessuno')) + '</div>')
+    html('riuso-errore', ck.blocco ? bloccoEmissioneHtml('riuso', ck, id) : '')
+  } catch (e) {
+    if (getVal('riuso-bozza') !== id) return
+    html('riuso-sconto', '<div class="riuso-sconto-riga">✂️ Sconto per pagamento rapido: non letto (' + esc(e.message || e) + '). Lo ricontrollo quando premi «🔁 Riusa il numero».</div>')
+  }
+}
 function chiudiRiuso() {
   riusoCorrente = null
   var o = el('riuso-overlay'); if (o) o.style.display = 'none'
@@ -11557,6 +11638,10 @@ async function confermaRiuso() {
   if (numero !== r.numero) { showFattureBanner('riuso-errore', 'err', 'Il numero scritto non è ' + r.numero + '.'); return }
   if (btn) btn.disabled = true
   try {
+    // 104.9f6 (Direttore, NO 2 del ricontrollo f5) — la RPC dà alla bozza il numero e lo stato «emessa»: prima, lo stesso controllo
+    // dello sconto di «📨 Emetti», sui dati salvati. Se ferma, il riquadro è qui, sopra «🔁 Riusa il numero».
+    var ckSc = await controlloScontoAlNumero(idNuova)
+    if (ckSc.blocco) { mostraBloccoEmissione('riuso', ckSc, idNuova); return }
     const { data, error } = await sb.rpc('tm_conta_riusa_numero', { p_vecchia: r.id, p_nuova: idNuova, p_numero_conferma: numero, p_motivo: motivo })
     if (error) throw error
     var nuova = Array.isArray(data) ? data[0] : data
@@ -31213,16 +31298,36 @@ function scontoAManoDi(f) { return null }
 // La lettura a token (testoFissoDaTesto, frase pronta) serve SOLO a scrivere prima la casella dell'importo, e solo se è chiara.
 var scontiTrovatoCache = {}   // id fattura → { frase, giorni, importo } (importo = null se la lettura non è chiara)
 // La frase dello sconto nel testo della fattura (righe di solo testo, poi note), o null. Non fa conti.
-function scontoTrovatoFattura(righe, note) {
-  var x = frasePerQrSconto({ note: note || '' }, righe || [])
+// 104.9f6 (Direttore, ricontrollo f5, NO 1) — `valuta` (facoltativa): su una fattura in EUR (o altra moneta) si legge anche la frase
+// scritta con la moneta della fattura («sconto di EUR 25.00 …»), con le stesse regole della frase in CHF (frase pronta, testo fisso).
+// Senza `valuta` (o CHF) è come prima. La frase restituita è sempre quella vera del testo, con la sua moneta.
+function convertiValutaInChf(v) {
+  var simboli = { EUR: '|euro|€', USD: '|US\\$|\\$', GBP: '|£' }
+  var re = null, cod = String(v || '').replace(/[^A-Z]/g, '')
+  if (!cod) return null
+  try { re = new RegExp('(^|[^A-Za-zÀ-ÿ])(' + cod + (simboli[v] || '') + ')(?![A-Za-zÀ-ÿ])', 'gi') } catch (_) { return null }
+  return function (s) { return String(s || '').replace(re, '$1CHF').replace(/CHF(?=\d)/g, 'CHF ') }
+}
+function scontoTrovatoFattura(righe, note, valuta) {
+  var v = String(valuta || 'CHF').toUpperCase(), conv = v === 'CHF' ? null : convertiValutaInChf(v)
+  var righeL = righe || [], noteL = note || ''
+  if (conv) {
+    righeL = righeL.map(function (r) { return (r && r.tipo_riga === 'testo' && r.descrizione) ? Object.assign({}, r, { descrizione: conv(r.descrizione) }) : r })
+    noteL = conv(noteL)
+  }
+  var x = frasePerQrSconto({ note: noteL }, righeL)
   if (!x) return null
-  var cand = []
-  ;(righe || []).forEach(function (r) { if (r && r.tipo_riga === 'testo' && r.descrizione) cand.push(String(r.descrizione)) })
-  if (note) cand.push(String(note))
+  var cand = [], candL = []
+  ;(righe || []).forEach(function (r) { if (r && r.tipo_riga === 'testo' && r.descrizione) { cand.push(String(r.descrizione)); candL.push(conv ? conv(r.descrizione) : String(r.descrizione)) } })
+  if (note) { cand.push(String(note)); candL.push(conv ? conv(note) : String(note)) }
   var frase = ''
+  var iL = x.testo ? candL.indexOf(x.testo) : -1
+  // 104.9f6 — con la lettura chiara (frase pronta o testo fisso) la frase è quella letta, non un'altra che comincia uguale
+  // («In caso di pagamento entro 10 giorni è previsto uno sconto del 2 %.» prima della frase pronta).
+  if ((x.pronta || x.fisso) && iL >= 0) frase = fraseDaInizio(cand[iL], /In\s+caso\s+di\s+pagamento\s+entro\s+\d{1,3}\s+giorni\s+dalla\s+data\s+di\s+emissione/i)
   cand.forEach(function (t) { if (!frase) frase = fraseDaInizio(t, /In\s+caso\s+di\s+pagamento\s+entro/i) })
   if (!frase && x.testo) {
-    var t0 = String(x.testo), k = t0.search(/sconto/i)
+    var t0 = String(iL >= 0 ? cand[iL] : x.testo), k = t0.search(/sconto/i)
     frase = k < 0 ? t0 : fraseDa(t0, Math.max(0, t0.lastIndexOf('.', k) + 1))
   }
   frase = String(frase || '').replace(/\s+/g, ' ').trim()
@@ -34109,12 +34214,24 @@ async function copiaNegliAppunti(testo) {
 }
 // 104.9f4 (Direttore) — un modello scritto a mano può dire ancora «CHF» (o «Fr.») su una fattura in EUR: avviso giallo, non blocca.
 // 104.9f5 (Direttore) — anche «Franchi»/«franchi», «SFr.», «sFr», «Fr» senza punto davanti a una cifra, «CHF» attaccato alla cifra.
+// 104.9f6 (Direttore, ricontrollo f5) — anche «300 Fr», «300 Fr, grazie», «Fr.–». Non più: «chf» dentro una parola (Kirchfeld,
+// Bachfeldstrasse, Hochfeld), «IBAN FR76…», «Fr. Rossi» (Fr. seguito da un nome con la maiuscola).
 function testoDiceChf(testo) {
   var t = String(testo || '')
-  return /chf/i.test(t) ||                                                   // CHF, chf, CHF300, 300CHF
-    /(^|[^a-zà-ÿ])franchi(?![a-zà-ÿ])/i.test(t) ||                         // Franchi, franchi
-    /(^|[^a-zà-ÿ])s?fr\.(?=[\s\d:\u00a0\u202f\[]|$)/i.test(t) ||           // Fr. / SFr. / sFr. (+ spazio, cifra, «:», «[», fine)
-    /(^|[^a-zà-ÿ])s?fr(?=[\s\u00a0\u202f]*[\d\[])/i.test(t)                // Fr 300, SFr 300, sFr300, Fr [importo]
+  if (/(^|[^a-zà-ÿ])chf(?![a-zà-ÿ])/i.test(t)) return true                 // CHF, chf, CHF300, 300CHF (non Kirchfeld)
+  if (/(^|[^a-zà-ÿ])franchi(?![a-zà-ÿ])/i.test(t)) return true             // Franchi, franchi
+  var re = /(^|[^a-zà-ÿ])(s?fr)(\.?)(?![a-zà-ÿ])/gi, m
+  while ((m = re.exec(t))) {
+    var tok = m[2], punto = m[3] === '.', ini = m.index + m[1].length, fine = ini + tok.length + m[3].length
+    var prima = t.slice(0, ini).replace(/[\s  ]+$/, ''), dopo = t.slice(fine), dopoS = dopo.replace(/^[\s  ]+/, '')
+    var cifraPrima = /(\d|\d[.,]?[-–—]+|\])$/.test(prima)                  // «300 Fr», «300.- fr.», «[importo] Fr.»
+    if (!punto && tok === 'FR' && /^\d/.test(dopo)) continue               // IBAN FR76…
+    if (punto && /^[\s  ]+[A-ZÀ-Þ][a-zà-ÿ]/.test(dopo) && !cifraPrima) continue   // «Fr. Rossi»: un nome, non la moneta
+    if (cifraPrima) return true
+    if (/^[\d\[]/.test(dopoS)) return true                                  // Fr 300, Fr300, Fr. 300, Fr [importo]
+    if (punto && (/^[-–—:]/.test(dopo) || dopoS === '' || /^[,;)]/.test(dopoS))) return true   // Fr.–, Fr.:, «… Fr.» a fine testo
+  }
+  return false
 }
 function avvisoValutaTesto(testo, valuta) {
   var v = String(valuta || 'CHF').toUpperCase()

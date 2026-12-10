@@ -3876,6 +3876,8 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 /* 104.9b — l'avviso della stampa sta subito sotto «🖨 Stampa», su una riga sua della barra dei tasti */
 .form-actions .stampa-avviso-slot { flex-basis: 100%; width: 100%; }
 .stampa-avviso-slot:empty { display: none; }
+/* 104.9f6 — la riga dello sconto della bozza scelta nella finestra «🔁 Riusa il numero» */
+.riuso-sconto-riga { margin-top: 8px; font-size: 1rem; line-height: 1.4; overflow-wrap: anywhere; }
 .inv-qr-importo { position: absolute; left: calc(100% + 5mm); top: 0; width: 62mm; padding: 6px 10px;
   background: var(--beige); border-left: 3px solid var(--accent); font-size: 11px; line-height: 1.35; }
 .inv-qr-importo .inv-pay-row { display: block; padding: 0; }

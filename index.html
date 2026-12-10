@@ -3355,7 +3355,9 @@
         <div id="riuso-avviso"></div>
         <div class="form-group">
           <label for="riuso-bozza" class="form-label">La fattura nuova (bozza dell'altro cliente)</label>
-          <select id="riuso-bozza" class="form-input"></select>
+          <select id="riuso-bozza" class="form-input" onchange="aggiornaRiusoSconto()"></select>
+          <!-- 104.9f6 — lo sconto della bozza scelta, come nella conferma di «📨 Emetti» -->
+          <div id="riuso-sconto" role="status" aria-live="polite"></div>
         </div>
         <div class="form-group">
           <label for="riuso-motivo" class="form-label">Perché (resta nello storico)</label>
