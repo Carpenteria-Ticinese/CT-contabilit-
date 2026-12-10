@@ -3985,7 +3985,7 @@ function exitEditMode() {
 async function annullaMovimento(id, descrizione) {   // 105 — era deleteMovimento: niente più DELETE
   if (!currentAziendaId) return
   if (isBloccato('proprio', id)) {
-    alert('Questo movimento è in un periodo consegnato (bloccato): non si annulla.')
+    esitoAnnullo('inserimento-banner', 'err', 'questo movimento è in un periodo consegnato (bloccato): non si annulla. Niente è cambiato.')
     return
   }
   var ok = await annullaDocumentoContabile('tm_conta_movimenti_propri', id, descrizione || '', 'inserimento-banner')
@@ -12459,7 +12459,7 @@ async function loadAcquistiList() {
 function testoErroreSql105(e) {
   var m = String((e && e.message) || e || '')
   if (/annullato_(il|motivo|da)/.test(m) && (String((e && e.code) || '') === '42703' || /does not exist|schema cache|not find/i.test(m))) {
-    return 'manca l\'SQL CONT_105b sul database (annullo delle fatture d\'acquisto): chiedi al Direttore. (' + m + ')'
+    return 'manca l\'SQL CONT_105 sul database (annullo delle fatture d\'acquisto): chiedi al Direttore. (' + m + ')'
   }
   return m
 }
@@ -13789,13 +13789,60 @@ async function leggiPuoAnnullare() {
 // 105 (regola del 7.12: l'avviso si vede senza scorrere) — l'esito dell'annullo nel
 // riquadro in cima alla pagina, portato davanti agli occhi; un errore anche in una
 // finestra, perché la riga col tasto può essere lontana dal riquadro.
-function esitoAnnullo(bannerId, tipo, msg) {
-  if (bannerId) {
-    showFattureBanner(bannerId, tipo, tipo === 'ok' ? msg : 'Non annullato: ' + msg)
-    var b = el(bannerId)
-    if (b && b.scrollIntoView) { try { b.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
+// 105 (prova d'uso 10.12, regola del 7.12) — un «no» si scrive ANCHE accanto al «🚫 Annulla» premuto, in un riquadro
+// giallo sotto la sua riga, portato in vista: con un elenco lungo il riquadro in cima resterebbe lontano dal tasto.
+var tastoAnnulloPremuto = null
+document.addEventListener('click', function (ev) {
+  var b = ev.target && ev.target.closest ? ev.target.closest('button') : null
+  if (b && /annulla(Acquisto|Movimento)|deleteRecente|deleteFromRow/.test(b.getAttribute('onclick') || '')) tastoAnnulloPremuto = b
+}, true)
+function togliAvvisiAnnullo() {
+  document.querySelectorAll('.avviso-annullo-vicino').forEach(function (n) { n.parentNode && n.parentNode.removeChild(n) })
+}
+function avvisoAccantoAnnullo(testo) {
+  togliAvvisiAnnullo()
+  var b = tastoAnnulloPremuto
+  if (!b || !b.isConnected) return false
+  var box = document.createElement('div')
+  box.className = 'avviso-tasto avviso-annullo-vicino'
+  box.setAttribute('role', 'alert')
+  box.innerHTML = '<span aria-hidden="true">⚠️</span> <span>' + escRighe(testo) + '</span>' +
+    '<button type="button" class="btn-secondary" onclick="togliAvvisiAnnullo()">✖ Chiudi</button>'
+  var tr = b.closest('tr'), dove
+  if (tr && tr.parentNode) {
+    dove = document.createElement('tr'); dove.className = 'avviso-annullo-vicino'
+    var td = document.createElement('td'); td.colSpan = Math.max(1, tr.children.length); td.appendChild(box); dove.appendChild(td)
+    tr.parentNode.insertBefore(dove, tr.nextSibling)
+    // la tabella può scorrere di lato: il riquadro resta largo quanto la parte che si vede, attaccato a sinistra
+    for (var sc = tr.parentNode; sc && sc !== document.body; sc = sc.parentNode) {
+      var ox = window.getComputedStyle(sc).overflowX
+      if ((ox === 'auto' || ox === 'scroll') && sc.clientWidth) {
+        box.style.position = 'sticky'; box.style.left = '0'; box.style.maxWidth = Math.max(200, sc.clientWidth - 24) + 'px'
+        break
+      }
+    }
+  } else {
+    dove = box
+    var cont = b.parentNode
+    cont.parentNode ? cont.parentNode.insertBefore(box, cont.nextSibling) : cont.appendChild(box)
   }
-  if (tipo !== 'ok' || !bannerId) window.alert((tipo === 'ok' ? '' : 'Non annullato.\n\n') + msg)
+  try { box.scrollIntoView({ block: 'center' }) } catch (_) { try { box.scrollIntoView() } catch (__) {} }
+  return true
+}
+function esitoAnnullo(bannerId, tipo, msg) {
+  if (bannerId) showFattureBanner(bannerId, tipo, tipo === 'ok' ? msg : 'Non annullato: ' + msg)
+  if (tipo === 'ok') {
+    togliAvvisiAnnullo()
+    var b = bannerId && el(bannerId)
+    if (b && b.scrollIntoView) { try { b.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
+    if (!bannerId) window.alert(msg)
+    return
+  }
+  if (!avvisoAccantoAnnullo('Non annullato: ' + msg)) {
+    var bb = bannerId && el(bannerId)
+    if (bb && bb.scrollIntoView) { try { bb.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
+    window.alert('Non annullato.\n\n' + msg)
+  }
 }
 
 // Perché un documento NON si annulla, in parole; null se si può.
@@ -13835,18 +13882,19 @@ async function annullaDocumentoContabile(tabella, id, descrizione, bannerId) {
   var cosa = COSA_DI_TABELLA[tabella]
   if (!cosa || !currentAziendaId) return false
   try {
+    togliAvvisiAnnullo()
     await richiediSessione('il documento NON è stato annullato')
     if (!(await leggiPuoAnnullare())) {
-      window.alert('Non annullato.\n\nLo annulla solo il titolare.')
+      esitoAnnullo(bannerId, 'err', 'lo annulla solo il titolare.')
       return false
     }
   } catch (e) {
-    window.alert('Non annullato.\n\n' + (e.message || e))
+    esitoAnnullo(bannerId, 'err', String(e.message || e))
     return false
   }
   var motivoNo = await motivoPerNonAnnullare(tabella, id)
   if (motivoNo) {
-    window.alert(cosa + ' non si annulla: ' + motivoNo + '.\n\nNiente è cambiato.')
+    esitoAnnullo(bannerId, 'err', cosa + ' non si annulla: ' + motivoNo + '. Niente è cambiato.')
     return false
   }
   var motivo = chiediMotivoAnnullo(cosa, descrizione)
@@ -13863,7 +13911,7 @@ async function annullaDocumentoContabile(tabella, id, descrizione, bannerId) {
   } catch (e) {
     var msg = (e && e.message) || String(e)
     if (/tm_conta_annulla_documento/.test(msg) && /not find|does not exist|schema cache/i.test(msg)) {
-      msg = 'manca l\'SQL CONT_105b sul database: chiedi al Direttore. Niente è cambiato.'
+      msg = 'manca l\'SQL CONT_105 sul database: chiedi al Direttore. Niente è cambiato.'
     } else if (/password_recente|Riscrivi la password/i.test(msg)) {
       msg = 'la password vale 5 minuti: premi di nuovo «🚫 Annulla» e riscrivila. Niente è cambiato.'
     }
