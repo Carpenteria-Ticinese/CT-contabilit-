@@ -951,6 +951,8 @@ async function loadCanalA() {
       }
     } catch (e) {
       console.warn('Canale A / fatture:', e.message)
+      // 105 — si dice a schermo e ferma il file del fiduciario (controllaDatasetCompleto)
+      canalAErrori.push('Fatture di vendita: ' + ((e && e.message) || e))
     }
   }
 
@@ -965,6 +967,7 @@ async function loadCanalA() {
         .from('tm_conta_fatture_acquisto')
         .select(colonne)
         .eq('azienda_id', currentAziendaId)
+        .is('annullato_il', null)   // 105 — le annullate non si classificano più
         .order('data', { ascending: false }).order('id') }) }
       var rAcqA = await leggiAcqA(COLONNE_ACQ_A + ', conto_proposto_id, stato_conferma')
       if (rAcqA.error) rAcqA = await leggiAcqA(COLONNE_ACQ_A)
@@ -998,6 +1001,8 @@ async function loadCanalA() {
       }
     } catch (e) {
       console.warn('Canale A / acquisti:', e.message)
+      // 105 — si dice a schermo e ferma il file del fiduciario (controllaDatasetCompleto)
+      canalAErrori.push('Fatture d\'acquisto: ' + ((e && e.message) || e))
     }
   }
 
@@ -1012,6 +1017,7 @@ async function loadCanalB() {
       .from('tm_conta_movimenti_propri')
       .select('id, data, descrizione, ente_fornitore, importo, valuta, ricorrente, periodicita, created_at, stato_conferma, cantiere_id')
       .eq('azienda_id', currentAziendaId)
+      .is('annullato_il', null)   // 105 — gli annullati non contano e non si classificano
       .order('data', { ascending: false }).order('id') })
     if (error) throw error
     return (data || []).map(function (m) {
@@ -1267,7 +1273,8 @@ function renderListeDaClassificare() {
       if (isProprio) {
         azioni +=
           '<button class="icon-btn" title="Modifica" onclick="event.stopPropagation(); startEditFromRow(' + i + ')">✏️</button>' +
-          '<button class="icon-btn danger" title="Elimina" onclick="event.stopPropagation(); deleteFromRow(' + i + ')">🗑️</button>'
+          // 105 — il movimento scritto a mano non si cancella più: si annulla, con il motivo (prima «🗑️» = Elimina).
+          '<button class="icon-btn danger" title="Annulla il movimento (con il motivo): resta nella storia" onclick="event.stopPropagation(); deleteFromRow(' + i + ')">🚫 Annulla</button>'
       }
       rows += (
         '<tr class="row-clickable ' + classeOrigine(m) + '" onclick="openClassifyPanel(' + i + ')">' +
@@ -3825,10 +3832,10 @@ function startEditFromRow(idx) {
 }
 function deleteFromRow(idx) {
   var m = daClassList[idx]
-  if (m && m.origine_tipo === 'proprio') deleteMovimento(m.origine_id, m.descrizione)
+  if (m && m.origine_tipo === 'proprio') annullaMovimento(m.origine_id, m.descrizione)
 }
 function editRecente(i)   { var m = recentiList[i]; if (m) startEditMovimento(m.id) }
-function deleteRecente(i) { var m = recentiList[i]; if (m) deleteMovimento(m.id, m.descrizione) }
+function deleteRecente(i) { var m = recentiList[i]; if (m) annullaMovimento(m.id, m.descrizione) }
 
 function fillFormFromValues(vals) {
   if (el('f-data'))        el('f-data').value = vals.data || ''
@@ -3886,7 +3893,7 @@ async function startEditMovimento(id) {
     // 104.8 — anche il cambio; se il database non ha ancora la colonna (SQL 104.8 non applicato), si rilegge senza.
     var campiMov = 'id, data, descrizione, ente_fornitore, importo, valuta, ricorrente, periodicita,' +
               ' data_scadenza, stato_pagamento, data_pagamento, gruppo_codice, contatto_id,' +
-              ' cantiere_id'
+              ' cantiere_id, annullato_il, annullato_motivo'   // 105 — un annullato non apre il modulo
     var leggiMov = function (campi) { return sb.from('tm_conta_movimenti_propri').select(campi)
       .eq('id', id).eq('azienda_id', currentAziendaId).single() }
     var resMov = await leggiMov(colonnaCambioAssente.tm_conta_movimenti_propri ? campiMov : campiMov + ', cambio_chf')
@@ -3896,6 +3903,13 @@ async function startEditMovimento(id) {
     }
     const { data, error } = resMov
     if (error) throw error
+    // 105 — un movimento annullato non apre il modulo: si dice e basta.
+    if (data && data.annullato_il) {
+      alert('🚫 Movimento ANNULLATO il ' + fmtDate(String(data.annullato_il).slice(0, 10)) +
+        (data.annullato_motivo ? '.\nMotivo: «' + data.annullato_motivo + '»' : '') +
+        '.\n\nNon si modifica più: resta nella storia (10 anni) e non conta nei totali, nelle scadenze e nel file per il fiduciario.')
+      return
+    }
 
     var vals = {
       data:        data.data || '',
@@ -3968,44 +3982,22 @@ function exitEditMode() {
   renderMovimentoAllegatoCorrente()   // editingDocPath è null → nasconde il box
 }
 
-async function deleteMovimento(id, descrizione) {
+async function annullaMovimento(id, descrizione) {   // 105 — era deleteMovimento: niente più DELETE
   if (!currentAziendaId) return
-  var motivoNo = await motivoPerNonEliminare('tm_conta_movimenti_propri', id)   // 77·2
-  if (motivoNo) { avvisoNonEliminabile('Questo movimento', motivoNo); return }
   if (isBloccato('proprio', id)) {
-    alert('Questo movimento è in un periodo consegnato (bloccato). Sbloccalo dalla pagina «🤝 Consegna al commercialista» per eliminarlo.')
+    alert('Questo movimento è in un periodo consegnato (bloccato): non si annulla.')
     return
   }
-  var ok = window.confirm('Sicuro? Non si può annullare.\n\nMovimento: «' + (descrizione || '') + '»\nVerrà eliminato insieme alla sua eventuale classificazione.')
+  var ok = await annullaDocumentoContabile('tm_conta_movimenti_propri', id, descrizione || '', 'inserimento-banner')
   if (!ok) return
+  if (editingMovimentoId === id) exitEditMode()
   try {
-    const delClass = await sb
-      .from('tm_conta_classificazioni')
-      .delete()
-      .eq('azienda_id', currentAziendaId)
-      .eq('origine_tipo', 'proprio')
-      .eq('origine_id', id)
-      .select()
-    if (delClass.error) throw delClass.error
-
-    const { error } = await sb
-      .from('tm_conta_movimenti_propri')
-      .delete()
-      .eq('id', id)
-      .eq('azienda_id', currentAziendaId)
-      .select()
-    if (error) throw error
-
-    if (editingMovimentoId === id) exitEditMode()
-    try {
-      await loadRecentiInseriti()
-      await refreshDaClassificareCount()
-      if (currentPage === 'movimenti') await loadDaClassificare()
-    } catch (_) { /* refresh UI non bloccante */ }
-  } catch (e) {
-    alert('Eliminazione non riuscita: ' + e.message)
-  }
+    await loadRecentiInseriti()
+    await refreshDaClassificareCount()
+    if (currentPage === 'movimenti') await loadDaClassificare()
+  } catch (_) { /* refresh UI non bloccante */ }
 }
+var deleteMovimento = annullaMovimento
 
 // ══════════════════════════════════════════════════════════════════════════════
 // FASE 4 — AUDIT TRAIL (storia delle modifiche)
@@ -4354,9 +4346,28 @@ function ultimoGiornoMese(anno, mese) {
 }
 
 // Carica UNA volta tutto ciò che serve all'export (poi si filtra per periodo)
+// 105 — l'errore di una lettura dell'export, con il nome della fonte.
+function erroreLetturaExport(fonte, e) {
+  return new Error('Lettura ' + fonte + ' non riuscita: ' + ((e && e.message) || e) +
+    '. Nessun file preparato: i totali sarebbero sbagliati.')
+}
+
+// 105 — prima di preparare un file per il fiduciario: tutto letto, o niente.
+// Le spese e la regia dell'App Cantieri non lette fermano il file (prima era
+// solo un avviso nell'anteprima). Vale per Excel, CSV e pacchetto ZIP.
+function controllaDatasetCompleto(ds) {
+  if (!ds) throw new Error('Dati del file per il fiduciario non letti. Nessun file preparato.')
+  var err = ds.erroriAppCantieri || []
+  if (err.length) {
+    throw new Error('Fonti non lette del tutto (' + err.join(' · ') +
+      '). Nessun file preparato: i totali sarebbero sbagliati. Esci, rientra e riprova.')
+  }
+}
+
 async function loadExportDataset(force) {
   if (exportDataset && !force) return exportDataset
   if (!currentAziendaId) throw new Error('Azienda non definita.')
+  await richiediSessione('file per il fiduciario')   // 105 — senza sessione la RLS dà zero righe, senza errore
 
   var fatture = [], acquisti = [], movimentiAll = [], classMap = {}, numeroById = {}
 
@@ -4369,36 +4380,39 @@ async function loadExportDataset(force) {
     if (error) throw error
     fatture = data || []
     for (var i = 0; i < fatture.length; i++) numeroById[fatture[i].id] = fatture[i].numero
-  } catch (e) { console.warn('Export / fatture:', e.message) }
+  } catch (e) { throw erroreLetturaExport('fatture di vendita', e) }   // 105 — mai un file con le vendite a 0
 
   var CAMPI_ACQ = 'id, fornitore, numero_fornitore, data, importo, valuta, imponibile, iva_importo, stato_pagamento, data_pagamento, metodo_pagamento'
+  // 105 — una lettura sola. La seconda lettura «senza stato_conferma» di prima
+  // faceva entrare anche le bozze, e se falliva anche lei gli acquisti erano 0.
+  // Le annullate (CONT_105) non vanno al fiduciario: restano nella storia.
   try {
     const { data, error } = await leggiTutto(function () { return sb
       .from('tm_conta_fatture_acquisto')
-      .select(CAMPI_ACQ + ', stato_conferma')
-      .eq('azienda_id', currentAziendaId).order('id') })
+      .select(CAMPI_ACQ + ', stato_conferma, annullato_il')
+      .eq('azienda_id', currentAziendaId)
+      .is('annullato_il', null).order('id') })
     if (error) throw error
     acquisti = data || []
-  } catch (e) {
-    // Colonna non ancora presente (SQL_FASE5.sql non applicato): si rilegge
-    // senza. Meglio un export completo senza il filtro che un export a cui
-    // mancano tutti gli acquisti.
-    try {
-      const { data, error: e2 } = await leggiTutto(function () { return sb
-        .from('tm_conta_fatture_acquisto')
-        .select(CAMPI_ACQ)
-        .eq('azienda_id', currentAziendaId).order('id') })
-      if (e2) throw e2
-      acquisti = data || []
-      console.warn('Export / acquisti: stato_conferma non disponibile, filtro non applicato.')
-    } catch (e3) { console.warn('Export / acquisti:', e3.message) }
-  }
+  } catch (e) { throw erroreLetturaExport('fatture d\'acquisto', e) }
 
+  var erroriCanalA = []
   try {
     var canalA = await loadCanalA()
+    // 105 · C6 — le fonti mancate si copiano SUBITO: un'altra parte che richiama
+    // loadCanalA (es. il conteggio «Da classificare») azzera canalAErrori.
+    erroriCanalA = canalAErrori.slice()
     var canalB = await loadCanalB()
     movimentiAll = canalA.concat(canalB)
-  } catch (e) { console.warn('Export / movimenti:', e.message) }
+  } catch (e) { throw erroreLetturaExport('movimenti (App Cantieri e inseriti a mano)', e) }
+
+  // 105 — zero documenti da TUTTE le fonti non è un periodo vuoto: è una lettura
+  // andata storta (sessione, permessi). Con la RLS un accesso negato dà zero
+  // righe senza errore: si ferma qui, con il nome delle fonti.
+  if (!fatture.length && !acquisti.length && !movimentiAll.length) {
+    throw new Error('Zero documenti letti da tutte le fonti (vendite, acquisti, movimenti): ' +
+      'la lettura non è attendibile. Esci, rientra e riprova. Nessun file preparato.')
+  }
 
   try {
     const { data, error } = await leggiTutto(function () { return sb
@@ -4433,7 +4447,7 @@ async function loadExportDataset(force) {
   // 86 — le classificazioni rimaste senza la riga dell'App Cantieri: non
   // entrano nel file (si legge l'origine) e l'anteprima lo dice. Se spese o
   // regia non si sono lette, lo si dice invece di contarle tutte come orfane.
-  var erroriApp = canalAErrori.slice()
+  var erroriApp = erroriCanalA.slice()   // 105 · C6 — la copia fatta subito dopo loadCanalA
   var orfane = erroriApp.length ? [] : classificazioniOrfane(classMap, movimentiAll)
 
   exportDataset = { fatture: fatture, acquisti: acquisti, movimentiAll: movimentiAll,
@@ -5374,6 +5388,7 @@ async function exportExcel() {
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Genero…' }
   try {
     var ds = await loadExportDataset()
+    controllaDatasetCompleto(ds)   // 105
     var d = docsPeriodo(ds, da, a)
     var sez = sezioniSelezionate()
     var sezioni = sezioniDaEsportare(d, sez, ds)
@@ -5408,6 +5423,7 @@ async function exportCsv() {
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Genero…' }
   try {
     var ds = await loadExportDataset()
+    controllaDatasetCompleto(ds)   // 105
     var d = docsPeriodo(ds, da, a)
     var sez = sezioniSelezionate()
     var sezioni = sezioniDaEsportare(d, sez, ds)
@@ -6023,6 +6039,13 @@ function nomiCantieri(ids) {
   }).join(' · ')
 }
 
+// 105 — una fattura d'acquisto o un movimento annullato: resta in Archivio,
+// con quando e perché. Non conta in nessun totale.
+function badgeAnnullato(r) {
+  return badge('err', '🚫 Annullato il ' + fmtDate(String(r.annullato_il || '').slice(0, 10))) +
+    (r.annullato_motivo ? ' <span class="inv-annullata-motivo">' + esc(r.annullato_motivo) + '</span>' : '')
+}
+
 async function initArchivioPage() {
   html('archivio-banner', '')
   html('arch-risultati', loadingRow('Caricamento dell\'archivio…'))
@@ -6037,13 +6060,13 @@ async function initArchivioPage() {
     if (rV.error) throw rV.error
     const rA = await leggiTutto(function () {
       return sb.from('tm_conta_fatture_acquisto')
-        .select('id, fornitore, numero_fornitore, data, scadenza, importo, valuta, stato_pagamento, imponibile, codice_iva_id, offerta_id')
+        .select('id, fornitore, numero_fornitore, data, scadenza, importo, valuta, stato_pagamento, imponibile, codice_iva_id, offerta_id, annullato_il, annullato_motivo')   // 105
         .eq('azienda_id', currentAziendaId).order('id')
     })
     if (rA.error) throw rA.error
     const rM = await leggiTutto(function () {
       return sb.from('tm_conta_movimenti_propri')
-        .select('id, data, data_documento, descrizione, ente_fornitore, importo, importo_totale, valuta, stato_pagamento')
+        .select('id, data, data_documento, descrizione, ente_fornitore, importo, importo_totale, valuta, stato_pagamento, annullato_il, annullato_motivo')   // 105
         .eq('azienda_id', currentAziendaId).order('id')
     })
     if (rM.error) throw rM.error
@@ -6090,8 +6113,9 @@ async function initArchivioPage() {
       docs.push({
         tipo: 'acquisto', tabella: 'tm_conta_fatture_acquisto', id: a.id,
         numero: a.numero_fornitore || '', data: a.data || '', controparte: a.fornitore || '',
-        importo: safeNum(a.importo), valuta: a.valuta || 'CHF', testo: '',
-        chiuso: acquistoChiuso(a), stato: statoEAvvisoAcquisto(a),
+        importo: safeNum(a.importo), valuta: a.valuta || 'CHF', testo: a.annullato_il ? 'annullata' : '',
+        chiuso: a.annullato_il ? true : acquistoChiuso(a), chiusura: a.annullato_il ? 'annullata' : undefined,
+        stato: a.annullato_il ? badgeAnnullato(a) : statoEAvvisoAcquisto(a),   // 105
         cantieri: cantieriDelDocumento('acquisto', a.id)
       })
     })
@@ -6100,8 +6124,9 @@ async function initArchivioPage() {
       docs.push({
         tipo: 'movimento', tabella: 'tm_conta_movimenti_propri', id: m.id,
         numero: '', data: m.data_documento || m.data || '', controparte: m.ente_fornitore || '',
-        importo: imp, valuta: m.valuta || 'CHF', testo: m.descrizione || '',
-        chiuso: movimentoChiuso(m), stato: badgePagamento('uscita', m.stato_pagamento),
+        importo: imp, valuta: m.valuta || 'CHF', testo: (m.descrizione || '') + (m.annullato_il ? ' annullato' : ''),
+        chiuso: m.annullato_il ? true : movimentoChiuso(m), chiusura: m.annullato_il ? 'annullata' : undefined,
+        stato: m.annullato_il ? badgeAnnullato(m) : badgePagamento('uscita', m.stato_pagamento),   // 105
         cantieri: cantieriDelDocumento('proprio', m.id)
       })
     })
@@ -12347,6 +12372,18 @@ function renderAcquistoDetail(a, righe, erroreRighe) {
   // 79·1 — l'avviso della conferma, in cima alla scheda.
   html('acquisti-avviso-conferma', bloccoAvvisoConferma(a))
 
+  // 105 — annullata: si guarda soltanto. Il database rifiuta ogni cambio.
+  if (a.annullato_il) {
+    html('acquisti-detail-actions',
+      '<div class="fase-banner err" role="status"><span class="icon" aria-hidden="true">🚫</span><div class="msg">' +
+        '<strong>Fattura annullata</strong> il ' + esc(fmtDate(String(a.annullato_il).slice(0, 10))) +
+        (a.annullato_motivo ? '. Motivo: «' + esc(a.annullato_motivo) + '»' : '') +
+        '. Non conta nei totali, nelle scadenze e nel file per il fiduciario. Resta nella storia (10 anni).</div></div>' +
+      '<div class="form-actions" style="margin-top:8px">' +
+        '<button class="btn-secondary" onclick="acquistiBackToList()">← Indietro</button>' +
+      '</div>')
+    return
+  }
   // Azioni: Modifica sempre consentita sugli acquisti
   html('acquisti-detail-actions',
     '<div class="form-actions" style="margin-top:0">' +
@@ -12359,7 +12396,7 @@ function renderAcquistoDetail(a, righe, erroreRighe) {
       bottoniOrdineHtml(a) +   // 89·7 — l'ordine di pagamento creato in banca
       // 79·2 — il confronto letto dall'AI
       '<button class="btn-secondary" onclick="confrontaConConfermaEBolle(\'' + a.id + '\')">🔍 Confronta con conferma e bolle</button>' +
-      '<button class="btn-secondary" onclick="deleteAcquisto(\'' + a.id + '\')">🗑️ Elimina</button>' +
+      '<button class="btn-secondary" onclick="annullaAcquisto(\'' + a.id + '\')">🚫 Annulla</button>' +
       '<button class="btn-secondary" onclick="acquistiBackToList()">← Indietro</button>' +
     '</div>')
 }
@@ -12383,6 +12420,7 @@ async function loadAcquistiList() {
       .from('tm_conta_fatture_acquisto')
       .select(colonne)
       .eq('azienda_id', currentAziendaId)
+      .is('annullato_il', null)   // 105 — le annullate restano nella storia (tm_conta_annullamenti)
       .order('data', { ascending: false }).order('id') }) }
     var rAcq = await leggiAcq(COLONNE_ACQ + ', giustificativo_cartaceo, giustificativo_posizione, ordine_pagamento_data, ordine_pagamento_creato_il, tasse_legali')   // 102: tasse_legali
     sqlFase89Mancante = !!rAcq.error
@@ -12413,8 +12451,17 @@ async function loadAcquistiList() {
     if (contorno.length) showFattureBanner('acquisti-list-banner', 'warn',
       'Elenco caricato, ma non tutto: ' + contorno.join(' · '))
   } catch (e) {
-    html('acquisti-table', '<p style="color:var(--err)">❌ Elenco non caricato: ' + esc(e.message || e) + '</p>')
+    html('acquisti-table', '<p style="color:var(--err)">❌ Elenco non caricato: ' + esc(testoErroreSql105(e)) + '</p>')
   }
+}
+
+// 105 — senza CONT_105b sul database la colonna annullato_il non c'è: lo si dice in parole.
+function testoErroreSql105(e) {
+  var m = String((e && e.message) || e || '')
+  if (/annullato_(il|motivo|da)/.test(m) && (String((e && e.code) || '') === '42703' || /does not exist|schema cache|not find/i.test(m))) {
+    return 'manca l\'SQL CONT_105b sul database (annullo delle fatture d\'acquisto): chiedi al Direttore. (' + m + ')'
+  }
+  return m
 }
 
 // ══ 79·1 — LA FATTURA PIÙ ALTA DELLA CONFERMA ══════════════════════════════
@@ -12560,7 +12607,7 @@ function acquistiRowActions(a) {
       : '<button class="icon-btn incasso" title="Registra un pagamento su questa fattura" onclick="event.stopPropagation(); apriRegistraPagamento(\'tm_conta_fatture_acquisto\', \'' + a.id + '\', ' + (safeNum(a.importo) || 0) + ', \'uscita\', \'' + esc(String(a.fornitore || '').replace(/\x27/g, '')) + '\')">💳 Paga</button>') +
     // 52·E — come sulle fatture di vendita.
     bottoneAnnullaUltimo('tm_conta_fatture_acquisto', a.id, a.valuta) +
-    '<button class="icon-btn danger" title="Elimina" onclick="event.stopPropagation(); deleteAcquisto(\'' + a.id + '\')">🗑️</button>'
+    '<button class="icon-btn danger" title="Annulla la fattura (con il motivo): resta nella storia" onclick="event.stopPropagation(); annullaAcquisto(\'' + a.id + '\')">🚫 Annulla</button>'
 }
 
 function clearAcquistiSearch() {
@@ -13719,25 +13766,123 @@ function avvisoNonEliminabile(cosa, motivo) {
     'senza pagamenti, senza allegati e non ancora consegnato al commercialista.')
 }
 
-async function deleteAcquisto(id) {
-  if (!currentAziendaId) return
-  var motivoNo = await motivoPerNonEliminare('tm_conta_fatture_acquisto', id)   // 77·2
-  if (motivoNo) { avvisoNonEliminabile('Questa fattura d\'acquisto', motivoNo); return }
-  if (!window.confirm('Sicuro? Non si può annullare.\n\nLa fattura d\'acquisto verrà eliminata (con la sua eventuale classificazione).')) return
-  try {
-    const delClass = await sb.from('tm_conta_classificazioni').delete()
-      .eq('azienda_id', currentAziendaId).eq('origine_tipo', 'acquisto').eq('origine_id', id).select()
-    if (delClass.error) throw delClass.error
-    const { error } = await sb.from('tm_conta_fatture_acquisto').delete().eq('id', id).eq('azienda_id', currentAziendaId).select()
-    if (error) throw error
-    if (editingAcquistoId === id) acquistiBackToList()
-    await loadAcquistiList()
-    try { await refreshDaClassificareCount() } catch (_) {}
-    showFattureBanner('acquisti-list-banner', 'ok', 'Fattura d\'acquisto eliminata.')
-  } catch (e) {
-    showFattureBanner('acquisti-list-banner', 'err', 'Eliminazione: ' + (e.message || e))
+// 105 — Le fatture d'acquisto e i movimenti propri NON si cancellano più: si
+// annullano, con il motivo, e restano nella storia (Umberto, 21.11.2026; CO 958f).
+// Strada unica: tm_conta_annulla_documento (CONT_105). Il database rifiuta il
+// DELETE e ricontrolla titolare, pagamenti e periodo consegnato.
+var COSA_DI_TABELLA = {
+  tm_conta_fatture_acquisto: 'Questa fattura d\'acquisto',
+  tm_conta_movimenti_propri: 'Questo movimento'
+}
+
+// Chi annulla: SOLO il titolare (105, 10.12.2026). Il 26.11 era anche il
+// responsabile (regola del 21.11); dal 27.11 Giovanni non entra nella Contabilità
+// (CPV-29). Il ruolo lo dice il database (app_e_titolare) e la funzione
+// tm_conta_annulla_documento lo ricontrolla (CONT_105b). Lettura fallita = «no».
+async function leggiPuoAnnullare() {
+  try { return !!(await leggiSeTitolare(true)) } catch (e) {
+    console.warn('Ruolo non letto:', (e && e.message) || e)
+    return false
   }
 }
+
+// 105 (regola del 7.12: l'avviso si vede senza scorrere) — l'esito dell'annullo nel
+// riquadro in cima alla pagina, portato davanti agli occhi; un errore anche in una
+// finestra, perché la riga col tasto può essere lontana dal riquadro.
+function esitoAnnullo(bannerId, tipo, msg) {
+  if (bannerId) {
+    showFattureBanner(bannerId, tipo, tipo === 'ok' ? msg : 'Non annullato: ' + msg)
+    var b = el(bannerId)
+    if (b && b.scrollIntoView) { try { b.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
+  }
+  if (tipo !== 'ok' || !bannerId) window.alert((tipo === 'ok' ? '' : 'Non annullato.\n\n') + msg)
+}
+
+// Perché un documento NON si annulla, in parole; null se si può.
+// Gli allegati non fermano: un annullato tiene il suo PDF come prova.
+async function motivoPerNonAnnullare(tabella, id) {
+  try {
+    var motivi = []
+    var nPag = await contaRighe('tm_conta_pagamenti', { tabella_origine: tabella, id_origine: id })
+    if (nPag) motivi.push(nPag === 1 ? 'ha un pagamento registrato (prima si toglie il pagamento)' : 'ha ' + nPag + ' pagamenti registrati (prima si tolgono i pagamenti)')
+    if (await eConsegnato(tabella, id)) motivi.push('è in un periodo consegnato al commercialista')
+    // Il database rifiuta anche «esportato» (CONT_105): lo si dice PRIMA di motivo e password.
+    else if (await contaRighe('tm_conta_classificazioni', { origine_tipo: ORIGINE_DI_TABELLA[tabella], origine_id: id, stato: 'esportato' }))
+      motivi.push('è già stato esportato per il commercialista')
+    return motivi.length ? motivi.join(', ') : null
+  } catch (e) {
+    return 'non riesco a verificare se ha pagamenti o se è stato consegnato (' + (e.message || e) + ')'
+  }
+}
+
+// Il motivo, scritto da chi annulla: almeno 5 caratteri. null = ha rinunciato.
+function chiediMotivoAnnullo(cosa, descrizione) {
+  var testo = cosa + (descrizione ? ' «' + descrizione + '»' : '') + ' verrà ANNULLATO.\n\n' +
+    'Non sparisce: resta nella storia con chi, quando e il motivo, e non conta più nei totali, nelle scadenze e nel file per il fiduciario.\n\n' +
+    'Scrivi il motivo (almeno 5 lettere):'
+  for (var tentativi = 0; tentativi < 10; tentativi++) {
+    var m = window.prompt(testo, '')
+    if (m === null || m === undefined) return null
+    m = String(m).trim()
+    if (m.length >= 5) return m
+    testo = 'Il motivo è obbligatorio: almeno 5 lettere.\n\nScrivi il motivo:'
+  }
+  return null
+}
+
+// Ritorna true se annullato, false se no (e lo ha già detto a schermo).
+async function annullaDocumentoContabile(tabella, id, descrizione, bannerId) {
+  var cosa = COSA_DI_TABELLA[tabella]
+  if (!cosa || !currentAziendaId) return false
+  try {
+    await richiediSessione('il documento NON è stato annullato')
+    if (!(await leggiPuoAnnullare())) {
+      window.alert('Non annullato.\n\nLo annulla solo il titolare.')
+      return false
+    }
+  } catch (e) {
+    window.alert('Non annullato.\n\n' + (e.message || e))
+    return false
+  }
+  var motivoNo = await motivoPerNonAnnullare(tabella, id)
+  if (motivoNo) {
+    window.alert(cosa + ' non si annulla: ' + motivoNo + '.\n\nNiente è cambiato.')
+    return false
+  }
+  var motivo = chiediMotivoAnnullo(cosa, descrizione)
+  if (motivo === null) return false
+  var passata = await chiediPasswordLogin('Stai per annullare: ' + (descrizione || cosa) + '.')
+  if (!passata) return false
+  try {
+    const { data, error } = await sb.rpc('tm_conta_annulla_documento', { p_tabella: tabella, p_id: id, p_motivo: motivo })
+    if (error) throw error
+    if (!data || data.id !== id) throw new Error('il database non ha confermato l\'annullo: ricarica la pagina e controlla.')
+    // showFattureBanner scrive il testo con escRighe: niente esc() qui (il 26.11 il motivo usciva con &amp;).
+    esitoAnnullo(bannerId, 'ok', '🚫 Annullato. Resta nella storia con il motivo: «' + motivo + '».')
+    return true
+  } catch (e) {
+    var msg = (e && e.message) || String(e)
+    if (/tm_conta_annulla_documento/.test(msg) && /not find|does not exist|schema cache/i.test(msg)) {
+      msg = 'manca l\'SQL CONT_105b sul database: chiedi al Direttore. Niente è cambiato.'
+    } else if (/password_recente|Riscrivi la password/i.test(msg)) {
+      msg = 'la password vale 5 minuti: premi di nuovo «🚫 Annulla» e riscrivila. Niente è cambiato.'
+    }
+    esitoAnnullo(bannerId, 'err', msg)
+    return false
+  }
+}
+
+async function annullaAcquisto(id) {
+  var a = (acquistiList || []).filter(function (x) { return x.id === id })[0]
+  var descr = a ? ((a.fornitore || '') + (a.numero_fornitore ? ' n. ' + a.numero_fornitore : '')).trim() : ''
+  var ok = await annullaDocumentoContabile('tm_conta_fatture_acquisto', id, descr, 'acquisti-list-banner')
+  if (!ok) return
+  if (editingAcquistoId === id) acquistiBackToList()
+  try { await loadAcquistiList() } catch (_) {}
+  try { await refreshDaClassificareCount() } catch (_) {}
+}
+// Il nome vecchio resta per chi lo chiama ancora: fa l'annullo, mai un DELETE.
+var deleteAcquisto = annullaAcquisto
 
 // FASE 8 — vedi la nota su setIncassata: sostituita dai pagamenti.
 async function toggleAcquistoPagato(id, toPagato) {
@@ -14411,6 +14556,7 @@ async function loadRecentiInseriti() {
       .from('tm_conta_movimenti_propri')
       .select('id, data, descrizione, importo, valuta, ente_fornitore, ricorrente, periodicita, created_at')
       .eq('azienda_id', currentAziendaId)
+      .is('annullato_il', null)   // 105
       .order('created_at', { ascending: false }).order('id') })
     if (error) throw error
     propriTutti = data || []
@@ -14492,7 +14638,7 @@ function renderMovimentiPropri() {
             'onclick="riclassificaDocumento(\'tm_conta_movimenti_propri\', \'' + esc(m.id) + '\')">' +
             (cls && cls.conto_id ? '🏷 Riclassifica' : '🏷 Classifica') + '</button>' +
           '<button class="icon-btn" title="Modifica" onclick="editRecente(' + i + ')">✏️ Modifica</button>' +
-          '<button class="icon-btn danger" title="Elimina" onclick="deleteRecente(' + i + ')">🗑️ Elimina</button>')
+          '<button class="icon-btn danger" title="Annulla (con il motivo)" onclick="deleteRecente(' + i + ')">🚫 Annulla</button>')
       return (
         '<div class="recent-item">' +
           '<div class="recent-meta">' +
@@ -18884,13 +19030,16 @@ async function loadIvaPeriodi(force) {
       .order('valido_da')
     if (error) throw error
     ivaPeriodiCache = data || []
+    ivaPeriodiErrore = null   // 105
     segnaCacheOk('ivaPeriodi')
   } catch (e) {
     ivaPeriodiCache = ivaPeriodiCache || []   // non riuscita: il prossimo tentativo riprova
+    ivaPeriodiErrore = e      // 105 — chi prepara un file lo deve sapere
     console.warn('Periodi IVA non letti:', e.message || e)
   }
   return ivaPeriodiCache
 }
+var ivaPeriodiErrore = null   // 105
 
 // La data che conta per la cassa. Ripiego su data_documento per le fatture
 // storiche: fino alla FASE 1 l'incasso non registrava nessuna data, quindi il
@@ -23158,8 +23307,10 @@ function allegatiValidiPacchetto(lista, superati) {
 
 async function raccogliDocumentiPacchetto(da, a) {
   var ds = await loadExportDataset()
+  controllaDatasetCompleto(ds)   // 105
   // Senza questa lettura ogni documento risulterebbe senza allegati.
-  try { await loadAllegati() } catch (_) {}
+  // 105 — e allora il pacchetto non si prepara (prima: tutti «mancanti»).
+  try { await loadAllegati() } catch (e) { throw erroreLetturaExport('allegati', e) }
   var superati = await allegatiSuperati()   // 83 · 103
   var d  = docsPeriodo(ds, da, a)      // applica gia' il filtro «da confermare»
   var usati = {}
@@ -23813,7 +23964,9 @@ async function testoLeggimi(r, da, a, allegatiInclusi, allegatiMancanti, pdfGene
   righe.push('  (competenza), non per data di pagamento.')
 
   // IVA: il testo cambia se esiste un periodo attivo.
-  try { await loadIvaPeriodi() } catch (_) { }
+  // 105 — una lettura fallita NON vuol dire «non assoggettata»: si ferma.
+  try { await loadIvaPeriodi(true) } catch (e) { throw erroreLetturaExport('periodi IVA', e) }
+  if (ivaPeriodiErrore) throw erroreLetturaExport('periodi IVA', ivaPeriodiErrore)
   var ivaAttivi = (ivaPeriodiCache || []).filter(function (x) {
     if (x.valido_da && a && x.valido_da > a) return false
     if (x.valido_a && da && x.valido_a < da) return false
@@ -29367,6 +29520,7 @@ async function caricaChiaviDoppioni(force) {
   const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_fatture_acquisto')
     .select('id, fornitore, numero_fornitore, data, importo, valuta')
     .eq('azienda_id', currentAziendaId)
+    .is('annullato_il', null)   // 105 — un annullato non è un doppione da segnalare
     .order('id') })   // 89·5 — anche quelle senza numero: si confrontano per importo e data
   if (error) throw error
   chiaviDoppioniImporto = {}   // 89·5
@@ -29422,7 +29576,7 @@ async function cercaDoppione(fornitore, numero, escludiId, importo, data) {
   // Un errore di lettura non è «nessun doppione»: si lancia, e chi chiama lo dice a schermo.
   await richiediAccesso('cercaDoppione')
   const { data: tutte, error: eT } = await leggiTutto(function () { return sb.from('tm_conta_fatture_acquisto').select(COL)
-    .eq('azienda_id', currentAziendaId).order('id') })
+    .eq('azienda_id', currentAziendaId).is('annullato_il', null).order('id') })   // 105 — un annullato non è un doppione
   if (eT) throw eT
   var n = normalizzaNumeroFattura(numero)
   if (n) prendi((tutte || []).filter(function (r) { return normalizzaNumeroFattura(r.numero_fornitore) === n }), 'stesso fornitore e stesso numero')
@@ -29546,7 +29700,7 @@ async function salvaAcquistoComunque() {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '104.9'
+var VERSIONE = '105.0'
 
 function controllaVersionePagina() {
   try {
@@ -30310,6 +30464,7 @@ async function refreshDaConfermareCount() {
     const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_fatture_acquisto')
       .select('id')
       .eq('azienda_id', currentAziendaId)
+      .is('annullato_il', null)   // 105
       .eq('stato_conferma', 'da_confermare').order('id') })
     if (error) throw error
     var n = (data || []).length
@@ -30457,7 +30612,7 @@ async function caricaAcquistiDaFare() {
   try {
     const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_fatture_acquisto')
       .select('id, fornitore, numero_fornitore, data, importo, valuta, stato_pagamento, stato_conferma, created_at, ordine_pagamento_data, giustificativo_cartaceo')
-      .eq('azienda_id', currentAziendaId).order('id') })
+      .eq('azienda_id', currentAziendaId).is('annullato_il', null).order('id') })   // 105
     if (error) throw error
     return data || []
   } catch (e) {
