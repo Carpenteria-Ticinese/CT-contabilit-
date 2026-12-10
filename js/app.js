@@ -12252,6 +12252,9 @@ async function viewAcquisto(id) {
   try {
     const { data, error } = await sb.from('tm_conta_fatture_acquisto').select('*').eq('id', id).eq('azienda_id', currentAziendaId).single()
     if (error) throw error
+    // 105 — sull'annullata «Modifica» non c'è: il sottotitolo non lo nomina.
+    if (el('acquisti-detail-sottotitolo')) el('acquisti-detail-sottotitolo').textContent = data && data.annullato_il
+      ? 'Sola lettura: il documento è annullato.' : 'Sola lettura. Premi «Modifica» per cambiare i dati.'
     await ensureContiIva()
     // 56·4a — le righe descrittive: lettura separata. Se fallisce la scheda
     // si apre lo stesso e lo dice, invece di sparire per una tabella in piu'.
@@ -12293,7 +12296,7 @@ function renderAcquistoDetail(a, righe, erroreRighe) {
     (isSoggettoIva() ? '' : '<div class="ro-lbl"></div><div class="ro-val" style="font-weight:400;color:var(--text3)">ℹ️ IVA non recuperabile (non soggetto IVA)</div>') +
     '<div class="ro-sep"></div>' +
     '<div class="ro-section">Pagamento</div>' +
-    riga('Stato', statoEAvvisoAcquisto(a)) +   // 75·3
+    riga('Stato', a.annullato_il ? badgeAnnullato(a) : statoEAvvisoAcquisto(a)) +   // 75·3; 105 — annullata: non «Non pagato»
     // 89·7 — l'ordine di pagamento dato alla banca, se c'è.
     (a.ordine_pagamento_data && a.stato_pagamento !== 'pagato' ? riga('Ordine di pagamento', esc(testoOrdineScheda(a))) : '') +
     // Data pagamento resta: la scrive il trigger dai pagamenti, e' il dato vero.
@@ -12332,8 +12335,17 @@ function renderAcquistoDetail(a, righe, erroreRighe) {
   html('acquisti-detail-body', body)
   // FASE 8 — pagamenti e rate sotto il dettaglio dell'acquisto.
   loadPagamenti().then(function () { return loadRate() }).then(function () {
-    html('acquisti-pagamenti',
-      boxPagamentiHtml('tm_conta_fatture_acquisto', a.id, a.importo, 'uscita', a.fornitore, a.valuta))
+    html('acquisti-pagamenti', a.annullato_il
+      // 105 — annullata: non si paga più (il database rifiuta pagamenti e cambi delle rate).
+      // Resta da guardare la storia. Le rate di prima non si mostrano: «da pagare» non sarebbe vero.
+      ? '<div class="card"><div class="card-title">💳 Pagamenti</div>' +
+          '<div class="cru-vuoto">🚫 Documento annullato: non si paga più.</div>' +
+          '<div class="form-actions" style="margin-top:12px">' +
+            '<button type="button" class="btn-secondary" onclick="apriStoriaPagamenti(\'tm_conta_fatture_acquisto\', \'' +
+              esc(a.id) + '\', \'' + esc(String(a.fornitore || '').replace(/'/g, '')) + '\')">🕐 Storia</button>' +
+          '</div>' +
+        '</div>'
+      : boxPagamentiHtml('tm_conta_fatture_acquisto', a.id, a.importo, 'uscita', a.fornitore, a.valuta))
   }).catch(function (ePag) {
     // 52·B — un riquadro vuoto sembra «nessun pagamento»: si dice cosa manca.
     html('acquisti-pagamenti', '<div class="card"><div class="card-title">💳 Pagamenti</div>' +
@@ -12341,11 +12353,17 @@ function renderAcquistoDetail(a, righe, erroreRighe) {
   })
   // Separata dai pagamenti: se la lettura dei pagamenti fallisce, la
   // classificazione non c'entra e non deve sparire con loro.
-  aggiornaBoxClassificazione('tm_conta_fatture_acquisto', a.id, 'acquisti-classificazione', a)
+  if (a.annullato_il) {
+    // 105 — annullata: non si classifica più (il database lo rifiuta), quindi niente tasto.
+    html('acquisti-classificazione', '<div class="card"><div class="card-title">🏷 Classificazione</div>' +
+      '<div class="cru-vuoto">🚫 Documento annullato: non si classifica più e non conta nei totali.</div></div>')
+  } else {
+    aggiornaBoxClassificazione('tm_conta_fatture_acquisto', a.id, 'acquisti-classificazione', a)
+  }
   // Gli allegati: riquadro suo, separato anche questo. Se la classificazione
   // non si legge, gli allegati non c'entrano e devono comparire lo stesso.
   aggiornaBoxAllegati('tm_conta_fatture_acquisto', a.id, 'acquisti-allegati',
-                      'Fattura ' + (a.numero_fornitore || '') + ' ' + (a.fornitore || ''))
+                      'Fattura ' + (a.numero_fornitore || '') + ' ' + (a.fornitore || ''), !!a.annullato_il)   // 105
 
   // FASE 10B.4 — chi sta guardando la scheda puo' confermare da li': e' il
   // momento in cui ha davanti data e importo.
@@ -12374,7 +12392,7 @@ function renderAcquistoDetail(a, righe, erroreRighe) {
   // 79·1 — l'avviso della conferma, in cima alla scheda.
   html('acquisti-avviso-conferma', bloccoAvvisoConferma(a))
 
-  // 105 — annullata: si guarda soltanto. Il database (CONT_105d) rifiuta ogni cambio: campi,
+  // 105 — annullata: si guarda soltanto. Il database (CONT_105e) rifiuta ogni cambio: campi,
   // righe, rate, pagamenti, classificazioni e allegati (togliere, cambiare, aggiungere).
   if (a.annullato_il) {
     html('acquisti-detail-actions',
@@ -12458,11 +12476,11 @@ async function loadAcquistiList() {
   }
 }
 
-// 105 — senza CONT_105d sul database la colonna annullato_il non c'è: lo si dice in parole.
+// 105 — senza CONT_105e sul database la colonna annullato_il non c'è: lo si dice in parole.
 function testoErroreSql105(e) {
   var m = String((e && e.message) || e || '')
   if (/annullato_(il|motivo|da)/.test(m) && (String((e && e.code) || '') === '42703' || /does not exist|schema cache|not find/i.test(m))) {
-    return 'manca l\'SQL CONT_105d sul database (annullo di fatture d\'acquisto e movimenti): chiedi al Direttore. (' + m + ')'
+    return 'manca l\'SQL CONT_105e sul database (annullo di fatture d\'acquisto e movimenti): chiedi al Direttore. (' + m + ')'
   }
   return m
 }
@@ -13914,7 +13932,7 @@ async function annullaDocumentoContabile(tabella, id, descrizione, bannerId) {
   } catch (e) {
     var msg = (e && e.message) || String(e)
     if (/tm_conta_annulla_documento/.test(msg) && /not find|does not exist|schema cache/i.test(msg)) {
-      msg = 'manca l\'SQL CONT_105d sul database: chiedi al Direttore. Niente è cambiato.'
+      msg = 'manca l\'SQL CONT_105e sul database: chiedi al Direttore. Niente è cambiato.'
     } else if (/password_recente|Riscrivi la password/i.test(msg)) {
       msg = 'la password vale 5 minuti: premi di nuovo «🚫 Annulla» e riscrivila. Niente è cambiato.'
     }
@@ -27931,7 +27949,10 @@ function badgeAllegati(tabella, id, bannerId) {
 }
 
 // ── Il riquadro nella scheda ────────────────────────────────────────────────
-function boxAllegatiHtml(tabella, id, nome) {
+// 105 — annullato = true (documento annullato): solo «📎 Apri». Niente «🗑️ Elimina»,
+// niente tendina del tipo, niente «➕ Aggiungi allegato»: il database (CONT_105e) li
+// rifiuterebbe tutti, e un tasto che c'è deve fare qualcosa (Umberto).
+function boxAllegatiHtml(tabella, id, nome, annullato) {
   var lista = allegatiDi(tabella, id)
   var argomenti = "'" + esc(tabella) + "', '" + esc(id) + "', '" +
                   esc(String(nome || '').replace(/'/g, '')) + "'"
@@ -27943,7 +27964,9 @@ function boxAllegatiHtml(tabella, id, nome) {
         // puo' nemmeno diventare: porta con se' l'immagine per la stampa, che
         // un cambio di tipo non creerebbe. Si mostra come etichetta ferma, e
         // si gestisce dal suo riquadro.
-        var sel = a.tipo === 'polizza_qr'
+        var sel = annullato
+          ? '<span class="alleg-tipo-fisso">' + t.ic + ' ' + esc(t.et) + '</span>'
+          : a.tipo === 'polizza_qr'
           ? '<span class="alleg-tipo-fisso" title="Si gestisce dal riquadro «Polizza QR della banca»">' +
               t.ic + ' ' + esc(t.et) + '</span>'
           // Il tipo si puo' cambiare dopo: capita di caricare una bolla e
@@ -27961,8 +27984,9 @@ function boxAllegatiHtml(tabella, id, nome) {
           '<span class="alleg-azioni">' +
             '<button type="button" class="icon-btn" onclick="openAllegato(\'' + esc(a.path) +
               '\', \'' + esc(bannerAllegatiDi(tabella)) + '\')">📎 Apri</button>' +
+            (annullato ? '' :
             '<button type="button" class="icon-btn danger" onclick="eliminaAllegato(\'' + esc(a.id) +
-              '\', ' + argomenti + ')">🗑️ Elimina</button>' +
+              '\', ' + argomenti + ')">🗑️ Elimina</button>') +
           '</span>' +
         '</div>'
       }).join('')
@@ -27971,10 +27995,12 @@ function boxAllegatiHtml(tabella, id, nome) {
   return '<div class="card">' +
     '<div class="card-title">📎 Allegati' + (lista.length ? ' (' + lista.length + ')' : '') + '</div>' +
     righe +
-    '<div class="form-actions" style="margin-top:12px">' +
-      '<button type="button" class="btn-secondary" onclick="apriAggiungiAllegato(' + argomenti + ')">' +
-        '➕ Aggiungi allegato</button>' +
-    '</div>' +
+    (annullato
+      ? '<div class="cru-vuoto alleg-annullato" style="margin-top:12px">🚫 Documento annullato: gli allegati non si cambiano.</div>'
+      : '<div class="form-actions" style="margin-top:12px">' +
+          '<button type="button" class="btn-secondary" onclick="apriAggiungiAllegato(' + argomenti + ')">' +
+            '➕ Aggiungi allegato</button>' +
+        '</div>') +
   '</div>'
 }
 
@@ -27986,10 +28012,10 @@ function bannerAllegatiDi(tabella) {
   return 'inserimento-banner'
 }
 
-async function aggiornaBoxAllegati(tabella, id, idContenitore, nome) {
+async function aggiornaBoxAllegati(tabella, id, idContenitore, nome, annullato) {
   try {
     await loadAllegati(true)
-    html(idContenitore, boxAllegatiHtml(tabella, id, nome))
+    html(idContenitore, boxAllegatiHtml(tabella, id, nome, annullato))
   } catch (e) {
     html(idContenitore, '<div class="card"><div class="card-title">📎 Allegati</div>' +
       '<div class="cru-vuoto">Allegati non leggibili: ' + esc(e.message || e) + '</div></div>')
