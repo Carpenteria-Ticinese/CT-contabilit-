@@ -454,6 +454,10 @@ function apriPaginaIniziale() {
   caricaPagina(PAGINA_INIZIALE)
 }
 function showPage(pageId) {
+  // 105.1d — mentre la fattura d'acquisto si salva non si cambia pagina (resta solo il login)
+  if (salvataggioAcquistoInCorso && pageId !== 'acquisti' && pageId !== 'login' && moduloAcquistoAperto()) {
+    avvisoSalvataggioInCorso('acq-indietro-avviso'); return
+  }
   if (pageId !== 'fatture') arrotondamentoVecchio = false   // 104.5 giro 4 — vale solo dentro la correzione di una fattura
   document.querySelectorAll('.page').forEach(function (p) { p.classList.remove('active') })
   document.querySelectorAll('.nav-item[data-page]').forEach(function (n) { n.classList.remove('active') })
@@ -13236,12 +13240,13 @@ function righeAcquistoPerEditor(righe) {
 // sulle vendite. Le righe senza descrizione non sono niente e si scartano.
 // NON tocca tm_conta_fatture_acquisto: l'importo di testata e' gia' salvato,
 // e resta quello.
-async function replaceRigheAcquisto(acquistoId) {
+async function replaceRigheAcquisto(acquistoId, righe) {
+  righe = righe || acquistoRighe   // 105.1d — dal salvataggio: le righe prese al clic
   const del = await sb.from('tm_conta_fatture_acquisto_righe').delete().eq('acquisto_id', acquistoId).select()
   if (del.error) throw del.error
   var payload = []
-  for (var i = 0; i < acquistoRighe.length; i++) {
-    var p = rigaDescrittivaPayload(acquistoRighe[i])   // 57 — stesse colonne della conferma d'ordine
+  for (var i = 0; i < righe.length; i++) {
+    var p = rigaDescrittivaPayload(righe[i])   // 57 — stesse colonne della conferma d'ordine
     if (!p) continue
     p.acquisto_id = acquistoId
     p.ordine = payload.length
@@ -13372,6 +13377,8 @@ function clearAcquistoFileInput() {
 // un allegato che non si apre. Si elimina dalla scheda, con eliminaAllegato().
 
 async function newAcquisto() {
+  if (salvataggioAcquistoInCorso) { avvisoSalvataggioInCorso('acq-indietro-avviso', tastoPremuto()); return }   // 105.1d
+  moduloAcquistoN++
   doppioneAccettato = false; doppioneAccettatoFirma = null; fileNonSalitoNuova = false   // 105.1c
   lettaDaAI = false
   fileLettoAI = null; senzaFileScelto = false; fileNonAttaccatoId = null   // 105.1, 105.1b
@@ -13414,6 +13421,8 @@ async function newAcquisto() {
 
 async function editAcquisto(id) {
   if (!currentAziendaId) return
+  if (salvataggioAcquistoInCorso) { avvisoSalvataggioInCorso('acq-indietro-avviso', tastoPremuto()); return }   // 105.1d
+  moduloAcquistoN++
   doppioneAccettato = false; doppioneAccettatoFirma = null; fileNonSalitoNuova = false   // 105.1c
   lettaDaAI = false
   fileLettoAI = null; senzaFileScelto = false; fileNonAttaccatoId = null   // 105.1, 105.1b
@@ -13533,8 +13542,48 @@ async function saveAcquisto() {
   if (salvataggioAcquistoInCorso) { senzaFileScelto = false; return }   // 105.1 — «🔁 Riprova» premuto due volte
   salvataggioAcquistoInCorso = true
   try { return await saveAcquistoDentro() }
-  finally { salvataggioAcquistoInCorso = false }
+  finally { salvataggioAcquistoInCorso = false; togliAvvisiSalvataggio() }
 }
+
+// 105.1d (Fable F-6) — mentre la fattura si salva (il file può salire per minuti) non si esce dal modulo:
+// «← Indietro», «Annulla», il menu, il tasto Indietro del browser, «nuova», «modifica» e la coda dei file
+// si fermano e lo dicono, con un riquadro giallo accanto al tasto premuto.
+var HTML_SALVO_IN_CORSO = '<div class="fase-banner warn salvataggio-in-corso" role="alert"><span class="icon" aria-hidden="true">⏳</span>' +
+  '<div class="msg"><strong>Sto salvando la fattura, aspetta…</strong> Il documento sta salendo: quando ha finito puoi uscire. ' +
+  'Non chiudere la pagina.</div></div>'
+function moduloAcquistoAperto() {
+  var v = el('acquisti-edit-view')
+  return currentPage === 'acquisti' && !!v && v.style.display === 'block'
+}
+function tastoPremuto() {
+  var e = window.event, t = e && e.target
+  return (t && t.closest) ? t.closest('button, .nav-item, a') : null
+}
+function avvisoSalvataggioInCorso(box, vicino) {
+  var b = box ? el(box) : null
+  if (b && moduloAcquistoAperto()) {
+    html(box, HTML_SALVO_IN_CORSO)
+    if (typeof b.scrollIntoView === 'function') { try { b.scrollIntoView({ block: 'center' }) } catch (_) { b.scrollIntoView() } }
+  }
+  // Un tasto fuori dal modulo (per esempio «Modifica» in un'altra pagina): il riquadro va accanto a lui.
+  var dentro = vicino && vicino.closest && vicino.closest('#acquisti-edit-view')
+  if (vicino && !dentro && vicino.insertAdjacentHTML && vicino.offsetParent !== null) {
+    var dopo = vicino.nextElementSibling
+    if (!(dopo && dopo.classList && dopo.classList.contains('salvataggio-in-corso'))) vicino.insertAdjacentHTML('afterend', HTML_SALVO_IN_CORSO)
+  }
+}
+function togliAvvisiSalvataggio() {
+  document.querySelectorAll('.salvataggio-in-corso').forEach(function (n) { if (n.parentNode) n.parentNode.removeChild(n) })
+}
+// Il menu: si ferma PRIMA dei suoi gestori (fase di cattura).
+document.addEventListener('click', function (ev) {
+  if (!salvataggioAcquistoInCorso || !moduloAcquistoAperto()) return
+  var b = ev.target && ev.target.closest ? ev.target.closest('.nav-item[data-page]') : null
+  if (!b || b.disabled) return
+  ev.stopImmediatePropagation(); ev.preventDefault()
+  try { if (typeof closeSidebar === 'function') closeSidebar() } catch (_) {}
+  avvisoSalvataggioInCorso('acq-indietro-avviso')
+}, true)
 async function saveAcquistoDentro() {
   // 105.1 — «💾 Salva senza il file»: scelto da chi ha visto il caricamento fallire.
   // 105.1b (controllo separato NO-2) — vale per QUEL clic e basta: si azzera subito. Se quel salvataggio non va
@@ -13546,19 +13595,25 @@ async function saveAcquistoDentro() {
   // dall'AI tiene SEMPRE il suo documento: se il file letto non è più nella coda, ci torna.
   var rimessoLetto = false
   if (!senzaFile && !editingAcquistoId && lettaDaAI && fileLettoAI && !inCoda('a-allegato', fileLettoAI)) {
-    aggiungiAllaCoda('a-allegato', [fileLettoAI]); rimessoLetto = true
+    aggiungiAllaCoda('a-allegato', [fileLettoAI], true); rimessoLetto = true
   }
   var nomeLetto = fileLettoAI ? fileLettoAI.name : ''
   // Il file va letto SUBITO, prima di qualunque await: un re-render successivo
   // non deve poter far sparire la scelta dell'utente.
   // 59·A — i file stanno nella coda del campo, non nell'input.
   var fileDaCaricare = senzaFile ? [] : fileScelti('a-allegato')
+  // 105.1d (Fable F-6) — tutto preso AL CLIC: id, file, righe, pagamento. Mentre il file sale (fino a 13 minuti) il modulo
+  // non deve poter cambiare sotto: e se cambiasse, la fattura si scrive con i SUOI dati, mai con quelli del modulo dopo.
+  var idAlClic = editingAcquistoId, idDoc = idAlClic, moduloAlClic = moduloAcquistoN
+  var righeAlClic = (acquistoRighe || []).map(function (r) { return Object.assign({}, r) })
 
   // 75·6 — senza cantiere si chiede, una volta: il vuoto dev'essere una scelta.
   if (!(await confermaCantiereAcquisto())) return
 
   // 95 — «già pagata»: data e metodo obbligatori, controllati PRIMA di salvare la fattura.
   var spunta94 = el('a-gia-pagata'), box94 = el('a-gia-pagata-box')
+  var spuntaPagAlClic = !!(spunta94 && spunta94.checked)   // 105.1d — il pagamento preso al clic
+  var pagAlClic = { data: getVal('a-pag-data'), metodo: getVal('a-pag-metodo') || null, conto: getVal('a-pag-conto') || null }
   if (spunta94 && spunta94.checked && !(box94 && box94.style.display === 'none')) {
     var manca95a = mancaDatoPagamento(getVal('a-pag-data'), getVal('a-pag-metodo'))
     if (manca95a) {
@@ -13573,6 +13628,7 @@ async function saveAcquistoDentro() {
   var giaCaricati = null              // 105.1 — i file saliti PRIMA di scrivere la fattura: { chiaveFile → path }
   try {
     var payload = collectAcquisto()
+    var differenzaRigheAlClic = testoDifferenzaRighe()   // 105.1d — dal modulo del clic
     var cambioAcq = metteCambioNelPayload('a', payload).cambio   // 104.8 — sbagliato (≤ 0) = non si salva
     var avvisoCambioAcq = ''
 
@@ -13580,7 +13636,7 @@ async function saveAcquistoDentro() {
     // Si scrivono SOLO alla creazione: in modifica lo stato di conferma non si
     // tocca, altrimenti correggere una virgola rimetterebbe in dubbio una
     // fattura gia' controllata — o, peggio, confermerebbe senza guardare.
-    if (!editingAcquistoId) {
+    if (!idAlClic) {
       payload.origine        = lettaDaAI ? 'import_ai' : 'manuale'
       // 89·4 — senza giustificativo il DATABASE la fa nascere «bozza», e la fa
       // uscire da sola quando arriva l'allegato (trigger di SQL_FASE89).
@@ -13597,7 +13653,7 @@ async function saveAcquistoDentro() {
     if (!dopAccettatoOra) {
       var altra = null
       try {
-        altra = await cercaDoppione(payload.fornitore, payload.numero_fornitore, editingAcquistoId,
+        altra = await cercaDoppione(payload.fornitore, payload.numero_fornitore, idAlClic,
                                     payload.importo, payload.data)   // 89·5 — anche senza numero
       } catch (eDop) {
         // Se il controllo non si puo' fare, il salvataggio non si ferma: un
@@ -13622,7 +13678,7 @@ async function saveAcquistoDentro() {
     // 105.1 — documento NUOVO: prima i file nello Storage, POI la fattura. Se un file non sale, la fattura
     // NON si scrive: mai una riga (letta dall'AI o no) che perde il suo documento per strada. Il file resta
     // nella coda e l'avviso giallo, accanto al «💾 Salva», dice cosa fare.
-    var eraNuova = !editingAcquistoId
+    var eraNuova = !idAlClic
     if (eraNuova && fileDaCaricare.length) {
       avvisoCaricamentoInCorso(fileDaCaricare)
       var pre = await precaricaFileAcquisto(fileDaCaricare, btn)
@@ -13637,9 +13693,9 @@ async function saveAcquistoDentro() {
       if (btn) btn.textContent = '⏳ Salvataggio…'
     }
 
-    if (editingAcquistoId) {
+    if (idAlClic) {
       const { error, avvisoCambio } = await scriviConCambio('a', payload, cambioAcq, function (pl) {
-        return sb.from('tm_conta_fatture_acquisto').update(pl).eq('id', editingAcquistoId).eq('azienda_id', currentAziendaId).select() })
+        return sb.from('tm_conta_fatture_acquisto').update(pl).eq('id', idAlClic).eq('azienda_id', currentAziendaId).select() })
       if (error) throw error
       avvisoCambioAcq = avvisoCambio || ''
     } else {
@@ -13648,46 +13704,48 @@ async function saveAcquistoDentro() {
         return sb.from('tm_conta_fatture_acquisto').insert(pl).select() })
       if (error) throw error
       avvisoCambioAcq = avvisoCambio || ''
-      editingAcquistoId = data && data[0] ? data[0].id : null
+      idDoc = data && data[0] ? data[0].id : null
+      if (moduloAlClic === moduloAcquistoN) editingAcquistoId = idDoc   // 105.1d — solo se il modulo è ancora questo
     }
     // 56·4a — le righe descrittive, adesso che il documento ha un id. Se la
     // scrittura fallisce il documento resta salvato e lo si dice: le righe si
     // rimettono da «Modifica». L'avviso sulla somma si calcola ORA, con il
     // form ancora pieno.
     var righeFallite = null
-    if (editingAcquistoId) {
+    if (idDoc) {
       try {
-        await replaceRigheAcquisto(editingAcquistoId)
+        await replaceRigheAcquisto(idDoc, righeAlClic)
       } catch (eRighe) {
         righeFallite = eRighe.message || String(eRighe)
         console.error('Righe non salvate:', eRighe)
       }
     }
-    var differenzaRighe = testoDifferenzaRighe()
-    if (fileDaCaricare.length) {
-      esitiAllegati = await creaAllegatiDaForm('a-allegato', 'tm_conta_fatture_acquisto', editingAcquistoId, btn, giaCaricati)
+    var differenzaRighe = differenzaRigheAlClic
+    var stessoModulo = function () { return moduloAlClic === moduloAcquistoN }
+    if (fileDaCaricare.length) {   // 105.1d — i file del clic, non quelli della coda di adesso
+      esitiAllegati = await creaAllegatiDaForm('a-allegato', 'tm_conta_fatture_acquisto', idDoc, btn, giaCaricati,
+        { files: fileDaCaricare, aggiornaCoda: stessoModulo() })
     }
     if (giaCaricati) { await togliFilePrecaricati(giaCaricati); giaCaricati = null }   // 105.1 — saliti ma non più in coda
     var allegati = riassuntoEsitiAllegati(esitiAllegati)
-    acquistoOriginal = null
+    if (stessoModulo()) acquistoOriginal = null
     // 105.1 — un file NON attaccato resta nella coda (creaAllegatiDaForm ci lascia solo i falliti):
     // il modulo resta aperto e si riprova da qui. Prima la coda si svuotava e il file era perso.
-    if (!allegati.ko) clearAcquistoFileInput()
+    if (!allegati.ko && stessoModulo()) clearAcquistoFileInput()
 
     // «Già pagata per intero»: il pagamento si crea DOPO che la fattura esiste,
     // perche' senza il suo id non avrebbe a cosa attaccarsi. Se fallisce, la
     // fattura resta salvata e lo si dice: sparire in silenzio farebbe credere
     // che il pagamento ci sia.
     var pagamentoFallito = null
-    var spuntaPag = el('a-gia-pagata')
-    if (spuntaPag && spuntaPag.checked && editingAcquistoId) {
+    if (spuntaPagAlClic && idDoc) {   // 105.1d — come era al clic
       try {
-        var dataPag = getVal('a-pag-data') || payload.data
+        var dataPag = pagAlClic.data || payload.data
         if (!validaData(dataPag)) throw new Error('la data del pagamento non è valida')
         // Si ricontrolla adesso: fra l'apertura del form e il salvataggio
         // qualcuno potrebbe aver registrato un pagamento dalla scheda.
         await loadPagamenti(true)
-        if (totalePagatoDi('tm_conta_fatture_acquisto', editingAcquistoId) > 0.005) {
+        if (totalePagatoDi('tm_conta_fatture_acquisto', idDoc) > 0.005) {
           throw new Error('la fattura ha già dei pagamenti: registrali dalla scheda')
         }
         // 52·A — passa dalla stessa scrittura di tutti gli altri pagamenti:
@@ -13696,8 +13754,8 @@ async function saveAcquistoDentro() {
         // l'eccedenza e' impossibile, e una domanda a meta' salvataggio non ha
         // senso. Il controllo gira lo stesso, con la risposta gia' data.
         await scriviPagamento(
-          { tabella: 'tm_conta_fatture_acquisto', id: editingAcquistoId, importo: payload.importo },
-          { data: dataPag, importo: payload.importo, metodo: getVal('a-pag-metodo') || null, conto_id: getVal('a-pag-conto') || null },   // 104
+          { tabella: 'tm_conta_fatture_acquisto', id: idDoc, importo: payload.importo },
+          { data: dataPag, importo: payload.importo, metodo: pagAlClic.metodo, conto_id: pagAlClic.conto },   // 104, 105.1d
           null, { confermaEccedenza: true })
         invalidaCachePagamenti()
       } catch (errPag) {
@@ -13709,9 +13767,15 @@ async function saveAcquistoDentro() {
     doppioneAccettato = false      // vale una volta sola
     lettaDaAI = false              // idem: vale per il documento appena salvato
     propostaLettura = null         // 89·6
-    var idSalvato = editingAcquistoId   // 89·4 — per dire se è rimasta bozza
+    var idSalvato = idDoc   // 89·4 — per dire se è rimasta bozza
     invalidaChiaviDoppioni()
     try { await refreshDaConfermareCount() } catch (_) {}
+    if (!stessoModulo()) {   // 105.1d — difesa: con i tasti fermi non capita. Il modulo di adesso non si tocca.
+      try { await loadAcquistiList() } catch (_) {}
+      bannerAcquistiInVista('warn', 'Salvata alle ' + oraAdesso() + '. Fattura d\'acquisto «' + (payload.fornitore || '') + '» salvata' +
+        (allegati.ko ? ' MA ' + allegati.testo + ': aggiungilo dalla scheda («➕ Aggiungi allegato»).' : '.'))
+      return
+    }
     fileNonSalitoNuova = false   // 105.1c (F-2) — la fattura è scritta
     doppioneAccettatoFirma = (allegati.ko && dopAccettatoOra) ? firmaDop : null   // 105.1c (F-1) — «🔁 Riprova a caricare il file» non ridomanda
     if (allegati.ko) {
@@ -13745,7 +13809,7 @@ async function saveAcquistoDentro() {
       tipoBanner = 'warn'
       msgBanner = 'Fattura salvata MA ' + allegati.testo +
         '. Per riprovare: apri la scheda e usa «Aggiungi allegato».'
-    } else if (spuntaPag && spuntaPag.checked) {
+    } else if (spuntaPagAlClic) {
       msgBanner = 'Fattura d\'acquisto salvata e segnata come pagata.' + (allegati.ok ? ' ' + allegati.testo + '.' : '')
     } else if (allegati.ok) {
       msgBanner = 'Fattura d\'acquisto salvata: ' + allegati.testo + '.'
@@ -13795,6 +13859,7 @@ async function saveAcquistoDentro() {
 }
 
 function onAcquistoAnnulla() {
+  if (salvataggioAcquistoInCorso) { avvisoSalvataggioInCorso('acq-save-avviso'); return }   // 105.1d
   if (fileAncoraFuori()) { mostraAvvisoUscita('annulla'); return }   // 105.1b (R1)
   html('acq-indietro-avviso', '')
   if (editingAcquistoId && acquistoOriginal) {
@@ -27040,6 +27105,12 @@ function registraVista(pagina, vista) {
 // ── Il tasto Indietro ───────────────────────────────────────────────────────
 function installaCronologia() {
   window.addEventListener('popstate', function (ev) {
+    // 105.1d — tasto Indietro del browser mentre la fattura si salva: si resta, e la cronologia torna com'era
+    if (salvataggioAcquistoInCorso && moduloAcquistoAperto()) {
+      spingiStato(currentPage, vistaCorrente[currentPage], false)
+      avvisoSalvataggioInCorso('acq-indietro-avviso')
+      return
+    }
     // 1. Se c'e' una finestra aperta, Indietro chiude PRIMA quella.
     //    Con la stessa domanda di Esc, se ci sono dati non salvati.
     var idModale = (typeof modaleAperta === 'function') ? modaleAperta() : null
@@ -27826,7 +27897,10 @@ function svuotaCodaFile(inputId) {
   renderCodaFile(inputId)
 }
 
-function aggiungiAllaCoda(inputId, lista) {
+function aggiungiAllaCoda(inputId, lista, interno) {
+  if (inputId === 'a-allegato' && salvataggioAcquistoInCorso && !interno) {   // 105.1d — si attaccano i file del clic
+    avvisoSalvataggioInCorso('acq-save-avviso'); return
+  }
   if (!codeFile[inputId]) codeFile[inputId] = []
   var coda = codeFile[inputId]
   for (var i = 0; i < (lista ? lista.length : 0); i++) {
@@ -27892,6 +27966,7 @@ function copiaInCodaDopo(inputId, f) {
 }
 
 function togliDallaCoda(inputId, indice) {
+  if (inputId === 'a-allegato' && salvataggioAcquistoInCorso) { avvisoSalvataggioInCorso('acq-save-avviso'); return }   // 105.1d
   if (!codeFile[inputId]) return
   codeFile[inputId].splice(indice, 1)
   renderCodaFile(inputId)
@@ -28046,16 +28121,20 @@ function esitiAllegatiHtml(esiti) {
 // Torna gli esiti (vuoto se non c'era nessun file); il documento resta salvato
 // comunque, e il chiamante dice cosa e' andato e cosa no. Dopo, nella coda
 // restano SOLO i falliti: cosi' se il form resta aperto si riprova solo quelli.
-async function creaAllegatiDaForm(inputId, tabella, idDoc, btn, giaCaricati) {
-  var files = fileScelti(inputId)
+async function creaAllegatiDaForm(inputId, tabella, idDoc, btn, giaCaricati, opz) {
+  // 105.1d (Fable F-6) — con opz.files si attaccano i file presi al clic, non quelli che sono nella coda adesso
+  opz = opz || {}
+  var files = opz.files ? opz.files.slice() : fileScelti(inputId)
   if (!files.length) return []
   var testoBtn = btn ? btn.textContent : null
   var esiti = await caricaAllegati(files, tabella, idDoc, 'fattura', function (fatti, tot) {
     if (btn) btn.textContent = '⏳ Allegato ' + (fatti + 1) + ' di ' + tot + '…'
   }, giaCaricati)   // 105.1
   if (btn && testoBtn != null) btn.textContent = testoBtn
-  codeFile[inputId] = esiti.filter(function (x) { return !x.ok }).map(function (x) { return x.file })
-  renderCodaFile(inputId)
+  if (opz.aggiornaCoda !== false) {   // 105.1d — la coda di un ALTRO modulo non si tocca
+    codeFile[inputId] = esiti.filter(function (x) { return !x.ok }).map(function (x) { return x.file })
+    renderCodaFile(inputId)
+  }
   return esiti
 }
 
@@ -30122,6 +30201,7 @@ function mostraAvvisoUscita(da) {
   if (v && typeof v.scrollIntoView === 'function') { try { v.scrollIntoView({ block: 'center' }) } catch (_) { v.scrollIntoView() } }
 }
 function acquistiIndietroDalModulo() {
+  if (salvataggioAcquistoInCorso) { avvisoSalvataggioInCorso('acq-indietro-avviso'); return }   // 105.1d
   if (fileAncoraFuori()) { mostraAvvisoUscita('indietro'); return }
   html('acq-indietro-avviso', '')
   acquistiBackToList()
@@ -30897,6 +30977,7 @@ async function provaConnessioneWorker() {
 var lettaDaAI = false
 var fileLettoAI = null   // 105.1 — il file dato alla lettura AI: diventa SEMPRE l'allegato
 var salvataggioAcquistoInCorso = false   // 105.1 — chiudere la pagina a metà farebbe perdere il file
+var moduloAcquistoN = 0                  // 105.1d — cresce a ogni «nuova» / «modifica»: dice se il modulo è ancora quello del clic
 
 function daConfermare(a) { return a && a.stato_conferma === 'da_confermare' }
 
