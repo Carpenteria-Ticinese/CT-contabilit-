@@ -13603,8 +13603,8 @@ function esciLoStesso() {
   var btn = el('acq-save-btn'); if (btn) { btn.disabled = false; btn.textContent = '💾 Salva' }
   html('acq-save-avviso', ''); html('acq-indietro-avviso', '')
   acquistiBackToList()
-  bannerAcquistiInVista('warn', 'Sei uscito senza aspettare (' + oraAdesso() + '): la fattura forse non è salvata. Guarda qui ' +
-    'nell\'elenco: se non c\'è, rifalla. Se il collegamento torna, si salva da sola e l\'elenco si aggiorna.')
+  bannerAcquistiInVista('warn', 'Sei uscito senza aspettare (' + oraAdesso() + '): la fattura forse non è salvata. ' +
+    'Controlla l\'elenco: se la fattura non c\'è o è a metà, rifalla.')   // 105.1g (Fable G-1): non si salva più da sola
   Promise.resolve().then(function () { return loadAcquistiList() }).catch(function (e) { console.warn('Elenco non riletto:', e && (e.message || e)) })
 }
 // 105.1f (Fable E-1) — il tasto «💾 Salva» è lo stesso anche nel modulo aperto dopo «Esci lo stesso»: il salvataggio
@@ -13852,9 +13852,10 @@ async function saveAcquistoDentro(mio) {
         await scriviPagamento(
           { tabella: 'tm_conta_fatture_acquisto', id: idDoc, importo: payload.importo },
           { data: dataPag, importo: payload.importo, metodo: pagAlClic.metodo, conto_id: pagAlClic.conto },   // 104, 105.1d
-          null, { confermaEccedenza: true })
+          null, { confermaEccedenza: true, continua: mioAncora })   // 105.1g (Fable G-2)
         invalidaCachePagamenti()
       } catch (errPag) {
+        if (errPag && errPag.codice === 'interrotto') { await interrotto(); return }   // 105.1g (Fable G-2)
         pagamentoFallito = errPag.message || String(errPag)
         console.error('Pagamento «già pagata» non creato:', errPag)
       }
@@ -25456,6 +25457,12 @@ async function scriviPagamento(d, valori, idModifica, opzioni) {
     }
   }
 
+  // 105.1g (Fable G-2) — chi chiama può dire «non sono più io» (Esci lo stesso): dopo le attese qui sopra, prima della scrittura vera.
+  if (opzioni.continua && !opzioni.continua()) {
+    var eStop = new Error('salvataggio interrotto: il pagamento NON è stato scritto')
+    eStop.codice = 'interrotto'
+    throw eStop
+  }
   var campi = {
     data: data,
     importo: imp,
