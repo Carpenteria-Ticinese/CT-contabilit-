@@ -13372,7 +13372,7 @@ function clearAcquistoFileInput() {
 // un allegato che non si apre. Si elimina dalla scheda, con eliminaAllegato().
 
 async function newAcquisto() {
-  doppioneAccettato = false
+  doppioneAccettato = false; doppioneAccettatoFirma = null; fileNonSalitoNuova = false   // 105.1c
   lettaDaAI = false
   fileLettoAI = null; senzaFileScelto = false; fileNonAttaccatoId = null   // 105.1, 105.1b
   propostaLettura = null   // 89·6
@@ -13414,7 +13414,7 @@ async function newAcquisto() {
 
 async function editAcquisto(id) {
   if (!currentAziendaId) return
-  doppioneAccettato = false
+  doppioneAccettato = false; doppioneAccettatoFirma = null; fileNonSalitoNuova = false   // 105.1c
   lettaDaAI = false
   fileLettoAI = null; senzaFileScelto = false; fileNonAttaccatoId = null   // 105.1, 105.1b
   html('acquisti-edit-banner', ''); html('acq-save-avviso', ''); html('acq-indietro-avviso', '')   // 105.1b
@@ -13593,7 +13593,8 @@ async function saveAcquistoDentro() {
     // avvisa, dice quale fattura, e lascia decidere. Chi ha gia' deciso
     // («Salva lo stesso») passa oltre.
     var doppioneNonFatto = ''   // 104.8 — il controllo non riuscito si DICE (prima solo console.warn)
-    if (!doppioneAccettato) {
+    var firmaDop = firmaDoppione(payload), dopAccettatoOra = doppioneAccettato || doppioneAccettatoFirma === firmaDop   // 105.1c (F-1)
+    if (!dopAccettatoOra) {
       var altra = null
       try {
         altra = await cercaDoppione(payload.fornitore, payload.numero_fornitore, editingAcquistoId,
@@ -13627,6 +13628,8 @@ async function saveAcquistoDentro() {
       var pre = await precaricaFileAcquisto(fileDaCaricare, btn)
       if (pre.falliti.length) {
         await togliFilePrecaricati(pre.caricati)
+        doppioneAccettatoFirma = dopAccettatoOra ? firmaDop : null   // 105.1c (F-1) — la decisione vale per «Riprova» e «Salva senza il file»
+        fileNonSalitoNuova = true                                    // 105.1c (F-2) — «← Indietro» e «Annulla» chiedono
         mostraFileNonCaricato({ salvata: false, falliti: pre.falliti })
         return
       }
@@ -13709,6 +13712,8 @@ async function saveAcquistoDentro() {
     var idSalvato = editingAcquistoId   // 89·4 — per dire se è rimasta bozza
     invalidaChiaviDoppioni()
     try { await refreshDaConfermareCount() } catch (_) {}
+    fileNonSalitoNuova = false   // 105.1c (F-2) — la fattura è scritta
+    doppioneAccettatoFirma = (allegati.ko && dopAccettatoOra) ? firmaDop : null   // 105.1c (F-1) — «🔁 Riprova a caricare il file» non ridomanda
     if (allegati.ko) {
       // 105.1 — il documento non è attaccato: niente «fatto». Il modulo resta aperto (ora in modifica),
       // con il file ancora in coda e l'avviso giallo accanto al «💾 Salva».
@@ -13780,6 +13785,7 @@ async function saveAcquistoDentro() {
     // 104.8 (Fable d, F4) — «💾 Sono due fatture diverse: salva» vale per QUEL salvataggio. Se non è andato, il prossimo «💾 Salva»
     // rifà il controllo doppioni (e, se serve, mostra di nuovo l'avviso): mai un controllo saltato senza dirlo.
     doppioneAccettato = false
+    doppioneAccettatoFirma = null   // 105.1c — andato male per altro: il prossimo «💾 Salva» ricontrolla (104.8 F4)
     if (giaCaricati) { try { await togliFilePrecaricati(giaCaricati) } catch (_) {} }   // 105.1 — fattura non scritta: i file saliti non li nomina nessuno
     showFattureBanner('acquisti-edit-banner', 'err', 'Salvataggio: ' + (eErroreSql89(e) ? MSG_SQL89 : (e.message || e)))
     copiaAvvisoVicinoSalva()   // 104.8 — anche accanto a «Salva»
@@ -14653,11 +14659,12 @@ async function uploadAllegato(file) {
   // 105.1 — un tempo massimo: con la rete lenta il «⏳» restava acceso senza fine, e chi chiudeva la
   // pagina perdeva il file senza saperlo. Scaduto il tempo si dice, e si riprova.
   var orologio = null, tempoScaduto = false
+  var tempoMax = tempoMaxCaricamento(file)   // 105.1c (F-3) — secondo quanto pesa il file
   var scaduto = new Promise(function (_, ko) {
     orologio = setTimeout(function () {
       tempoScaduto = true
-      ko(new Error('il caricamento non è finito in ' + Math.round(TEMPO_MAX_CARICAMENTO_MS / 1000) + ' secondi (rete lenta?)'))
-    }, TEMPO_MAX_CARICAMENTO_MS)
+      ko(new Error('il caricamento non è finito in ' + testoDurata(tempoMax) + ' (rete lenta?)'))
+    }, tempoMax)
   })
   var caricamento = sb.storage.from(STORAGE_BUCKET).upload(path, file, { upsert: false })
   // 105.1b (controllo separato R3) — tempo scaduto, ma il file arriva DOPO: nessuna riga lo nomina (chi ha chiamato
@@ -27438,6 +27445,17 @@ async function aggiornaRigaClassificazioneForm(tabella, idDoc, idContenitore, do
 
 var LIMITE_ALLEGATO_MB = 10
 var TEMPO_MAX_CARICAMENTO_MS = 180000   // 105.1 — 3 minuti per file: poi «non è finito», e si riprova
+// 105.1c (Fable F-3) — più 60 s per MB: un file da 10 MB ha 13 minuti (basta una salita di circa 100 kbit/s, il telefono
+// in cantiere). Prima: 3 minuti per tutti, e con la rete lenta un file grande non passava mai.
+var TEMPO_PER_MB_CARICAMENTO_MS = 60000
+function tempoMaxCaricamento(file) {
+  var mb = ((file && file.size) || 0) / (1024 * 1024)
+  return TEMPO_MAX_CARICAMENTO_MS + Math.ceil(mb * TEMPO_PER_MB_CARICAMENTO_MS)
+}
+function testoDurata(ms) {
+  var sec = Math.round(ms / 1000)
+  return sec < 120 ? sec + ' secondi' : Math.round(sec / 60) + ' minuti'
+}
 
 // I quattro tipi, con icona ed etichetta. L'icona non va mai da sola.
 var TIPI_ALLEGATO = [
@@ -29958,6 +29976,16 @@ function copiaAvvisoVicinoSalva() {
 // Chi preme «Salva lo stesso» ha visto l'avviso e ha deciso: si salta il
 // controllo una volta sola, non per sempre.
 var doppioneAccettato = false
+// 105.1c (Fable F-1) — «💾 Sono due fatture diverse: salva», poi il file non sale: i tasti del riquadro («🔁 Riprova»,
+// «💾 Salva senza il file») non devono riportare all'avviso del doppione, senza fine. La decisione resta valida per
+// QUESTI dati (fornitore, numero, importo, data) finché il modulo resta aperto; cambiato uno di questi, si ricontrolla.
+// Un salvataggio andato male per altro (rete, database) la azzera: il prossimo «💾 Salva» ricontrolla (104.8 F4).
+var doppioneAccettatoFirma = null
+function firmaDoppione(pl) {
+  pl = pl || {}
+  return JSON.stringify([String(pl.fornitore || '').trim().toLowerCase(), String(pl.numero_fornitore || '').trim().toLowerCase(),
+    pl.importo == null ? '' : String(pl.importo), String(pl.data || '')])
+}
 
 async function salvaAcquistoComunque() {
   doppioneAccettato = true
@@ -30062,11 +30090,23 @@ async function restaNelModuloFileFallito(id, importo, falliti, pagamentoFallito,
 // ── 105.1b (controllo separato R1) — uscire dal modulo con il documento NON attaccato: prima si chiede ──
 // Il riquadro giallo compare accanto al tasto premuto («← Indietro» in alto, «Annulla» in basso), con i tasti per decidere.
 var fileNonAttaccatoId = null
+var fileNonSalitoNuova = false   // 105.1c (Fable F-2) — fattura NUOVA non scritta perché il file non è salito
 function fileAncoraFuori() {
-  return !!fileNonAttaccatoId && editingAcquistoId === fileNonAttaccatoId && fileScelti('a-allegato').length > 0
+  if (fileScelti('a-allegato').length === 0) return false
+  if (fileNonAttaccatoId && editingAcquistoId === fileNonAttaccatoId) return true
+  return fileNonSalitoNuova && !editingAcquistoId
 }
 function avvisoUscitaHtml(da) {
   var nomi = fileScelti('a-allegato').map(function (f) { return '«' + esc(f.name) + '»' }).join(', ')
+  if (!editingAcquistoId) {   // 105.1c (F-2) — la fattura NON è scritta: si perde tutto, e lo si dice
+    return '<div class="fase-banner warn file-uscita" role="alert"><span class="icon" aria-hidden="true">⚠️</span><div class="msg">' +
+      '<strong>La fattura NON è salvata e il documento ' + nomi + ' non è caricato.</strong> Se esci adesso si perdono quello che hai ' +
+      'scritto e il file.' +
+      '<div class="form-actions file-uscita-tasti" style="margin-top:10px">' +
+        '<button type="button" class="btn-primary" onclick="riprovaDaUscita()">🔁 Riprova</button>' +
+        '<button type="button" class="btn-secondary" onclick="esciSenzaIlFile(\'' + da + '\')">Esci senza salvare</button>' +
+      '</div></div></div>'
+  }
   return '<div class="fase-banner warn file-uscita" role="alert"><span class="icon" aria-hidden="true">⚠️</span><div class="msg">' +
     '<strong>Il documento ' + nomi + ' NON è attaccato alla fattura.</strong> Se esci adesso resta fuori: dovrai sceglierlo di ' +
     'nuovo dalla scheda («➕ Aggiungi allegato»).' +
@@ -30091,7 +30131,7 @@ async function riprovaDaUscita() {
   await saveAcquisto()
 }
 function esciSenzaIlFile(da) {
-  fileNonAttaccatoId = null
+  fileNonAttaccatoId = null; fileNonSalitoNuova = false   // 105.1c
   html('acq-indietro-avviso', ''); html('acq-save-avviso', '')
   if (da === 'indietro') acquistiBackToList()
   else onAcquistoAnnulla()
@@ -31371,7 +31411,7 @@ function doppioniDiAcquisto(a) {
 // che si stava modificando resta com'era.
 function scartaDoppioneAcquisto() {
   var eraNuova = !editingAcquistoId
-  doppioneAccettato = false
+  doppioneAccettato = false; doppioneAccettatoFirma = null   // 105.1c
   clearAcquistoFileInput()
   acquistoOriginal = null
   propostaLettura = null
