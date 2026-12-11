@@ -13607,6 +13607,17 @@ function esciLoStesso() {
     'nell\'elenco: se non c\'è, rifalla. Se il collegamento torna, si salva da sola e l\'elenco si aggiorna.')
   Promise.resolve().then(function () { return loadAcquistiList() }).catch(function (e) { console.warn('Elenco non riletto:', e && (e.message || e)) })
 }
+// 105.1f (Fable E-1) — il tasto «💾 Salva» è lo stesso anche nel modulo aperto dopo «Esci lo stesso»: il salvataggio
+// vecchio ci scrive solo finché è quello di adesso (anche dentro il caricamento dei file e degli allegati).
+function tastoDelSalvataggio(btn, mio) {
+  if (!btn) return null
+  return {
+    get textContent() { return btn.textContent },
+    set textContent(v) { if (mio()) btn.textContent = v },
+    get disabled() { return btn.disabled },
+    set disabled(v) { if (mio()) btn.disabled = v }
+  }
+}
 function moduloAcquistoAperto() {
   var v = el('acquisti-edit-view')
   return currentPage === 'acquisti' && !!v && v.style.display === 'block'
@@ -13671,6 +13682,16 @@ async function saveAcquistoDentro(mio) {
   var stessoModulo = function () { return moduloAlClic === moduloAcquistoN }   // 105.1e — prima: più sotto
   var mioAncora = function () { return salvataggioCorrente === mio }          // 105.1e — non lasciato con «Esci lo stesso»
   var righeAlClic = (acquistoRighe || []).map(function (r) { return Object.assign({}, r) })
+  var giaCaricati = null              // 105.1 — i file saliti PRIMA di scrivere la fattura: { chiaveFile → path }
+  // 105.1f (Fable E-1) — dopo «Esci lo stesso» si lascia stare: niente scritture nuove, via i file saliti, il modulo di adesso
+  // (tasto e riquadri) non si tocca; l'elenco si rilegge e in cima resta solo l'avviso.
+  var interrotto = async function () {
+    if (giaCaricati) { try { await togliFilePrecaricati(giaCaricati) } catch (_) {} giaCaricati = null }
+    invalidaChiaviDoppioni()
+    try { await loadAcquistiList() } catch (_) {}
+    try { await refreshDaConfermareCount() } catch (_) {}
+    bannerAcquistiInVista('warn', 'Un salvataggio interrotto non è stato completato: controlla l\'elenco.')
+  }
 
   // 75·6 — senza cantiere si chiede, una volta: il vuoto dev'essere una scelta.
   if (!(await confermaCantiereAcquisto())) return
@@ -13690,8 +13711,8 @@ async function saveAcquistoDentro(mio) {
     }
   }
 
-  var btn = el('acq-save-btn'); if (btn) { btn.disabled = true; btn.textContent = '⏳ Salvataggio…' }
-  var giaCaricati = null              // 105.1 — i file saliti PRIMA di scrivere la fattura: { chiaveFile → path }
+  var btn = tastoDelSalvataggio(el('acq-save-btn'), mioAncora)   // 105.1f
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Salvataggio…' }
   try {
     var payload = collectAcquisto()
     var differenzaRigheAlClic = testoDifferenzaRighe()   // 105.1d — dal modulo del clic
@@ -13730,7 +13751,7 @@ async function saveAcquistoDentro(mio) {
         console.warn('Controllo doppione non riuscito:', eDop.message || eDop)
       }
       if (altra) {
-        if (!stessoModulo()) return   // 105.1e — uscito nel frattempo: niente scritto, il modulo di adesso non si tocca
+        if (!mioAncora()) { await interrotto(); return }   // 105.1f — uscito nel frattempo: niente scritto, il modulo di adesso non si tocca
         html('acquisti-edit-banner', avvisoDoppioneHtml(altra, payload))
         avvisoVicinoSalvaAcquisto(avvisoDoppioneVicinoHtml(altra))   // 104.8 — anche accanto a «💾 Salva»
         if (btn) { btn.disabled = false; btn.textContent = '💾 Salva' }
@@ -13747,11 +13768,12 @@ async function saveAcquistoDentro(mio) {
     // nella coda e l'avviso giallo, accanto al «💾 Salva», dice cosa fare.
     var eraNuova = !idAlClic
     if (eraNuova && fileDaCaricare.length) {
+      if (!mioAncora()) { await interrotto(); return }   // 105.1f — prima di far salire il file
       avvisoCaricamentoInCorso(fileDaCaricare)
       var pre = await precaricaFileAcquisto(fileDaCaricare, btn)
       if (pre.falliti.length) {
         await togliFilePrecaricati(pre.caricati)
-        if (!stessoModulo()) return   // 105.1e — niente scritto, il modulo di adesso non si tocca
+        if (!mioAncora()) { await interrotto(); return }   // 105.1f — niente scritto, il modulo di adesso non si tocca
         doppioneAccettatoFirma = dopAccettatoOra ? firmaDop : null   // 105.1c (F-1) — la decisione vale per «Riprova» e «Salva senza il file»
         fileNonSalitoNuova = true                                    // 105.1c (F-2) — «← Indietro» e «Annulla» chiedono
         mostraFileNonCaricato({ salvata: false, falliti: pre.falliti })
@@ -13764,6 +13786,7 @@ async function saveAcquistoDentro(mio) {
       if (giaCarico && mioAncora()) giaCarico.parentNode.removeChild(giaCarico)   // 105.1e — il file è salito: non si dice più «Carico…»
     }
 
+    if (!mioAncora()) { await interrotto(); return }   // 105.1f — prima di scrivere la fattura
     if (idAlClic) {
       const { error, avvisoCambio } = await scriviConCambio('a', payload, cambioAcq, function (pl) {
         return sb.from('tm_conta_fatture_acquisto').update(pl).eq('id', idAlClic).eq('azienda_id', currentAziendaId).select() })
@@ -13782,7 +13805,7 @@ async function saveAcquistoDentro(mio) {
     // scrittura fallisce il documento resta salvato e lo si dice: le righe si
     // rimettono da «Modifica». L'avviso sulla somma si calcola ORA, con il
     // form ancora pieno.
-    if (!mioAncora()) btn = null   // 105.1e
+    if (!mioAncora()) { await interrotto(); return }   // 105.1f — scritta mentre eri fuori: niente righe, allegati, pagamento
     var righeFallite = null
     if (idDoc) {
       try {
@@ -13795,8 +13818,9 @@ async function saveAcquistoDentro(mio) {
     var differenzaRighe = differenzaRigheAlClic
     if (fileDaCaricare.length) {   // 105.1d — i file del clic, non quelli della coda di adesso
       esitiAllegati = await creaAllegatiDaForm('a-allegato', 'tm_conta_fatture_acquisto', idDoc, btn, giaCaricati,
-        { files: fileDaCaricare, aggiornaCoda: stessoModulo() })
+        { files: fileDaCaricare, aggiornaCoda: stessoModulo(), continua: mioAncora })   // 105.1f — si ferma prima di ogni allegato
     }
+    if (!mioAncora()) { await interrotto(); return }   // 105.1f — un allegato finito mentre eri fuori: niente pagamento, niente «salvata»
     if (giaCaricati) { await togliFilePrecaricati(giaCaricati); giaCaricati = null }   // 105.1 — saliti ma non più in coda
     var allegati = riassuntoEsitiAllegati(esitiAllegati)
     if (stessoModulo()) acquistoOriginal = null
@@ -13816,6 +13840,7 @@ async function saveAcquistoDentro(mio) {
         // Si ricontrolla adesso: fra l'apertura del form e il salvataggio
         // qualcuno potrebbe aver registrato un pagamento dalla scheda.
         await loadPagamenti(true)
+        if (!mioAncora()) { await interrotto(); return }   // 105.1f (Fable E-1) — mai un pagamento dopo l'uscita
         if (totalePagatoDi('tm_conta_fatture_acquisto', idDoc) > 0.005) {
           throw new Error('la fattura ha già dei pagamenti: registrali dalla scheda')
         }
@@ -13840,7 +13865,8 @@ async function saveAcquistoDentro(mio) {
       try { await refreshDaConfermareCount() } catch (_) {}
       try { await loadAcquistiList() } catch (_) {}
       bannerAcquistiInVista('warn', 'Salvata alle ' + oraAdesso() + '. Fattura d\'acquisto «' + (payload.fornitore || '') + '» salvata' +
-        (allegati.ko ? ' MA ' + allegati.testo + ': aggiungilo dalla scheda («➕ Aggiungi allegato»).' : '.'))
+        (allegati.ko ? ' MA ' + allegati.testo + ': aggiungilo dalla scheda («➕ Aggiungi allegato»).' : '.') +
+        (mioAncora() ? '' : ' Eri uscito prima: controlla nell\'elenco che non sia doppia.'))   // 105.1f
       return
     }
     doppioneAccettato = false      // vale una volta sola
@@ -28135,7 +28161,8 @@ document.addEventListener('DOMContentLoaded', function () {
 // solo se il file e' salito; se la riga non si scrive, il file si toglie
 // dallo Storage (altrimenti resterebbe senza che niente lo nomini).
 // onProgresso(fatti, totale) serve al bottone: «⏳ Allegato 2 di 3…».
-async function caricaAllegati(files, tabella, idDoc, tipo, onProgresso, giaCaricati) {
+async function caricaAllegati(files, tabella, idDoc, tipo, onProgresso, giaCaricati, continua) {
+  // 105.1f (Fable E-1) — continua(): se torna false (uscito con «Esci lo stesso»), nessuna riga nuova si scrive
   var esiti = []
   var lista = files || []
   // 105.1 — giaCaricati: { chiaveFile → path } dei file già saliti nello Storage PRIMA di scrivere
@@ -28143,6 +28170,7 @@ async function caricaAllegati(files, tabella, idDoc, tipo, onProgresso, giaCaric
   var gia = giaCaricati || {}
   for (var i = 0; i < lista.length; i++) {
     var f = lista[i]
+    if (continua && !continua()) break   // 105.1f
     var esito = { file: f, ok: false, motivo: null }
     if (onProgresso) { try { onProgresso(i, lista.length) } catch (_) {} }
     try {
@@ -28152,7 +28180,12 @@ async function caricaAllegati(files, tabella, idDoc, tipo, onProgresso, giaCaric
       if (mb > LIMITE_ALLEGATO_MB) {
         throw new Error('pesa ' + fmtNumIt(mb) + ' MB, oltre il limite di ' + LIMITE_ALLEGATO_MB + ' MB')
       }
+      var daGia = !!gia[chiaveFile(f)]
       var path = gia[chiaveFile(f)] || await uploadAllegato(f)
+      if (continua && !continua()) {   // 105.1f — uscito mentre il file saliva: il file appena salito si toglie, niente riga
+        if (!daGia) { try { await deleteAllegatoStorage(path) } catch (_) {} }
+        break
+      }
       delete gia[chiaveFile(f)]
       const { error } = await sb.from('tm_conta_allegati').insert({
         azienda_id: currentAziendaId,
@@ -28219,7 +28252,7 @@ async function creaAllegatiDaForm(inputId, tabella, idDoc, btn, giaCaricati, opz
   var testoBtn = btn ? btn.textContent : null
   var esiti = await caricaAllegati(files, tabella, idDoc, 'fattura', function (fatti, tot) {
     if (btn) btn.textContent = '⏳ Allegato ' + (fatti + 1) + ' di ' + tot + '…'
-  }, giaCaricati)   // 105.1
+  }, giaCaricati, opz.continua)   // 105.1; 105.1f
   if (btn && testoBtn != null) btn.textContent = testoBtn
   if (opz.aggiornaCoda !== false) {   // 105.1d — la coda di un ALTRO modulo non si tocca
     codeFile[inputId] = esiti.filter(function (x) { return !x.ok }).map(function (x) { return x.file })
