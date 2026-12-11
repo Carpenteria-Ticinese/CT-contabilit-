@@ -2211,8 +2211,9 @@
             <div class="page-title" id="acquisti-edit-title">Nuova fattura d'acquisto</div>
             <div class="page-subtitle">Documento ricevuto: si può modificare in seguito. Non si cancella: se è sbagliato si annulla, con il motivo, e resta nella storia.</div>
           </div>
-          <button class="btn-secondary" onclick="acquistiBackToList()">← Indietro</button>
+          <button class="btn-secondary" onclick="acquistiIndietroDalModulo()">← Indietro</button>
         </div>
+        <div id="acq-indietro-avviso" aria-live="assertive"></div>   <!-- 105.1b: documento non attaccato, si chiede qui -->
 
         <div id="acquisti-edit-banner" role="alert" aria-live="assertive" style="margin-bottom:16px"></div>
 
@@ -2513,7 +2514,7 @@
             <textarea id="a-note" class="form-input" rows="2" maxlength="500" placeholder="Riferimenti, cantiere, condizioni…"></textarea>
           </div>
           <div class="form-group">
-            <label for="a-allegato" class="form-label" id="a-allegato-label">Giustificativo (PDF o foto) <span class="dim">— senza, la fattura resta bozza e non conta</span></label>
+            <label for="a-allegato" class="form-label" id="a-allegato-label">Giustificativo (PDF o foto) <span class="dim" id="a-allegato-label-nota">— senza, la fattura resta bozza e non conta</span></label>
             <div id="a-allegato-corrente" class="allegato-box" style="display:none"></div>
             <input type="file" id="a-allegato" class="form-input-file" accept=".pdf,.jpg,.jpeg,.png,.heic,.webp" multiple />
             <div id="a-allegato-coda" class="coda-file"></div>
@@ -2527,7 +2528,7 @@
             </label>
             <input type="text" id="a-cartaceo-pos" class="form-input" maxlength="200" style="display:none; margin-top:6px"
                    placeholder="Dove sta? es. raccoglitore Fornitori 2026, ottobre" />
-            <div class="form-hint">Senza file e senza questa spunta la fattura si salva, ma resta <strong>BOZZA</strong>: non entra in Situazione, cantieri, export e pacchetto finché manca la prova.</div>
+            <div class="form-hint" id="a-cartaceo-hint">Senza file e senza questa spunta la fattura si salva, ma resta <strong>BOZZA</strong>: non entra in Situazione, cantieri, export e pacchetto finché manca la prova.</div>
           </div>
           <!-- 104.8 (Umberto, 7.12) — gli avvisi del «💾 Salva» anche qui, accanto al tasto -->
           <div id="acq-save-avviso" aria-live="assertive"></div>
