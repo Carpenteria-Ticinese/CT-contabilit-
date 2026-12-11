@@ -962,7 +962,7 @@ async function loadCanalA() {
     try {
       // 89 — e il conto proposto dalla lettura e lo stato (la bozza). Senza
       // l'SQL della 89 si rilegge senza.
-      var COLONNE_ACQ_A = 'id, fornitore, numero_fornitore, data, importo, valuta, codice_iva_id, cantiere_id, origine'   // 86: origine
+      var COLONNE_ACQ_A = 'id, fornitore, numero_fornitore, data, importo, valuta, codice_iva_id, cantiere_id, origine, stato_pagamento'   // 86: origine; 105.1: stato_pagamento (pagata ≠ bozza)
       var leggiAcqA = function (colonne) { return leggiTutto(function () { return sb
         .from('tm_conta_fatture_acquisto')
         .select(colonne)
@@ -994,6 +994,7 @@ async function loadCanalA() {
           _ai:          acq.origine === 'import_ai',   // 86
           _conto_proposto: acq.conto_proposto_id || null,   // 89·6
           _bozza:       acq.stato_conferma === 'bozza',      // 89·4
+          _bozzaPagata: bozzaConPagamento(acq),              // 105.1
           _icon:        '📥',
           _match_field: 'ente',
           _match_value: acq.fornitore || null
@@ -1500,7 +1501,7 @@ function etichettaOrigineHtml(m) {
   }
   else if (m.origine_tipo === 'proprio') { t = '✍️ inserito a mano'; cls = 'orig-mano' }
   else if (m.origine_tipo === 'acquisto') {
-    t = (m._ai ? '🤖 letta dall\'AI · ' : '📥 ') + 'fattura d\'acquisto' + (m._bozza ? ' · 📝 bozza, senza giustificativo' : '')   // 89·4
+    t = (m._ai ? '🤖 letta dall\'AI · ' : '📥 ') + 'fattura d\'acquisto' + (m._bozzaPagata ? ' · 📎 manca il giustificativo' : m._bozza ? ' · 📝 bozza, senza giustificativo' : '')   // 89·4; 105.1
     cls = m._ai ? 'orig-ai' : 'orig-doc'
   }
   else { t = '🧾 ' + (m._tipo_label || 'fattura emessa').toLowerCase(); cls = 'orig-doc' }
@@ -12292,7 +12293,8 @@ function renderAcquistoDetail(a, righe, erroreRighe) {
     riga('Data', esc(fmtDate(a.data))) +
     riga('Scadenza', a.scadenza ? esc(fmtDate(a.scadenza)) : '') +
     // 89·4 — il giustificativo: allegato, ricevuta cartacea (con dove sta) o niente.
-    riga('Giustificativo', inBozza(a) ? '<span class="spia-bozza">📝 Manca: la fattura è una bozza</span>'
+    riga('Giustificativo', bozzaConPagamento(a) ? '<span class="spia-bozza spia-manca-giust">📎 Manca il giustificativo</span>'   // 105.1
+      : inBozza(a) ? '<span class="spia-bozza">📝 Manca: la fattura è una bozza</span>'
       : (a.giustificativo_cartaceo ? esc(testoCartaceo(a))
       : esc(contaAllegati('tm_conta_fatture_acquisto', a.id) ? '📎 allegato' : '—'))) +
     '<div class="ro-sep"></div>' +
@@ -13372,6 +13374,7 @@ function clearAcquistoFileInput() {
 async function newAcquisto() {
   doppioneAccettato = false
   lettaDaAI = false
+  fileLettoAI = null; senzaFileScelto = false   // 105.1
   propostaLettura = null   // 89·6
   editingAcquistoId = null
   acquistoOriginal = null
@@ -13411,6 +13414,7 @@ async function editAcquisto(id) {
   if (!currentAziendaId) return
   doppioneAccettato = false
   lettaDaAI = false
+  fileLettoAI = null; senzaFileScelto = false   // 105.1
   html('acquisti-edit-banner', ''); html('acq-save-avviso', '')
   try {
     const { data, error } = await sb.from('tm_conta_fatture_acquisto').select('*').eq('id', id).eq('azienda_id', currentAziendaId).single()
@@ -13521,11 +13525,21 @@ function collectAcquisto() {
 // «+ Registra pagamento», dove data/metodo/riferimento restano modificabili.
 
 async function saveAcquisto() {
+  if (salvataggioAcquistoInCorso) return   // 105.1 — «🔁 Riprova» premuto due volte: un salvataggio solo
+  // 105.1 — «💾 Salva senza il file»: scelto da chi ha visto il caricamento fallire (vale finché non si cambia file).
+  var senzaFile = senzaFileScelto === true
   html('acquisti-edit-banner', ''); html('acq-save-avviso', '')   // 104.8
+  // 105.1 (Umberto, 10.12: «io gli ho dato il foglio da leggere… non lo ha salvato») — la fattura letta
+  // dall'AI tiene SEMPRE il suo documento: se il file letto non è più nella coda, ci torna.
+  var rimessoLetto = false
+  if (!senzaFile && !editingAcquistoId && lettaDaAI && fileLettoAI && !inCoda('a-allegato', fileLettoAI)) {
+    aggiungiAllaCoda('a-allegato', [fileLettoAI]); rimessoLetto = true
+  }
+  var nomeLetto = fileLettoAI ? fileLettoAI.name : ''
   // Il file va letto SUBITO, prima di qualunque await: un re-render successivo
   // non deve poter far sparire la scelta dell'utente.
   // 59·A — i file stanno nella coda del campo, non nell'input.
-  var fileDaCaricare = fileScelti('a-allegato')
+  var fileDaCaricare = senzaFile ? [] : fileScelti('a-allegato')
 
   // 75·6 — senza cantiere si chiede, una volta: il vuoto dev'essere una scelta.
   if (!(await confermaCantiereAcquisto())) return
@@ -13543,6 +13557,8 @@ async function saveAcquisto() {
   }
 
   var btn = el('acq-save-btn'); if (btn) { btn.disabled = true; btn.textContent = '⏳ Salvataggio…' }
+  salvataggioAcquistoInCorso = true   // 105.1 — chiudere la pagina adesso chiede conferma (beforeunload)
+  var giaCaricati = null              // 105.1 — i file saliti PRIMA di scrivere la fattura: { chiaveFile → path }
   try {
     var payload = collectAcquisto()
     var cambioAcq = metteCambioNelPayload('a', payload).cambio   // 104.8 — sbagliato (≤ 0) = non si salva
@@ -13590,6 +13606,21 @@ async function saveAcquisto() {
     // tm_conta_allegati, creata DOPO il salvataggio: prima il documento non ha
     // un id a cui attaccarla.
     var esitiAllegati = []
+    // 105.1 — documento NUOVO: prima i file nello Storage, POI la fattura. Se un file non sale, la fattura
+    // NON si scrive: mai una riga (letta dall'AI o no) che perde il suo documento per strada. Il file resta
+    // nella coda e l'avviso giallo, accanto al «💾 Salva», dice cosa fare.
+    var eraNuova = !editingAcquistoId
+    if (eraNuova && fileDaCaricare.length) {
+      avvisoCaricamentoInCorso(fileDaCaricare)
+      var pre = await precaricaFileAcquisto(fileDaCaricare, btn)
+      if (pre.falliti.length) {
+        await togliFilePrecaricati(pre.caricati)
+        mostraFileNonCaricato({ salvata: false, falliti: pre.falliti })
+        return
+      }
+      giaCaricati = pre.caricati
+      if (btn) btn.textContent = '⏳ Salvataggio…'
+    }
 
     if (editingAcquistoId) {
       const { error, avvisoCambio } = await scriviConCambio('a', payload, cambioAcq, function (pl) {
@@ -13619,11 +13650,14 @@ async function saveAcquisto() {
     }
     var differenzaRighe = testoDifferenzaRighe()
     if (fileDaCaricare.length) {
-      esitiAllegati = await creaAllegatiDaForm('a-allegato', 'tm_conta_fatture_acquisto', editingAcquistoId, btn)
+      esitiAllegati = await creaAllegatiDaForm('a-allegato', 'tm_conta_fatture_acquisto', editingAcquistoId, btn, giaCaricati)
     }
+    if (giaCaricati) { await togliFilePrecaricati(giaCaricati); giaCaricati = null }   // 105.1 — saliti ma non più in coda
     var allegati = riassuntoEsitiAllegati(esitiAllegati)
     acquistoOriginal = null
-    clearAcquistoFileInput()   // caricati (o falliti): l'input riparte pulito
+    // 105.1 — un file NON attaccato resta nella coda (creaAllegatiDaForm ci lascia solo i falliti):
+    // il modulo resta aperto e si riprova da qui. Prima la coda si svuotava e il file era perso.
+    if (!allegati.ko) clearAcquistoFileInput()
 
     // «Già pagata per intero»: il pagamento si crea DOPO che la fattura esiste,
     // perche' senza il suo id non avrebbe a cosa attaccarsi. Se fallisce, la
@@ -13663,8 +13697,19 @@ async function saveAcquisto() {
     var idSalvato = editingAcquistoId   // 89·4 — per dire se è rimasta bozza
     invalidaChiaviDoppioni()
     try { await refreshDaConfermareCount() } catch (_) {}
+    if (allegati.ko) {
+      // 105.1 — il documento non è attaccato: niente «fatto». Il modulo resta aperto (ora in modifica),
+      // con il file ancora in coda e l'avviso giallo accanto al «💾 Salva».
+      try { await loadAcquistiList() } catch (_) { /* l'elenco si rilegge tornando indietro */ }
+      try { await refreshDaClassificareCount() } catch (_) {}
+      await restaNelModuloFileFallito(idSalvato, payload.importo, allegati.falliti, pagamentoFallito, righeFallite)
+      return
+    }
+    fileLettoAI = null             // 105.1 — attaccato (o non c'era): il prossimo documento riparte pulito
+    senzaFileScelto = false
     await loadAcquistiList()
     try { await refreshDaClassificareCount() } catch (_) {}
+    html('acq-save-avviso', '')
     acquistiBackToList()
     // 56·4a — un banner solo: il testo si compone, e la differenza fra righe
     // e totale (se c'e') si accoda in fondo, qualunque sia l'esito.
@@ -13695,9 +13740,20 @@ async function saveAcquisto() {
     }
     if (avvisoCambioAcq) { tipoBanner = 'warn'; msgBanner += '\n💱 ' + avvisoCambioAcq }   // 104.8
     if (doppioneNonFatto) { tipoBanner = 'warn'; msgBanner += '\n⚠️ ' + doppioneNonFatto }   // 104.8
+    if (rimessoLetto) msgBanner += '\n📎 Il file letto dall\'AI («' + nomeLetto +
+      '») è stato attaccato anche se l\'avevi tolto dall\'elenco: una fattura letta dall\'AI tiene sempre il suo documento.'   // 105.1
+    if (senzaFile) {   // 105.1 — scelto dopo un caricamento fallito
+      tipoBanner = 'warn'
+      msgBanner += '\n📎 Salvata SENZA il documento, come hai scelto: aggiungilo dalla scheda («➕ Aggiungi allegato») appena puoi.'
+    }
     // 89·4 — senza giustificativo è rimasta bozza: si dice, con cosa fare.
     var salvata = (acquistiList || []).filter(function (x) { return x.id === idSalvato })[0]
-    if (inBozza(salvata)) {
+    if (inBozza(salvata) && bozzaConPagamento(salvata)) {
+      // 105.1 — pagata: non è una «bozza», le manca il giustificativo.
+      tipoBanner = 'warn'
+      msgBanner += '\n📎 Manca il giustificativo: la fattura è pagata, ma non conta in Situazione, cantieri ed export ' +
+        'finché non lo alleghi dalla scheda (o segni la ricevuta cartacea in ufficio). ' + TESTO_GIUST_TASSE
+    } else if (inBozza(salvata)) {
       tipoBanner = 'warn'
       msgBanner += '\n📝 È una BOZZA: manca il giustificativo, quindi non conta in Situazione, cantieri ed export ' +
         'finché non lo alleghi dalla scheda (o segni la ricevuta cartacea in ufficio).'
@@ -13711,9 +13767,11 @@ async function saveAcquisto() {
     // 104.8 (Fable d, F4) — «💾 Sono due fatture diverse: salva» vale per QUEL salvataggio. Se non è andato, il prossimo «💾 Salva»
     // rifà il controllo doppioni (e, se serve, mostra di nuovo l'avviso): mai un controllo saltato senza dirlo.
     doppioneAccettato = false
+    if (giaCaricati) { try { await togliFilePrecaricati(giaCaricati) } catch (_) {} }   // 105.1 — fattura non scritta: i file saliti non li nomina nessuno
     showFattureBanner('acquisti-edit-banner', 'err', 'Salvataggio: ' + (eErroreSql89(e) ? MSG_SQL89 : (e.message || e)))
     copiaAvvisoVicinoSalva()   // 104.8 — anche accanto a «Salva»
   } finally {
+    salvataggioAcquistoInCorso = false   // 105.1
     if (btn) { btn.disabled = false; btn.textContent = '💾 Salva' }
   }
 }
@@ -14578,7 +14636,18 @@ async function uploadAllegato(file) {
   // restituisce esattamente l'azienda_id, garantendo l'isolamento per azienda.
   var path = currentAziendaId + '/' + ts + '_' + safeName
 
-  const { data, error } = await sb.storage.from(STORAGE_BUCKET).upload(path, file, { upsert: false })
+  // 105.1 — un tempo massimo: con la rete lenta il «⏳» restava acceso senza fine, e chi chiudeva la
+  // pagina perdeva il file senza saperlo. Scaduto il tempo si dice, e si riprova.
+  var orologio = null
+  var scaduto = new Promise(function (_, ko) {
+    orologio = setTimeout(function () {
+      ko(new Error('il caricamento non è finito in ' + Math.round(TEMPO_MAX_CARICAMENTO_MS / 1000) + ' secondi (rete lenta?)'))
+    }, TEMPO_MAX_CARICAMENTO_MS)
+  })
+  var esitoUp
+  try { esitoUp = await Promise.race([sb.storage.from(STORAGE_BUCKET).upload(path, file, { upsert: false }), scaduto]) }
+  finally { clearTimeout(orologio) }
+  const { data, error } = esitoUp
   if (error) {
     // Riporta SEMPRE l'errore reale (niente diagnosi inventate): serve per capire
     // se è il bucket, una policy RLS o altro.
@@ -27340,6 +27409,7 @@ async function aggiornaRigaClassificazioneForm(tabella, idDoc, idContenitore, do
 // ══════════════════════════════════════════════════════════════════════════════
 
 var LIMITE_ALLEGATO_MB = 10
+var TEMPO_MAX_CARICAMENTO_MS = 180000   // 105.1 — 3 minuti per file: poi «non è finito», e si riprova
 
 // I quattro tipi, con icona ed etichetta. L'icona non va mai da sola.
 var TIPI_ALLEGATO = [
@@ -27720,9 +27790,59 @@ function aggiungiAllaCoda(inputId, lista) {
     var doppio = coda.some(function (x) {
       return x.name === f.name && x.size === f.size && x.lastModified === f.lastModified
     })
-    if (!doppio) coda.push(f)
+    if (!doppio) {
+      coda.push(f)
+      if (inputId === 'a-allegato') { copiaInCodaDopo(inputId, f); senzaFileScelto = false }   // 105.1
+    }
   }
   renderCodaFile(inputId)
+}
+
+// ── 105.1 — la COPIA in memoria del documento della fattura d'acquisto ──────
+// (Umberto, 10.12.2026: «io gli ho dato il foglio da leggere… non lo ha salvato».)
+// Il file sul disco, dopo la scelta o la lettura, può essere spostato, cancellato o
+// riscritto (Esplora risorse, OneDrive, la foto temporanea del telefono): al «💾 Salva»
+// il caricamento userebbe un file che non c'è più e fallirebbe. Per questo, appena il
+// file entra nella coda, se ne tiene una copia in memoria: si legge e si carica QUELLA.
+function chiaveFile(f) { return f ? f.name + '|' + f.size + '|' + f.lastModified : '' }
+function leggiByteFile(f) {
+  if (typeof f.arrayBuffer === 'function') return f.arrayBuffer()
+  return new Promise(function (ok, ko) {
+    var r = new FileReader()
+    r.onload = function () { ok(r.result) }
+    r.onerror = function () { ko(r.error || new Error('file non leggibile')) }
+    r.readAsArrayBuffer(f)
+  })
+}
+async function copiaFileInMemoria(f) {
+  if (!f || f._copiaInMemoria) return f
+  var buf = await leggiByteFile(f)
+  var c = new File([buf], f.name, { type: f.type || '', lastModified: f.lastModified })
+  c._copiaInMemoria = true
+  return c
+}
+// Mette `nuovo` al posto del file con la stessa chiave; se non c'è, lo aggiunge in fondo.
+function sostituisciInCoda(inputId, nuovo) {
+  if (!codeFile[inputId]) codeFile[inputId] = []
+  var coda = codeFile[inputId], k = chiaveFile(nuovo), trovato = false
+  for (var i = 0; i < coda.length; i++) { if (chiaveFile(coda[i]) === k) { coda[i] = nuovo; trovato = true } }
+  if (!trovato) coda.push(nuovo)
+}
+function inCoda(inputId, f) {
+  var k = chiaveFile(f)
+  return (codeFile[inputId] || []).some(function (x) { return chiaveFile(x) === k })
+}
+function copiaInCodaDopo(inputId, f) {
+  copiaFileInMemoria(f).then(function (c) {
+    var coda = codeFile[inputId] || []
+    var i = coda.indexOf(f)
+    if (i !== -1) coda[i] = c
+    if (fileLettoAI && chiaveFile(fileLettoAI) === chiaveFile(c) && !fileLettoAI._copiaInMemoria) fileLettoAI = c
+  }).catch(function (e) {
+    // Non si legge già adesso: lo si dice sulla sua riga (il caricamento fallirebbe).
+    f._nonLeggibile = (e && e.message) || 'non si legge'
+    renderCodaFile(inputId)
+  })
 }
 
 function togliDallaCoda(inputId, indice) {
@@ -27752,10 +27872,11 @@ function renderCodaFile(inputId, esiti) {
   var righe = coda.map(function (f, i) {
     var mb = f.size / (1024 * 1024)
     var troppo = mb > LIMITE_ALLEGATO_MB
-    return '<div class="coda-file-riga' + (troppo ? ' err' : '') + '">' +
+    return '<div class="coda-file-riga' + (troppo || f._nonLeggibile ? ' err' : '') + '">' +
       '<span class="coda-file-nome" title="' + esc(f.name) + '">📎 ' + esc(f.name) + '</span>' +
       '<span class="coda-file-dim">' + esc(fmtDimensioneFile(f.size)) +
-        (troppo ? ' — oltre il limite di ' + LIMITE_ALLEGATO_MB + ' MB' : '') + '</span>' +
+        (troppo ? ' — oltre il limite di ' + LIMITE_ALLEGATO_MB + ' MB' : '') +
+        (f._nonLeggibile ? ' — ❌ il file non si legge più (spostato o cancellato?): toglilo con ✕ e sceglilo di nuovo' : '') + '</span>' +   // 105.1
       (inputId === 'a-allegato' ? bottoneLeggiFile(i, f) : '') +   // 89·3
       '<button type="button" class="icon-btn danger" title="Togli dalla scelta"' +
         ' onclick="togliDallaCoda(\'' + esc(inputId) + '\', ' + i + ')">✕</button>' +
@@ -27803,9 +27924,12 @@ document.addEventListener('DOMContentLoaded', function () {
 // solo se il file e' salito; se la riga non si scrive, il file si toglie
 // dallo Storage (altrimenti resterebbe senza che niente lo nomini).
 // onProgresso(fatti, totale) serve al bottone: «⏳ Allegato 2 di 3…».
-async function caricaAllegati(files, tabella, idDoc, tipo, onProgresso) {
+async function caricaAllegati(files, tabella, idDoc, tipo, onProgresso, giaCaricati) {
   var esiti = []
   var lista = files || []
+  // 105.1 — giaCaricati: { chiaveFile → path } dei file già saliti nello Storage PRIMA di scrivere
+  // il documento (saveAcquisto): qui si scrive solo la loro riga, senza caricarli di nuovo.
+  var gia = giaCaricati || {}
   for (var i = 0; i < lista.length; i++) {
     var f = lista[i]
     var esito = { file: f, ok: false, motivo: null }
@@ -27817,7 +27941,8 @@ async function caricaAllegati(files, tabella, idDoc, tipo, onProgresso) {
       if (mb > LIMITE_ALLEGATO_MB) {
         throw new Error('pesa ' + fmtNumIt(mb) + ' MB, oltre il limite di ' + LIMITE_ALLEGATO_MB + ' MB')
       }
-      var path = await uploadAllegato(f)
+      var path = gia[chiaveFile(f)] || await uploadAllegato(f)
+      delete gia[chiaveFile(f)]
       const { error } = await sb.from('tm_conta_allegati').insert({
         azienda_id: currentAziendaId,
         tabella_origine: tabella,
@@ -27875,13 +28000,13 @@ function esitiAllegatiHtml(esiti) {
 // Torna gli esiti (vuoto se non c'era nessun file); il documento resta salvato
 // comunque, e il chiamante dice cosa e' andato e cosa no. Dopo, nella coda
 // restano SOLO i falliti: cosi' se il form resta aperto si riprova solo quelli.
-async function creaAllegatiDaForm(inputId, tabella, idDoc, btn) {
+async function creaAllegatiDaForm(inputId, tabella, idDoc, btn, giaCaricati) {
   var files = fileScelti(inputId)
   if (!files.length) return []
   var testoBtn = btn ? btn.textContent : null
   var esiti = await caricaAllegati(files, tabella, idDoc, 'fattura', function (fatti, tot) {
     if (btn) btn.textContent = '⏳ Allegato ' + (fatti + 1) + ' di ' + tot + '…'
-  })
+  }, giaCaricati)   // 105.1
   if (btn && testoBtn != null) btn.textContent = testoBtn
   codeFile[inputId] = esiti.filter(function (x) { return !x.ok }).map(function (x) { return x.file })
   renderCodaFile(inputId)
@@ -29802,6 +29927,103 @@ async function salvaAcquistoComunque() {
   try { await saveAcquisto() } finally { doppioneAccettato = false }
 }
 
+// ══ 105.1 — IL DOCUMENTO DELLA FATTURA D'ACQUISTO NON SI PERDE PIÙ ═══════════
+// (Umberto, 10.12.2026 23:47: Comune di Cadenazzo, letta dall'AI, pagata e chiusa, ma
+// «⚠️ Nessun allegato» e «📝 Bozza». Il caricamento del file era fallito o non finito:
+// il modulo si chiudeva lo stesso, il file veniva buttato via e restava solo un avviso
+// in cima all'elenco.) Adesso: su un documento nuovo il file sale PRIMA della fattura;
+// se non sale, niente è scritto e il file resta qui; se la fattura c'è ma il file non
+// si attacca, il modulo resta aperto con il file. Avviso giallo accanto al «💾 Salva».
+var senzaFileScelto = false
+var TESTO_GIUST_TASSE = 'Per le tasse basta il conto del Comune o la ricevuta del pagamento.'
+
+async function salvaAcquistoSenzaFile() {
+  senzaFileScelto = true
+  await saveAcquisto()
+}
+
+function avvisoCaricamentoInCorso(files) {
+  html('acq-save-avviso', '<div class="fase-banner warn file-in-caricamento" role="status">' +
+    '<span class="icon" aria-hidden="true">⏳</span><div class="msg">Carico ' +
+    files.map(function (f) { return '«' + esc(f.name) + '»' }).join(', ') +
+    '… <strong>Non chiudere la pagina</strong> finché non finisce.</div></div>')
+}
+
+// I file nello Storage, uno per uno, PRIMA di scrivere la fattura. Torna { caricati: {chiave → path}, falliti: [{file, motivo}] }.
+async function precaricaFileAcquisto(files, btn) {
+  var caricati = {}, falliti = []
+  for (var i = 0; i < files.length; i++) {
+    var f = files[i]
+    if (btn) btn.textContent = '⏳ Carico il documento ' + (i + 1) + ' di ' + files.length + '…'
+    try {
+      if (f._nonLeggibile) throw new Error('il file non si legge più: toglilo con ✕ e sceglilo di nuovo')
+      var mb = f.size / (1024 * 1024)
+      if (mb > LIMITE_ALLEGATO_MB) throw new Error('pesa ' + fmtNumIt(mb) + ' MB, oltre il limite di ' + LIMITE_ALLEGATO_MB + ' MB')
+      caricati[chiaveFile(f)] = await uploadAllegato(f)
+    } catch (e) {
+      falliti.push({ file: f, ok: false, motivo: e.message || String(e) })
+      console.warn('Documento non caricato:', f && f.name, e.message || e)
+    }
+  }
+  return { caricati: caricati, falliti: falliti }
+}
+
+// I file saliti che nessuna riga nomina: si tolgono (la policy dello Storage lo permette solo per loro).
+async function togliFilePrecaricati(caricati) {
+  var chiavi = Object.keys(caricati || {})
+  for (var i = 0; i < chiavi.length; i++) {
+    try { await deleteAllegatoStorage(caricati[chiavi[i]]) } catch (e) { console.warn('File rimasto nel deposito:', e.message || e) }
+    delete caricati[chiavi[i]]
+  }
+}
+
+// L'avviso: in cima al modulo E accanto al «💾 Salva», con i tasti per decidere proprio lì.
+function mostraFileNonCaricato(o) {
+  var nomi = (o.falliti || []).map(function (x) { return '«' + esc(x.file.name) + '» (' + esc(x.motivo || 'motivo sconosciuto') + ')' }).join(', ')
+  var deposito = (o.falliti || []).some(function (x) { return allegatoFallitoPerDeposito(x.motivo) })
+  var testa = o.salvata
+    ? '<strong>Fattura salvata, ma il documento NON è attaccato</strong>: ' + nomi + '.'
+    : '<strong>Fattura NON salvata: il documento non si è caricato</strong>: ' + nomi + '. Niente è stato scritto.'
+  var corpo = o.salvata
+    ? 'Il file resta qui nel modulo, sotto «Giustificativo»: premi «🔁 Riprova a caricare il file». Finché manca il giustificativo, ' +
+      'la fattura non conta nei totali.'
+    : 'Il file resta qui nel modulo, sotto «Giustificativo»: premi «🔁 Riprova». Se non va: «💾 Salva senza il file» — la fattura si salva ' +
+      'senza giustificativo e non conta nei totali finché non lo aggiungi dalla scheda.'
+  if (deposito) corpo += ' Il problema è nel deposito dei file, non nel file: avvisa Code.'
+  var extra = (o.altro || []).map(function (t) { return '<div style="margin-top:6px">' + esc(t) + '</div>' }).join('')
+  var base = '<div class="fase-banner warn file-non-caricato" role="alert"><span class="icon" aria-hidden="true">⚠️</span><div class="msg">' +
+    testa + '<div style="margin-top:6px">' + corpo + '</div>' + extra +
+    '<div class="form-hint" style="margin-top:6px">' + esc(TESTO_GIUST_TASSE) + '</div>'
+  var tasti = '<div class="form-actions file-non-caricato-tasti" style="margin-top:10px">' +
+    '<button type="button" class="btn-primary" onclick="saveAcquisto()">' + (o.salvata ? '🔁 Riprova a caricare il file' : '🔁 Riprova') + '</button>' +
+    (o.salvata ? '' : '<button type="button" class="btn-secondary" onclick="salvaAcquistoSenzaFile()">💾 Salva senza il file</button>') +
+    '</div>'
+  html('acquisti-edit-banner', base + '</div></div>')
+  avvisoVicinoSalvaAcquisto(base + tasti + '</div></div>')
+}
+
+// La fattura è scritta, il file no: il modulo resta aperto, in modifica, con il file in coda.
+async function restaNelModuloFileFallito(id, importo, falliti, pagamentoFallito, righeFallite) {
+  if (el('acquisti-edit-title')) el('acquisti-edit-title').textContent = 'Modifica fattura d\'acquisto'
+  mostraBottoneLettura(false)
+  try { await loadAllegati(true) } catch (_) { /* il riquadro dice quello che sa */ }
+  renderAcquistoAllegatoCorrente()
+  try { await aggiornaGiaPagata(id, importo) } catch (_) {}
+  moduloModificato('acquisto')
+  var altro = []
+  if (pagamentoFallito) altro.push('Anche il pagamento NON è registrato: ' + pagamentoFallito + '. Lo registri dalla scheda con «➕ Registra pagamento».')
+  if (righeFallite) altro.push('Anche le righe NON sono salvate: ' + righeFallite + '. Controllale qui e premi di nuovo «💾 Salva».')
+  mostraFileNonCaricato({ salvata: true, falliti: falliti, altro: altro })
+}
+
+// Chiudere o ricaricare la pagina mentre il file sale = file perso: il browser chiede prima.
+window.addEventListener('beforeunload', function (ev) {
+  if (!salvataggioAcquistoInCorso) return
+  ev.preventDefault()
+  ev.returnValue = 'Sto salvando la fattura e il suo documento: aspetta che finisca.'
+  return ev.returnValue
+})
+
 
 // ══════════════════════════════════════════════════════════════════════════════
 // FASE 9C — LA PAGINA VECCHIA
@@ -29820,7 +30042,7 @@ async function salvaAcquistoComunque() {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '105.0'
+var VERSIONE = '105.1'
 
 function controllaVersionePagina() {
   try {
@@ -30351,6 +30573,14 @@ async function leggiFileFattura(file) {
     }
 
     letturaInCorso = true
+    // 105.1 — prima la copia in memoria, poi la lettura: si legge e si salva LO STESSO file,
+    // e il file letto sta SEMPRE nella coda degli allegati (anche se è arrivato da un'altra strada).
+    try { file = await copiaFileInMemoria(file) }
+    catch (eCopia) {
+      throw new Error('«' + file.name + '» non si legge (spostato o cancellato?): toglilo con ✕ e sceglilo di nuovo.')
+    }
+    sostituisciInCoda('a-allegato', file)
+    renderCodaFile('a-allegato')
     showPonteBanner('info', 'Lettura di «' + file.name + '» in corso… può volerci qualche secondo.')
 
     // Il prompt esce dal database, con l'elenco dei conti aggiornato: e' lo
@@ -30367,6 +30597,7 @@ async function leggiFileFattura(file) {
 
     if (esito.ok) {
       lettaDaAI = true          // il documento entrera' come «da confermare»
+      fileLettoAI = file        // 105.1 — e questo file ne diventa l'allegato, sempre
       mostraCostoLettura(risposta.input_tokens, risposta.output_tokens)
       showPonteBanner('ok', 'Fattura letta da «' + file.name + '». Controlla i campi prima di salvare: entrerà come «da confermare», ' +
         'e il file resta come suo allegato.')
@@ -30505,6 +30736,8 @@ async function provaConnessioneWorker() {
 // gesto per confermare, che deve restare un gesto — non l'effetto collaterale
 // di un salvataggio.
 var lettaDaAI = false
+var fileLettoAI = null   // 105.1 — il file dato alla lettura AI: diventa SEMPRE l'allegato
+var salvataggioAcquistoInCorso = false   // 105.1 — chiudere la pagina a metà farebbe perdere il file
 
 function daConfermare(a) { return a && a.stato_conferma === 'da_confermare' }
 
@@ -30611,8 +30844,13 @@ var MSG_SQL89 = 'manca l\'SQL della 89 (sql/da_applicare/SQL_FASE89_bozze_e_ordi
 var sqlFase89Mancante = false
 
 function inBozza(a) { return !!a && a.stato_conferma === 'bozza' }
+// 105.1 (Umberto, 10.12) — «📝 Bozza» mai su una fattura già pagata (anche in parte): lì è vera, registrata e
+// pagata, e le manca solo la prova. Si dice «📎 Manca il giustificativo». L'obbligo resta: non conta finché manca.
+function bozzaConPagamento(a) { return inBozza(a) && (a.stato_pagamento === 'pagato' || a.stato_pagamento === 'parziale') }
 function spiaBozza(a) {
-  return inBozza(a) ? ' <span class="spia-bozza">📝 Bozza · senza giustificativo</span>' : ''
+  if (!inBozza(a)) return ''
+  return bozzaConPagamento(a) ? ' <span class="spia-bozza spia-manca-giust">📎 Manca il giustificativo</span>'
+    : ' <span class="spia-bozza">📝 Bozza · senza giustificativo</span>'
 }
 function testoCartaceo(a) {
   if (!a || !a.giustificativo_cartaceo) return ''
@@ -30665,6 +30903,7 @@ function daFareAcquistiHtml(lista) {
       (forte ? ' · <strong>' + vecchie + (vecchie === 1 ? ' da più di una settimana' : ' da più di una settimana') + '</strong>' : '') +
       '<ul class="da-fare-lista">' + c.bozze.map(function (b) {
         return '<li>' + (b._giorni > GIORNI_BOZZA_FORTE ? '<strong>🔴 da ' + b._giorni + ' giorni</strong> · ' : '') + rigaDocAcquisto(b) +
+          (bozzaConPagamento(b) ? ' · <strong>' + (b.stato_pagamento === 'pagato' ? 'pagata' : 'pagata in parte') + '</strong>' : '') +   // 105.1
           ' <button type="button" class="link-btn" onclick="viewAcquisto(\'' + esc(b.id) + '\')">Apri</button></li>'
       }).join('') + '</ul>' +
       '<small>Allega il PDF o la foto dalla scheda (poi la guardi e premi «✅ Conferma»), oppure segna ' +
@@ -30744,13 +30983,16 @@ async function caricaAcquistiDaFare() {
 // ── La ricevuta cartacea, dalla scheda ──────────────────────────────────────
 function boxBozzaHtml(a) {
   var g = giorniDaRegistrazione(a)
+  var pagata = bozzaConPagamento(a)   // 105.1 — pagata: non «bozza», le manca la prova
   return '<div class="card avviso-bozza">' +
-    '<div class="card-title">📝 Bozza — manca il giustificativo</div>' +
-    '<div>Questa fattura <strong>non entra</strong> nella Situazione, nei margini dei cantieri, nell\'export e nel ' +
+    '<div class="card-title">' + (pagata ? '📎 Manca il giustificativo' : '📝 Bozza — manca il giustificativo') + '</div>' +
+    '<div>' + (pagata ? 'La fattura è registrata e ' + (a.stato_pagamento === 'pagato' ? 'pagata' : 'pagata in parte') + ', ma <strong>non entra</strong>'
+      : 'Questa fattura <strong>non entra</strong>') + ' nella Situazione, nei margini dei cantieri, nell\'export e nel ' +
       'pacchetto per il commercialista finché manca la prova. ' +
       (g > GIORNI_BOZZA_FORTE ? '<strong>🔴 Registrata da ' + g + ' giorni.</strong>' : 'Registrata da ' + g + (g === 1 ? ' giorno.' : ' giorni.')) + '</div>' +
     '<div class="form-hint" style="margin-top:8px">Allega il PDF o la foto nel riquadro «Allegati» qui sotto: passa a «⏳ da confermare», ' +
-      'guardi che il file sia quello giusto e premi «✅ Conferma». Le Scadenze la mostrano lo stesso: va pagata comunque.</div>' +
+      'guardi che il file sia quello giusto e premi «✅ Conferma».' + (pagata ? '' : ' Le Scadenze la mostrano lo stesso: va pagata comunque.') + '</div>' +
+    '<div class="form-hint giust-tasse" style="margin-top:6px"><strong>' + esc(TESTO_GIUST_TASSE) + '</strong></div>' +   // 105.1
     '<div class="cartaceo-box">' +
       '<label class="check-riga" for="det-cartaceo"><input type="checkbox" id="det-cartaceo"> <span>📄 La ricevuta è su carta, in ufficio</span></label>' +
       '<input type="text" id="det-cartaceo-pos" class="form-input" maxlength="200" placeholder="Dove sta? es. raccoglitore Fornitori 2026, ottobre">' +
@@ -30801,7 +31043,8 @@ function renderAcquistoAllegatoCorrente() {
             '<button type="button" class="icon-btn danger" onclick="eliminaAllegatoDaModulo(\'' + esc(a.id) + '\')">🗑️ Elimina</button>' +
           '</span></div>'
       }).join('')
-    : '<div class="giust-manca">📝 Nessun allegato salvato: senza giustificativo la fattura resta una bozza.</div>'
+    : '<div class="giust-manca">📎 Nessun allegato salvato: manca il giustificativo, e la fattura non conta nei totali finché non c\'è. ' +
+      esc(TESTO_GIUST_TASSE) + '</div>'   // 105.1 — niente «bozza» su una fattura magari già pagata
 }
 async function eliminaAllegatoDaModulo(idAllegato) {
   if (!editingAcquistoId) return
@@ -31015,6 +31258,7 @@ function scartaDoppioneAcquisto() {
   acquistoOriginal = null
   propostaLettura = null
   lettaDaAI = false
+  fileLettoAI = null; senzaFileScelto = false   // 105.1
   moduloPulito('acquisto')
   acquistiBackToList()
   bannerAcquistiInVista('warn', eraNuova   // 104.8 (Rc1) — in vista; (d2, Rd8) giallo: non è un «fatto», è una fattura NON salvata

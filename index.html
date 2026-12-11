@@ -5,15 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Contabilità · Carpenteria Ticinese</title>
   <!-- Identità v100: nome, icona e colore uguali dappertutto (00 DIRETTORE\identita) -->
-  <link rel="manifest" href="manifest.json?v=105.0" />
+  <link rel="manifest" href="manifest.json?v=105.1" />
   <meta name="theme-color" content="#1f6fd1" />
-  <link rel="icon" type="image/png" sizes="32x32" href="icone/icona-32.png?v=105.0" />
-  <link rel="apple-touch-icon" href="icone/icona-180.png?v=105.0" />
+  <link rel="icon" type="image/png" sizes="32x32" href="icone/icona-32.png?v=105.1" />
+  <link rel="apple-touch-icon" href="icone/icona-180.png?v=105.1" />
   <meta name="apple-mobile-web-app-title" content="Contabilità" />
   <!-- ?v= : forza il browser a riprendere CSS/JS aggiornati (niente versioni vecchie in cache) -->
-  <link rel="stylesheet" href="css/style.css?v=105.0" />
+  <link rel="stylesheet" href="css/style.css?v=105.1" />
 </head>
-<body data-versione="105.0">
+<body data-versione="105.1">
 
 <div id="versione-banner"></div>
 <div id="app">
@@ -133,7 +133,7 @@
 
     <div class="sidebar-footer">
       Carpenteria Ticinese Sagl<br>
-      <span id="sidebar-versione">Versione 105.0</span>
+      <span id="sidebar-versione">Versione 105.1</span>
     </div>
 
   </aside>
@@ -2517,7 +2517,7 @@
             <div id="a-allegato-corrente" class="allegato-box" style="display:none"></div>
             <input type="file" id="a-allegato" class="form-input-file" accept=".pdf,.jpg,.jpeg,.png,.heic,.webp" multiple />
             <div id="a-allegato-coda" class="coda-file"></div>
-            <div class="form-hint" id="a-allegato-hint">Pi&ugrave; file in un colpo, o trascinati qui: si caricano al salvataggio, uno per uno, con l'esito di ciascuno. Se uno non riesce te lo dico: la fattura viene salvata comunque e riprovi solo quello dalla scheda.</div>
+            <div class="form-hint" id="a-allegato-hint">Pi&ugrave; file in un colpo, o trascinati qui: si caricano al salvataggio, uno per uno, con l'esito di ciascuno. Se uno non si carica te lo dico accanto a «💾 Salva», e il file resta qui per riprovare: una fattura nuova non si scrive senza il suo documento, se non lo scegli tu.</div>
           </div>
           <!-- 89·4 — il giustificativo cartaceo: esiste, e il fiduciario deve sapere dove cercarlo. -->
           <div class="form-group" id="a-cartaceo-box">
@@ -3667,11 +3667,11 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <!-- SheetJS (xlsx) — generazione Excel/CSV, da cdnjs -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="js/qrfattura.js?v=105.0"></script>
-<script src="js/app.js?v=105.0"></script>
+<script src="js/qrfattura.js?v=105.1"></script>
+<script src="js/app.js?v=105.1"></script>
 <!-- 104.1 (Umberto, 9.11.2026): mai versioni vecchie bloccate. aggiorna.js è lo stesso file in tutte le app (copia di quello dell'Hub): NON si modifica.
      A ogni versione: lo stesso numero in versione.json, qui (?v= e data-versione), in data-versione del body e in VERSIONE di app.js. -->
-<script src="aggiorna.js?v=105.0" data-versione="105.0"></script>
+<script src="aggiorna.js?v=105.1" data-versione="105.1"></script>
 
 </body>
 </html>
