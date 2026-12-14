@@ -21418,7 +21418,8 @@ function elencoFuoriCambio(f, max, schermo) {   // 105.3 — schermo: il nome ma
   max = max || 10
   var l = f.righe.slice().sort(function (a, b) { return String(a.data).localeCompare(String(b.data)) })
   var testi = l.slice(0, max).map(function (x) {
-    return (x.data ? fmtDate(x.data) + ' · ' : '') + (String(x.nome || '').trim() || (schermo ? nomeMancanteFuori(x.chiave) : '—')) + ' · ' + fmtNumIt(x.importo) + ' ' + x.valuta + ' · manca il cambio'
+    // 105.3c (Fable F-1) — il file per la commercialista resta identico alla 105.1g, byte per byte: lì (x.nome || '—'), senza trim.
+    return (x.data ? fmtDate(x.data) + ' · ' : '') + (schermo ? (String(x.nome || '').trim() || nomeMancanteFuori(x.chiave)) : (x.nome || '—')) + ' · ' + fmtNumIt(x.importo) + ' ' + x.valuta + ' · manca il cambio'
   })
   if (l.length > max) testi.push('e altri ' + (l.length - max))
   return testi
@@ -28218,7 +28219,8 @@ function renderPerConto(p) {
           (ver.ok ? '' : ' — <strong>differenza ' + esc(fmtNumIt(round2(ver.calcolato - ver.atteso))) + ' CHF: da capire prima di fidarsi di questi numeri</strong>') +
           (zeriNascosti ? ' · ' + zeriNascosti + (zeriNascosti === 1 ? ' conto a zero nascosto' : ' conti a zero nascosti') : '') +
           '</div>'
-        : '')
+        // 105.3c (Fable F-4) — senza la riga della verifica (Ricavi quando ci sono acconti) i conti a zero nascosti si dicono lo stesso.
+        : (zeriNascosti ? '<div class="cant-sub">' + zeriNascosti + (zeriNascosti === 1 ? ' conto a zero nascosto' : ' conti a zero nascosti') + '</div>' : ''))
   }
 
   var s = r.sezioni
@@ -28244,7 +28246,8 @@ function renderPerConto(p) {
         (s.perditeRicavi ? ' − perdite ' + fmtNumIt(s.perditeRicavi) : '') +
         (s.scontiRicavi ? ' − sconti di cassa ' + fmtNumIt(s.scontiRicavi) : ''), verRicavi, 'Totale acconti ricevuti',
         // 105.3b (R2) — la verità di oggi: il passaggio a ricavo con la fattura finale è il punto F, nel blocco 4.
-        '<div class="cant-sub">Conto ' + CONTO_ACCONTI_CLIENTI + ': soldi del cliente per un lavoro non ancora fatto. Non sono ricavo finché il lavoro non è finito.</div>')
+        // 105.3c (Fable F-3) — il blocco conta le fatture d'acconto emesse, pagate o no.
+        '<div class="cant-sub">Conto ' + CONTO_ACCONTI_CLIENTI + ': acconti fatturati per lavori non ancora fatti, incassati o no. Non sono ricavo finché il lavoro non è finito.</div>')
     : ''
   var ponte = frasePonteFatturatoRicavi(perContoDataset, p.da, p.a)
   var htmlCosti = tabella('Costi', 'costi', r.costi,
@@ -30741,7 +30744,7 @@ window.addEventListener('beforeunload', function (ev) {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '105.3b'
+var VERSIONE = '105.3c'
 
 function controllaVersionePagina() {
   try {
