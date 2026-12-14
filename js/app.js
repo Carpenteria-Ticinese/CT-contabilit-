@@ -2385,6 +2385,7 @@ function disegnaPropostaScontrino() {
 function usaContoScontrino(id) {
   if (!el('cls-conto')) return
   el('cls-conto').innerHTML = buildContoOptions('', id)
+  aggiornaAvvisoConto2200()   // 105.4
   aggiornaGruppoDaConto(true)
   recalcIvaDisplay()
   if (divisioneAttiva) showClsBanner('warn', 'Il documento è diviso: il conto si sceglie riga per riga, qui sotto.')
@@ -2799,13 +2800,26 @@ async function loadCantieri(force) {
     // con lo stesso nome, lo stato decide l'ordine della tendina.
     // 'cantieri' e' una tabella di Anagrafiche (commesse): qui si legge e
     // basta. Dalla 98 il programma non scrive piu' su questa tabella.
-    const { data, error } = await sb.from('cantieri')
-      .select('id, nome, luogo, stato, committente, codice_interno').limit(500)
+    // 105.4 — anche il numero della commessa e il cliente (cliente_id → il contatto): la ricerca del cliente nella
+    // fattura li usa. Se una delle due colonne mancasse, si rilegge senza quella e tutto va come prima.
+    var campiCant = 'id, nome, luogo, stato, committente, codice_interno'
+    var extraCant = ['numero_commessa', 'cliente_id']
+    var resCant = await sb.from('cantieri').select(campiCant + ', ' + extraCant.join(', ')).limit(500)
+    while (resCant.error && extraCant.length) {
+      var msgCant = String(resCant.error.message || '')
+      var toltaCant = extraCant.filter(function (cc) { return msgCant.indexOf(cc) !== -1 })[0]
+      if (!toltaCant) break
+      extraCant = extraCant.filter(function (cc) { return cc !== toltaCant })
+      resCant = await sb.from('cantieri').select(campiCant + (extraCant.length ? ', ' + extraCant.join(', ') : '')).limit(500)
+    }
+    const { data, error } = resCant
     if (error) throw error
     cantieriCache = (data || []).map(function (c) {
       return { id: c.id, nome: c.nome, luogo: c.luogo || null,
                stato: c.stato || null, committente: c.committente || null,
-               codice_interno: c.codice_interno || null }   // 104 — gli interni si trovano da qui, mai dal nome
+               codice_interno: c.codice_interno || null,   // 104 — gli interni si trovano da qui, mai dal nome
+               numero_commessa: c.numero_commessa || null,   // 105.4
+               cliente_id: c.cliente_id || null }               // 105.4 — il contatto della commessa (Anagrafiche)
     })
     segnaCacheOk('cantieri')
     return
@@ -2888,6 +2902,7 @@ function buildContoOptions(filter, selectedId, tenere) {
     var sel = (selectedId && c.id === selectedId) ? ' selected' : ''
     var mio = c.azienda_id != null ? ' — mio' : ''
     var vecchio = eContoNonPiuProposto(c) ? ' — non più proposto' : ''   // 105.3
+    if (eConto2200(c)) vecchio = ' — non per gli acconti (usa il 2030)'      // 105.4
     return '<option value="' + esc(c.id) + '"' + sel + '>' + esc(c.codice_conto + ' · ' + c.descrizione + mio + vecchio) + '</option>'
   }
   if (!contiCache || !contiCache.length) {
@@ -2981,6 +2996,7 @@ function filterConti() {
   if (!sel) return
   var current = sel.value
   sel.innerHTML = buildContoOptions(el('cls-conto-search') ? el('cls-conto-search').value : '', current)
+  aggiornaAvvisoConto2200()   // 105.4
 }
 
 function getSelectedAliquota() {
@@ -3133,6 +3149,7 @@ async function openSingleClassify(m, prefill, opzioni) {
   await ensureContiIva()
   await caricaCantieriClassifica(prefill ? prefill.cantiere_id : cantierePropostoSpesa(m))   // 104.4 — non si ferma più qui
   el('cls-conto').innerHTML = buildContoOptions('', prefill ? prefill.conto_id : null)
+  aggiornaAvvisoConto2200()   // 105.4 — anche un documento già classificato sul 2200 lo dice all'apertura
   preparaCampoGruppo()
   // FASE 20 — ordine delle fonti: una classificazione gia' fatta vince su
   // tutto (e' una decisione presa), poi il codice IVA scritto sul documento.
@@ -3221,6 +3238,7 @@ async function openBulkPanel() {
   await ensureContiIva()
   await loadCantieri()
   el('cls-conto').innerHTML = buildContoOptions('', null)
+  aggiornaAvvisoConto2200()   // 105.4
   preparaCampoGruppo()
   el('cls-iva').innerHTML = buildIvaOptions(null)
   el('cls-cantiere-comune').innerHTML = buildCantiereOptions(null, true)
@@ -3284,6 +3302,7 @@ async function createCustomConto() {
       contiCache.sort(function (a, b) { return String(a.codice_conto).localeCompare(String(b.codice_conto)) })
     }
     el('cls-conto').innerHTML = buildContoOptions('', nuovo ? nuovo.id : null)
+    aggiornaAvvisoConto2200()   // 105.4
     // Conto creato al volo: anche qui il gruppo si riallinea al nuovo conto.
     aggiornaGruppoDaConto(true)
     if (el('cls-conto-search')) el('cls-conto-search').value = ''
@@ -3301,7 +3320,7 @@ async function createCustomConto() {
 
 // ── Suggerimento ultimo-usato (solo proposta) ────────────────────────────────
 async function suggestClassificazione(mov) {
-  // 105.3 — una fattura d'acconto (collegata a una rata «Acconto» o «Acconto intermedio»): conto 2200.
+  // 105.3 — una fattura d'acconto (collegata a una rata «Acconto» o «Acconto intermedio»): conto 2030 (105.4).
   var acc = await consiglioAcconto(mov)
   if (acc) return acc
   // 89·6 — la fattura letta dall'AI porta il SUO conto proposto: viene prima
@@ -3317,7 +3336,7 @@ async function suggestClassificazione(mov) {
   return (tipo && !eContoNonPiuProposto(contoPianoDaId(tipo.conto_id))) ? tipo : null
 }
 
-// 105.3 (RISPOSTE_DIRETTORE_14-12_0450 p.3) — la fattura nata da una rata d'acconto propone il 2200 «Acconti
+// 105.3 (RISPOSTE_DIRETTORE_14-12_0450 p.3) — la fattura nata da una rata d'acconto propone il 2030 (105.4) «Acconti
 // ricevuti da clienti». La rata si legge come in giorniDiFatturaDb. Il saldo NON propone niente qui (il passaggio
 // degli acconti a ricavo con la fattura finale è nel blocco 4). Una lettura che non riesce: nessun consiglio.
 async function consiglioAcconto(mov) {
@@ -3331,7 +3350,7 @@ async function consiglioAcconto(mov) {
     if (rR.error || !(rR.data || []).length) return null
     var rata = rR.data[0]
     // 105.3b (R4) — una rata vecchia senza tipo (prima della 90): l'ordine non basta (la terza può essere il saldo).
-    // Si propone il 2200 solo se il suo nome contiene «Acconto»; altrimenti nessun consiglio.
+    // Si propone il 2030 solo se il suo nome contiene «Acconto»; altrimenti nessun consiglio.
     if (!TIPI_RATA[rata.tipo] && !/acconto/i.test(String(rata.descrizione || ''))) return null
     var tipo = tipoDiRata(rata)
     if (tipo !== 'acconto' && tipo !== 'intermedia') return null
@@ -3409,7 +3428,7 @@ function mostraNessunConsiglio(m) {
 function applySuggestion(s) {
   if (!s) return
   // Il suggerimento cambia il conto dopo l'apertura: il gruppo deve seguirlo.
-  if (s.conto_id) { el('cls-conto').innerHTML = buildContoOptions('', s.conto_id); aggiornaGruppoDaConto(true) }
+  if (s.conto_id) { el('cls-conto').innerHTML = buildContoOptions('', s.conto_id); aggiornaAvvisoConto2200(); aggiornaGruppoDaConto(true) }
   if (s.codice_iva_id) el('cls-iva').innerHTML = buildIvaOptions(s.codice_iva_id)
   setIvaInclusa(typeof s.iva_inclusa === 'boolean' ? s.iva_inclusa : true)
 
@@ -3549,6 +3568,7 @@ function disegnaDivisione() {
             '<label class="form-label" for="divconto' + i + '">Conto</label>' +
             '<select class="form-input" id="divconto' + i + '" onchange="aggiornaRigaDivisione(' + i + ')">' +
               contoOpts + '</select>' +
+            '<div id="divconto-avv' + i + '">' + avvisoConto2200Html(r.conto_id) + '</div>' +   // 105.4
           '</div>' +
           '<div class="form-group" style="flex:1">' +
             '<label class="form-label" for="diviva' + i + '">Codice IVA</label>' +
@@ -3596,6 +3616,7 @@ function aggiornaRigaDivisione(i) {
   if (el('divimp' + i))  r.importo = el('divimp' + i).value
   if (el('divcant' + i)) r.cantiere_id = el('divcant' + i).value
   if (el('divconto' + i)) r.conto_id = el('divconto' + i).value
+  if (el('divconto-avv' + i)) el('divconto-avv' + i).innerHTML = avvisoConto2200Html(r.conto_id)   // 105.4
   if (el('diviva' + i))  r.codice_iva_id = el('diviva' + i).value
   if (el('divnote' + i)) r.note = el('divnote' + i).value
   aggiornaQuadratura()
@@ -5419,6 +5440,33 @@ function elencoScontiHtml(sconti) {
   }).join('') + '</div>'
 }
 
+// 105.4 (Direttore 14.12, A2 del Fable) — quanta parte del «Saldo del periodo» sono acconti ricevuti (conto 2030,
+// passivo: lavoro ancora da fare). Stessa regola del blocco Acconti di calcolaPerConto: il totale della fattura
+// ripartito sulle sue righe, le note di credito in meno. Solo nella pagina: il file della commercialista NON cambia
+// (decisione del 14.12). `codici`: i numeri dei conti che ci sono davvero (prima dell'SQL anche il 2200 di Skinner).
+function accontiNelSaldo(ds, d) {
+  var tot = 0, codici = {}
+  function doc(f, segno) {
+    var righe = righeRicaviDi(ds, f).righe
+    var q = ripartisci(safeNum(f.totale) || 0, righe)
+    for (var i = 0; i < righe.length; i++) {
+      var c = righe[i]
+      if (!c || !eContoAccontiClienti(c.conto_id)) continue
+      tot += segno * q[i]
+      codici[String(contoPianoDaId(c.conto_id).codice_conto)] = true
+    }
+  }
+  ;(d.vendite || []).forEach(function (f) { doc(f, 1) })
+  ;(d.note || []).forEach(function (f) { doc(f, -1) })
+  return { tot: round2(tot), codici: Object.keys(codici).sort() }
+}
+function rigaAccontiSaldoHtml(x) {
+  if (!x || Math.abs(x.tot) < 0.005) return ''   // niente acconti nel periodo: nessuna riga (uno «0.00» sarebbe rumore)
+  var codici = x.codici.length ? x.codici.join(' e ') : CONTO_ACCONTI_CLIENTI
+  return '<div class="exp-riga exp-dicui-acconti"><span>di cui acconti ricevuti (' + esc(codici) + ', passivo):</span>' +
+    '<span>' + fmtNum2(x.tot) + ' CHF</span></div>'
+}
+
 async function updateExportPreview() {
   var prev = el('exp-preview')
   if (!prev) return
@@ -5455,6 +5503,7 @@ async function updateExportPreview() {
       ((d.sconti || []).length ? riga(true, '✂️ Sconti di cassa concessi', d.sconti.length, -t.sconti) + elencoScontiHtml(d.sconti) : '') +
       '<div class="exp-riga" style="border-top:1px solid var(--border);margin-top:6px;padding-top:8px">' +
         '<span><strong>Saldo del periodo</strong></span><span class="exp-amount">' + fmtNum2(t.saldo) + ' CHF</span></div>' +
+      rigaAccontiSaldoHtml(accontiNelSaldo(ds, d)) +   // 105.4 (A2) — solo a schermo, il file non cambia
       // 104.6 — CPV-04: la regia classificata si vede, ma non conta nel saldo (è già nelle fatture di vendita).
       ((d.regia || []).length ? '<div class="exp-riga exp-vuoto"><span>🧾 Regia classificata: ' + docsDistinti(d.regia) +
         ' — già nelle fatture di vendita, non conta nel saldo</span><span>' + fmtNum2(totaleRegia(d.regia)) + ' CHF</span></div>' : '') +
@@ -8064,6 +8113,15 @@ function messaggioStralcio(e) {
   return (e && e.message) ? e.message : String(e)
 }
 
+// 105.4 — aprendo una fattura di vendita (nuova o da correggere) contatti e commesse si rileggono: un contatto
+// appena creato in Anagrafiche si trova subito, senza Ctrl+F5. Se la lettura non riesce, la cache scaduta fa
+// riprovare la ricerca; la fattura si apre lo stesso.
+async function rileggiElenchiFattura() {
+  scadeCache('contatti'); scadeCache('cantieri')
+  try { await loadCantieri(true) } catch (e) { /* non bloccante */ }
+  try { await loadContatti(true) } catch (e) { /* non bloccante */ }
+}
+
 async function newFattura(tipo) {
   arrotondamentoVecchio = false   // 104.5 giro 4 — un documento nuovo: ROUND di Excel
   modoArrotondaDoc = null         // C1 — nessun documento salvato aperto
@@ -8093,7 +8151,7 @@ async function newFattura(tipo) {
   impostaCambioModulo('v', null)   // 104.8
   el('f-fat-note').value = ''
   // FASE 27 — cantiere: documento nuovo, campo pulito.
-  try { await loadCantieri() } catch (e) { /* non bloccante */ }
+  await rileggiElenchiFattura()   // 105.4 — prima loadCantieri() dalla cache
   impostaCantierePicker('v', null)
   // FASE 58 — una fattura nuova non viene da nessuna rata d'acconto.
   editorAccontoId = null
@@ -8209,7 +8267,7 @@ async function editFattura(id, correzione) {
     impostaCambioModulo('v', f.cambio_chf)   // 104.8 — select('*'): c'è se c'è la colonna
     el('f-fat-note').value = f.note || ''
     // FASE 27 — cantiere della fattura, e avviso se e' gia' divisa.
-    try { await loadCantieri() } catch (e) { /* non bloccante */ }
+    await rileggiElenchiFattura()   // 105.4 — prima loadCantieri() dalla cache
     // 62d — i contratti servono all'avviso sul coefficiente. Non bloccante:
     // senza, l'avviso non compare e la fattura si scrive lo stesso.
     try { await loadContrattiCantiere() } catch (_) { /* nessun avviso, nessun danno */ }
@@ -18143,6 +18201,19 @@ async function salvaConto() {
   // della rubrica quando SQL_FASE29 non era stato lanciato.
   if (contiHaIvaPredefinita) campi.iva_predefinita_id = getVal('nc-iva') || null
 
+  // 105.4 (A1) — il conto degli acconti non cambia numero mentre ha righe classificate. L'avviso va sopra «Salva».
+  if (contoInModifica) {
+    var primaConto = (contiCache || []).filter(function (x) { return x.id === contoInModifica })[0]
+    if (primaConto && eContoAccontiCodice(primaConto.codice_conto) && numero !== String(primaConto.codice_conto)) {
+      var usiAcc
+      try { usiAcc = await usiDelConto(contoInModifica) } catch (eU) {
+        html('nc-avvisi', avvisoContoAccontiHtml('Conto NON salvato: ' + (eU.message || eU) + '.', null))
+        return
+      }
+      if (usiAcc > 0) { html('nc-avvisi', avvisoContoAccontiHtml('Il numero non si cambia', usiAcc)); return }
+    }
+  }
+
   try {
     if (contoInModifica) {
       const { error } = await sb.from('tm_conta_piano_conti')
@@ -18178,6 +18249,11 @@ async function disattivaConto(id) {
     usi = await usiDelConto(id)
   } catch (e) {
     showCodiciBanner('err', 'Non disattivato: ' + (e.message || e) + ' — senza quel numero non so cosa ti sto facendo perdere.')
+    return
+  }
+  // 105.4 (A1) — il conto degli acconti con righe classificate non si spegne: l'avviso accanto al tasto.
+  if (eContoAccontiCodice(c.codice_conto) && usi > 0) {
+    html('gest-avviso-' + id, avvisoContoAccontiHtml('Non si disattiva', usi))
     return
   }
   var testo = usi > 0
@@ -18375,7 +18451,8 @@ function renderGestioneCodici() {
           '<span class="gest-azioni">' +
             '<button type="button" class="icon-btn" onclick="apriModificaConto(\'' + esc(c.id) + '\')">✏️ Modifica</button>' +
             '<button type="button" class="icon-btn danger" onclick="disattivaConto(\'' + esc(c.id) + '\')">🚫 Disattiva</button>' +
-          '</span></div>'
+          '</span></div>' +
+          '<div class="gest-avviso" id="gest-avviso-' + esc(c.id) + '"></div>'   // 105.4 (A1) — l'avviso del conto acconti, sotto i suoi tasti
       }).join('')
     : '<div class="dim">Nessun conto tuo: ci sono solo quelli del pacchetto svizzero.</div>'
 
@@ -18498,12 +18575,19 @@ function mappaRicaviHtml() {
   }).join('')
 }
 
-// ══ 105.3 — GLI ACCONTI: IL 2200 NON È RICAVO, IL 3300 NON SI PROPONE PIÙ ════════════════════════════════════
+// ══ 105.3 / 105.4 — GLI ACCONTI: IL 2030 NON È RICAVO, IL 3300 NON SI PROPONE PIÙ ═════════════════════════════
 // Decisione del Direttore (RISPOSTE_DIRETTORE_14-12_0450, regola di Umberto del 2.12): l'acconto per un lavoro non
-// ancora fatto è un anticipo del cliente, conto 2200 «Acconti ricevuti da clienti» (passivo), mai ricavo subito.
+// ancora fatto è un anticipo del cliente, mai ricavo subito. 105.4 (Direttore 14.12, piano svizzero PMI/KMU): il conto
+// è il 2030 «Acconti ricevuti da clienti» (passivo), creato dall'SQL ACCONTI_14-12_v3. Il 2200 nel piano KMU è l'IVA
+// dovuta: non si propone più per gli acconti e, se lo si sceglie, un avviso giallo lo dice vicino alla tendina. Non si
+// cancella e non si rinomina. Una fattura che ci fosse ancora sopra resta FUORI dai ricavi, come prima (non diventa
+// ricavo per un cambio di numero): CONTI_ACCONTI_TUTTI.
 // Il 3300 «Acconto per lavori» non si propone più per i documenti nuovi: NON si cancella e NON si cambia nel
 // database (lo usano già 8 documenti, che si vedono e si leggono come prima). Qui si cambia solo come si MOSTRA.
-var CONTO_ACCONTI_CLIENTI = '2200'
+var CONTO_ACCONTI_CLIENTI = '2030'
+var CONTI_ACCONTI_TUTTI = ['2030', '2200']   // 105.4 — fuori dai ricavi e dal fatturato dei cantieri
+var CONTO_IVA_DOVUTA_KMU = '2200'            // 105.4 — non per gli acconti: avviso se scelto
+var AVVISO_CONTO_2200 = 'Per gli acconti usa il 2030. Il 2200 nel piano svizzero è l\'IVA dovuta.'
 var CONTI_NON_PIU_PROPOSTI = ['3300']
 function contoPianoDaId(contoId) {
   if (!contoId) return null
@@ -18511,7 +18595,32 @@ function contoPianoDaId(contoId) {
 }
 function eContoAccontiClienti(contoId) {
   var c = contoPianoDaId(contoId)
-  return !!(c && String(c.codice_conto) === CONTO_ACCONTI_CLIENTI)
+  return !!(c && eContoAccontiCodice(c.codice_conto))   // 105.4 — 2030 (e il 2200 di prima)
+}
+// 105.4 (Direttore 14.12, A1 del Fable) — gli acconti si riconoscono dal NUMERO dei conti ATTIVI (ensureContiIva legge
+// solo quelli). Un 2030 spento o con un altro numero rimetterebbe gli acconti nei ricavi e nel fatturato dei cantieri,
+// senza dirlo. Per questo in «Codici dei conti» il 2030 (e il 2200, se ha righe) non si disattiva e non cambia numero
+// mentre lo usano righe classificate: avviso giallo accanto al tasto, niente scritto nel database.
+var AVVISO_CONTO_ACCONTI_SPENTO = 'È il conto degli acconti: se lo spegni, gli acconti tornano nei ricavi.'
+function eContoAccontiCodice(codice) { return CONTI_ACCONTI_TUTTI.indexOf(String(codice)) !== -1 }
+// `cosa`: «Non si disattiva» / «Il numero non si cambia» (con `usi`), oppure una frase intera (usi null).
+function avvisoContoAccontiHtml(cosa, usi) {
+  var coda = usi == null ? cosa
+    : cosa + ' finché lo ' + (usi === 1 ? 'usa 1 riga classificata' : 'usano ' + usi + ' righe classificate') +
+      '. Prima classificale su un altro conto.'
+  return '<div class="nota-cruscotto avviso avviso-conto-acconti" role="alert" style="margin:8px 0 0"><span aria-hidden="true">⚠️</span>' +
+    '<span><strong>' + esc(AVVISO_CONTO_ACCONTI_SPENTO) + '</strong><br>' + esc(coda) + '</span></div>'
+}
+// 105.4 — il 2200 scelto per una riga: l'avviso giallo, vicino alla tendina del conto.
+function eConto2200(c) { return !!(c && String(c.codice_conto) === CONTO_IVA_DOVUTA_KMU) }
+function avvisoConto2200Html(contoId) {
+  if (!eConto2200(contoPianoDaId(contoId))) return ''
+  return '<div class="nota-cruscotto avviso avviso-2200" role="alert" style="margin:8px 0 0"><span aria-hidden="true">⚠️</span>' +
+    '<span>' + esc(AVVISO_CONTO_2200) + '</span></div>'
+}
+function aggiornaAvvisoConto2200() {
+  var sel = el('cls-conto')
+  html('cls-conto-avviso', avvisoConto2200Html(sel ? sel.value : null))
 }
 function eContoNonPiuProposto(c) {
   return !!(c && CONTI_NON_PIU_PROPOSTI.indexOf(String(c.codice_conto)) !== -1)
@@ -18561,11 +18670,16 @@ function calcolaRicaviPerGruppo(ds, da, a) {
   var d = docsPeriodo(ds, da, a)
   var t = totaliSezioni(d)
   var per = {}
-  // 105.3 — «di cui acconti per lavori non ancora fatti» (conto 2200) e «di cui sul vecchio 3300», per gruppo.
+  // 105.3 — «di cui acconti per lavori non ancora fatti» (conto 2030, 105.4) e «di cui sul vecchio 3300», per gruppo.
   function acc(codice, importo, docKey, contoId) {
-    var k = codice || '__nessuno__'
-    if (!per[k]) per[k] = { codice: codice || null, importo: 0, acconti: 0, vecchio: 0, docs: {} }
+    // 105.4 (Direttore 14.12, A4) — un acconto (2030) senza gruppo non è «un lavoro che manca»: il 2030 è senza gruppo
+    // apposta. Va nella sua riga «Acconti senza gruppo», non in «Non assegnato». Con un gruppo (scelto a mano sulla
+    // fattura o dato al conto) resta in quel gruppo, con il suo «di cui acconti».
+    var soloAcconti = !codice && eContoAccontiClienti(contoId)
+    var k = soloAcconti ? '__acconti__' : (codice || '__nessuno__')
+    if (!per[k]) per[k] = { codice: codice || null, soloAcconti: soloAcconti, importo: 0, acconti: 0, vecchio: 0, docs: {}, contiAcconti: {} }
     per[k].importo += importo
+    if (soloAcconti) per[k].contiAcconti[String(contoPianoDaId(contoId).codice_conto)] = true
     if (eContoAccontiClienti(contoId)) per[k].acconti += importo
     else if (eContoNonPiuProposto(contoPianoDaId(contoId))) per[k].vecchio += importo
     per[k].docs[docKey] = true
@@ -18583,13 +18697,13 @@ function calcolaRicaviPerGruppo(ds, da, a) {
 
   var lista = Object.keys(per).map(function (k) {
     var g = per[k]
-    return { codice: g.codice, importo: round2(g.importo), acconti: round2(g.acconti), vecchio: round2(g.vecchio),
-             nDocs: Object.keys(g.docs).length }
+    return { codice: g.codice, soloAcconti: g.soloAcconti, importo: round2(g.importo), acconti: round2(g.acconti), vecchio: round2(g.vecchio),
+             nDocs: Object.keys(g.docs).length, contiAcconti: Object.keys(g.contiAcconti).sort() }
   })
-  // «Non assegnato» sempre in fondo: non è un gruppo, è un lavoro che manca.
+  // «Non assegnato» sempre in fondo: non è un gruppo, è un lavoro che manca. Subito prima, gli acconti senza gruppo (105.4).
+  function posto(g) { return g.codice ? 0 : (g.soloAcconti ? 1 : 2) }
   lista.sort(function (x, y) {
-    if (!x.codice && y.codice) return 1
-    if (x.codice && !y.codice) return -1
+    if (posto(x) !== posto(y)) return posto(x) - posto(y)
     return y.importo - x.importo
   })
   var totale = round2(lista.reduce(function (s, g) { return s + g.importo }, 0))
@@ -18629,19 +18743,23 @@ function renderRicaviPerGruppo(p) {
   }
   var righe = r.gruppi.map(function (g) {
     var perc = totale ? (g.importo / totale * 100) : 0
-    var nonAss = !g.codice
-    var etichetta = nonAss ? 'Non assegnato' : nomeGruppo(g.codice)
+    var soloAcc = !g.codice && g.soloAcconti   // 105.4 (A4) — gli acconti senza gruppo: riga loro, non «Non assegnato»
+    var nonAss = !g.codice && !soloAcc
+    var etichetta = soloAcc
+      ? 'Acconti senza gruppo (conto ' + ((g.contiAcconti || []).length ? g.contiAcconti.join(' e ') : CONTO_ACCONTI_CLIENTI) + ')'
+      : (nonAss ? 'Non assegnato' : nomeGruppo(g.codice))
     var larghezza = Math.max(0, Math.min(100, perc))
-    return '<div class="gruppo-riga' + (nonAss ? ' non-assegnato' : '') + '">' +
+    return '<div class="gruppo-riga' + (nonAss ? ' non-assegnato' : '') + (soloAcc ? ' gruppo-acconti' : '') + '">' +
       '<span class="gruppo-riga-testa">' +
-        (nonAss ? '' : '<span class="gruppo-cod">' + esc(g.codice) + '</span>') +
+        (g.codice ? '<span class="gruppo-cod">' + esc(g.codice) + '</span>' : '') +
         '<span class="gruppo-nome">' + esc(etichetta) + '</span>' +
         '<span class="gruppo-importo">' + esc(fmtNumIt(g.importo)) + ' CHF</span>' +
         '<span class="gruppo-perc">' + esc(fmtNumIt(perc)) + ' %</span>' +
       '</span>' +
       '<span class="gruppo-barra-sfondo"><span class="gruppo-barra" style="width:' + larghezza.toFixed(1) + '%"></span></span>' +
       '<span class="dim" style="font-size:12px">' + g.nDocs + (g.nDocs === 1 ? ' documento' : ' documenti') + '</span>' +
-      (Math.abs(g.acconti) >= 0.005 ? diCuiAcconti(g.acconti) : '') +   // 105.3b — «0.00» sotto ogni gruppo era rumore; nel totale resta sempre
+      (soloAcc ? '<span class="gruppo-dicui">acconti per lavori non ancora fatti: non sono ricavo finché il lavoro non è finito</span>'
+        : (Math.abs(g.acconti) >= 0.005 ? diCuiAcconti(g.acconti) : '')) +   // 105.3b — «0.00» sotto ogni gruppo era rumore; nel totale resta sempre
     '</div>'
   }).join('')
   var ver = r.verifica.ok
@@ -19116,6 +19234,70 @@ function chiudiSuggerimenti(prefix) {
   rubricaSuggest = { prefix: null, list: [], hi: -1, sfoglia: false }
 }
 
+// 105.4 (Umberto, 14.12: «lo cerco in Contabilità e lo devo trovare») — la ricerca del contatto guarda DENTRO le
+// parole di: nome con cui compare, ragione sociale, nome, cognome, località, paese, e-mail, e delle commesse del
+// contatto (numero, codice, nome, luogo). «skin» trova «Lorena Skinner-Canetti e Sven Skinner». Accenti e maiuscole
+// non contano. Una commessa è del contatto quando il suo cliente_id è il contatto. Solo se cliente_id è vuoto vale
+// il committente scritto con lo stesso nome (stesse parole, in qualsiasi ordine).
+function testoCercabile(s) {
+  var t = String(s == null ? '' : s).toLowerCase()
+  if (t.normalize) t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  return t
+}
+function chiaveNomeCommittente(s) {
+  return normalizzaNomeCliente(testoCercabile(s)).split(' ').filter(Boolean).sort().join(' ')
+}
+function indiceCommesseCommittente(cantieri) {
+  var idx = { perCliente: {}, perNome: {} }
+  ;(cantieri || []).forEach(function (k) {
+    if (!k) return
+    if (k.cliente_id) { (idx.perCliente[k.cliente_id] = idx.perCliente[k.cliente_id] || []).push(k); return }   // il collegamento vero
+    var ch = chiaveNomeCommittente(k.committente)   // solo senza cliente_id
+    if (ch) (idx.perNome[ch] = idx.perNome[ch] || []).push(k)
+  })
+  return idx
+}
+function commesseDelContatto(x, idx) {
+  var visti = {}, out = []
+  var metti = function (k) { if (!visti[k.id]) { visti[k.id] = true; out.push(k) } }
+  ;(idx.perCliente[x.id] || []).forEach(metti)
+  ;[contattoNome(x), x.ragione_sociale, [x.cognome, x.nome].filter(Boolean).join(' ')].forEach(function (n) {
+    var ch = chiaveNomeCommittente(n)
+    if (ch) (idx.perNome[ch] || []).forEach(metti)
+  })
+  return out
+}
+function testoRicercaContatto(x) {
+  return testoCercabile([contattoNome(x), x.ragione_sociale, x.nome, x.cognome, x.citta, x.paese, x.email].filter(Boolean).join(' '))
+}
+function testoRicercaCommessa(k) {
+  return testoCercabile([k.numero_commessa, k.codice_interno, k.nome, k.luogo].filter(Boolean).join(' '))
+}
+function etichettaCommessa(k) { return 'commessa ' + [k.numero_commessa, k.nome].filter(Boolean).join(' ') }
+// Pura. I contatti che rispondono alla ricerca; chi è stato trovato grazie a una commessa ha la nota «commessa 26-001 …».
+function cercaContatti(contatti, cantieri, q, soloCategoria) {
+  var termini = testoCercabile(q).split(/\s+/).filter(Boolean)
+  var idx = indiceCommesseCommittente(cantieri)
+  var note = {}
+  var trovati = (contatti || []).filter(function (x) {
+    if (x.attivo === false) return false
+    if (soloCategoria && !contattoInCategoria(x, soloCategoria)) return false   // FASE 29
+    var base = testoRicercaContatto(x)
+    if (termini.every(function (t) { return base.indexOf(t) !== -1 })) return true
+    var comm = commesseDelContatto(x, idx)
+    if (!comm.length) return false
+    var tutto = base + ' ' + comm.map(testoRicercaCommessa).join(' ')
+    if (!termini.every(function (t) { return tutto.indexOf(t) !== -1 })) return false
+    var giusta = comm.filter(function (k) {
+      var h = testoRicercaCommessa(k)
+      return termini.some(function (t) { return h.indexOf(t) !== -1 })
+    })[0] || comm[0]
+    note[x.id] = etichettaCommessa(giusta)
+    return true
+  })
+  return { trovati: trovati, note: note }
+}
+
 async function rubricaSuggerisci(prefix) {
   var c = rubricaCampi(prefix)
   var q = getVal(c.testo).toLowerCase()
@@ -19132,16 +19314,10 @@ async function rubricaSuggerisci(prefix) {
   if (q.length < 2) { chiudiSuggerimenti(prefix); return }
 
   try { await loadContatti() } catch (e) { /* la ricerca è un aiuto, non un requisito */ }
+  try { await loadCantieri() } catch (e) { /* 105.4 — le commesse aiutano a trovare, non servono */ }
 
-  var termini = q.split(/\s+/)
-  var trovati = (contattiCache || []).filter(function (x) {
-    if (x.attivo === false) return false
-    if (c.soloCategoria && !contattoInCategoria(x, c.soloCategoria)) return false   // FASE 29
-    var hay = (contattoNome(x) + ' ' + (x.citta || '') + ' ' + (x.email || '')).toLowerCase()
-    return termini.every(function (t) { return hay.indexOf(t) !== -1 })
-  }).slice(0, 8)
-
-  mostraSuggerimenti(prefix, trovati)
+  var r = cercaContatti(contattiCache, cantieriCache, q, c.soloCategoria)   // 105.4 — dentro le parole, anche le commesse
+  mostraSuggerimenti(prefix, r.trovati.slice(0, 8), false, r.note)
 }
 
 // FASE 18 — «📇 Scegli dalla rubrica»: lo stesso menu, ma con TUTTI i contatti
@@ -19168,7 +19344,7 @@ async function rubricaSfoglia(prefix) {
 
 // Disegna il menu a tendina. Unico punto in cui si costruiscono le voci:
 // ricerca e sfoglia devono comportarsi allo stesso modo alla scelta.
-function mostraSuggerimenti(prefix, trovati, sfoglia) {
+function mostraSuggerimenti(prefix, trovati, sfoglia, note) {   // 105.4 — note: id → «commessa 26-001 …»
   var c = rubricaCampi(prefix)
   var out = ''
 
@@ -19180,7 +19356,7 @@ function mostraSuggerimenti(prefix, trovati, sfoglia) {
     return '<button type="button" class="suggest-item" role="option"' +
            ' onclick="scegliContatto(\'' + prefix + '\', \'' + x.id + '\')">' +
            esc(contattoNome(x)) +
-           '<span class="s-sub">' + esc(contattoSub(x) || x.categoria) + '</span>' +
+           '<span class="s-sub">' + esc((note && note[x.id] ? note[x.id] + ' · ' : '') + (contattoSub(x) || x.categoria)) + '</span>' +
            '</button>'
   }).join('')
 
@@ -19554,6 +19730,41 @@ function periodoCruscotto() { return { da: getVal('cru-da'), a: getVal('cru-a') 
 
 // ── Dati ─────────────────────────────────────────────────────────────────────
 
+// 105.4 — «Manca il cambio» della Situazione e dei cantieri: una spesa della ditta con il fornitore scritto
+// («Rivauto») usciva con «—». Il nome viene dalla vista, che mette il contatto collegato prima del fornitore
+// scritto: un nome vuoto lì copre il fornitore. Qui, SOLO per le righe senza nome, si legge il fornitore scritto
+// nel documento (spese della ditta: ente_fornitore; fatture d'acquisto: fornitore). È un aiuto: se la lettura non
+// riesce resta come prima. Le righe con il nome non cambiano, e il file del commercialista non passa da qui.
+var nomiControparteMancanti = {}
+var COLONNA_NOME_SCRITTO = { tm_conta_movimenti_propri: 'ente_fornitore', tm_conta_fatture_acquisto: 'fornitore' }
+async function completaNomiFlussi(righe) {
+  var perTab = {}
+  ;(righe || []).forEach(function (r) {
+    if (String(r.controparte_nome || '').trim() || !r.id_origine || !COLONNA_NOME_SCRITTO[r.tabella_origine]) return
+    ;(perTab[r.tabella_origine] = perTab[r.tabella_origine] || []).push(r.id_origine)
+  })
+  var nuovi = {}, letture = []
+  Object.keys(perTab).forEach(function (tab) {
+    var col = COLONNA_NOME_SCRITTO[tab], ids = perTab[tab]
+    ids.forEach(function (_, j) {
+      if (j % 200) return   // a gruppi di 200 id
+      letture.push(Promise.resolve().then(function () {
+        return sb.from(tab).select('id, ' + col).eq('azienda_id', currentAziendaId).in('id', ids.slice(j, j + 200))
+      }).then(function (res) {
+        if (res.error) throw res.error
+        ;(res.data || []).forEach(function (x) { var n = String(x[col] || '').trim(); if (n) nuovi[tab + ':' + x.id] = n })
+      }).catch(function (e) { console.warn('Nomi dei fornitori non letti:', (e && e.message) || e) }))
+    })
+  })
+  await Promise.all(letture)
+  nomiControparteMancanti = nuovi
+}
+function nomeControparteFlusso(r) {
+  if (!r) return ''
+  if (String(r.controparte_nome || '').trim()) return r.controparte_nome
+  return nomiControparteMancanti[r.tabella_origine + ':' + r.id_origine] || r.controparte_nome
+}
+
 async function loadFlussi(force) {
   if (cacheOk('flussi') && !force) return flussiCache || []
   // Senza sessione non si legge niente, ma non e' una lettura riuscita:
@@ -19579,6 +19790,7 @@ async function loadFlussi(force) {
   }
   if (resF.error) throw resF.error
   flussiCache = resF.data || []
+  await completaNomiFlussi(flussiCache)   // 105.4 — «Manca il cambio»: il fornitore scritto, al posto di «—»
   segnaCacheOk('flussi')
   return flussiCache
 }
@@ -19646,7 +19858,7 @@ function calcolaTotaliCruscotto(righe, da, a) {
     if (r.stato_pagamento !== 'pagato' && Math.abs(res) > 0.005) {
       // 104.7 — in franchi con il cambio della riga; senza cambio fuori dal totale, e detto.
       var fx = fattoreChfFlusso(r)
-      if (fx == null) { segnaFuoriCambio(t.fuori, r.tabella_origine + ':' + r.id_origine, valutaRigaScadenza(r), imp, r.controparte_nome, r.data_documento); continue }
+      if (fx == null) { segnaFuoriCambio(t.fuori, r.tabella_origine + ':' + r.id_origine, valutaRigaScadenza(r), imp, nomeControparteFlusso(r), r.data_documento); continue }
       res = res * fx
       if (r.verso === 'uscita')  { t.daPagare.importo += res;    t.daPagare.righe.push(r) }
       else                       { t.daIncassare.importo += res; t.daIncassare.righe.push(r) }
@@ -19681,7 +19893,7 @@ function sommaPagamentiPeriodo(t, pagamenti, righe, da, a) {
     var imp = safeNum(pg.importo) || 0
     // 104.7 — il pagamento è nella valuta del documento: in franchi con il cambio della riga, o fuori e detto.
     var fx = fattoreChfFlusso(doc[k])
-    if (fx == null) { segnaFuoriCambio(t.fuori, k, valutaRigaScadenza(doc[k]), safeNum(doc[k].importo_totale) || 0, doc[k].controparte_nome, doc[k].data_documento); return }
+    if (fx == null) { segnaFuoriCambio(t.fuori, k, valutaRigaScadenza(doc[k]), safeNum(doc[k].importo_totale) || 0, nomeControparteFlusso(doc[k]), doc[k].data_documento); return }
     imp = imp * fx
     // 70·R — nelle due direzioni:
     //   nota EMESSA (verso entrata)   → rimborso al cliente:     meno incassato
@@ -19993,7 +20205,7 @@ function calcolaDifferenzaIva(righe, da, a, fuori) {
     var fx = fattoreChfFlusso(x)
     if (fx == null) {
       r.fuoriCambio = (r.fuoriCambio || 0) + 1
-      if (fuori) segnaFuoriCambio(fuori, x.tabella_origine + ':' + x.id_origine, valutaRigaScadenza(x), tot, x.controparte_nome, x.data_documento)
+      if (fuori) segnaFuoriCambio(fuori, x.tabella_origine + ':' + x.id_origine, valutaRigaScadenza(x), tot, nomeControparteFlusso(x), x.data_documento)
       continue
     }
     tot = tot * fx
@@ -23064,9 +23276,34 @@ function rigaFlussoFattura(fatturaId) {
   })[0] || null
 }
 
+// 105.4 (controllo del 14.12, errore di soldi) — la parte di un documento d'entrata che è un ACCONTO (conti 2030 e
+// 2200, eContoAccontiClienti) nelle quote di questo cantiere (cantiereId === null: il fuori cantiere). Da 0 a 1. Un
+// acconto per un lavoro non ancora finito non è fatturato: resta fuori dal fatturato e dal margine e si vede a parte.
+// Le quote senza importi (righe vecchie): la parte delle righe. Un documento non classificato: 0 (non si sa).
+function frazioneAccontiFlusso(r, cantiereId) {
+  var mie = quoteCantieriDelFlusso(r).filter(function (q) {
+    return cantiereId === null ? !q.cantiere_id : q.cantiere_id === cantiereId
+  })
+  var tot = 0, acc = 0, nAcc = 0
+  mie.forEach(function (q) {
+    tot += safeNum(q.quota) || 0
+    if (eContoAccontiClienti(q.conto_id)) { acc += safeNum(q.quota) || 0; nAcc++ }
+  })
+  if (!nAcc) return 0
+  if (Math.abs(tot) > 0.005) return Math.max(0, Math.min(1, acc / tot))
+  return nAcc / mie.length
+}
+// 105.4 — un documento d'entrata diviso fra fatturato e acconti (o tutto in uno dei due).
+function aggiungiEntrataCantiere(k, r, imp, fAcc) {
+  var impAcc = imp * fAcc
+  if (fAcc < 1 || !imp) { k.fatturato.importo += imp - impAcc; k.fatturato.righe.push(r) }
+  if (fAcc > 0)         { k.acconti.importo += impAcc;         k.acconti.righe.push(r) }
+}
+
 function contiFuoriCantiere() {
   var f = {
     fatturato: { importo: 0, righe: [] },
+    acconti:   { importo: 0, righe: [] },   // 105.4 — acconti per lavori non ancora finiti: non sono fatturato
     fornitori: { importo: 0, righe: [] },
     perdite:   { importo: 0, righe: [] },   // 84
     sconti:    { importo: 0, righe: [] },   // 91 — sconti di cassa concessi
@@ -23078,11 +23315,10 @@ function contiFuoriCantiere() {
     var q = quotaFuoriCantiere(r)
     if (!q) return
     var fx = fattoreChfFlusso(r)   // 104.7 — in franchi con il cambio della riga
-    if (fx == null) { segnaFuoriCambio(f.fuori, r.tabella_origine + ':' + r.id_origine, valutaRigaScadenza(r), r.importo_totale, r.controparte_nome, r.data_documento); return }
+    if (fx == null) { segnaFuoriCambio(f.fuori, r.tabella_origine + ':' + r.id_origine, valutaRigaScadenza(r), r.importo_totale, nomeControparteFlusso(r), r.data_documento); return }
     var impF = q.importo * fx
     if (r.verso === 'entrata') {
-      f.fatturato.importo += impF
-      f.fatturato.righe.push(r)
+      aggiungiEntrataCantiere(f, r, impF, frazioneAccontiFlusso(r, null))   // 105.4 — gli acconti a parte
     } else {
       f.fornitori.importo += impF
       f.fornitori.righe.push(r)
@@ -23096,7 +23332,7 @@ function contiFuoriCantiere() {
     var qf = rf ? quotaFuoriCantiere(rf) : null
     if (!qf) return
     var fxS = fattoreChfFlusso(rf)   // 104.7 — lo stralcio è nella valuta della fattura
-    if (fxS == null) { segnaFuoriCambio(f.fuori, rf.tabella_origine + ':' + rf.id_origine, valutaRigaScadenza(rf), rf.importo_totale, rf.controparte_nome, rf.data_documento); return }
+    if (fxS == null) { segnaFuoriCambio(f.fuori, rf.tabella_origine + ':' + rf.id_origine, valutaRigaScadenza(rf), rf.importo_totale, nomeControparteFlusso(rf), rf.data_documento); return }
     var dove = eScontoCassa(s) ? f.sconti : f.perdite   // 91
     dove.importo += (safeNum(s.importo) || 0) * qf.frazione * fxS
     dove.righe.push(rf)
@@ -23146,6 +23382,7 @@ function flussoDiviso(r) { return quoteCantieriDelFlusso(r).length > 1 }
 function contiCantiere(cantiereId) {
   var c = {
     fatturato:   { importo: 0, righe: [] },
+    acconti:     { importo: 0, righe: [] },   // 105.4 — acconti per lavori non ancora finiti: fuori da fatturato e margine
     incassato:   { importo: 0, righe: [] },
     rimborsato:  { importo: 0, righe: [] },   // 70·R — soldi restituiti ai clienti
     daIncassare: { importo: 0, righe: [] },
@@ -23172,7 +23409,7 @@ function contiCantiere(cantiereId) {
     if (!q) return
     // 104.7 — in franchi con il cambio della riga; senza cambio il documento resta fuori, e la scheda lo dice.
     var fx = fattoreChfFlusso(r)
-    if (fx == null) { segnaFuoriCambio(c.fuori, r.tabella_origine + ':' + r.id_origine, valutaRigaScadenza(r), r.importo_totale, r.controparte_nome, r.data_documento); return }
+    if (fx == null) { segnaFuoriCambio(c.fuori, r.tabella_origine + ':' + r.id_origine, valutaRigaScadenza(r), r.importo_totale, nomeControparteFlusso(r), r.data_documento); return }
     var imp = q.importo * fx
 
     // FASE 8 — incassato e residuo vengono dai pagamenti veri, non dallo stato:
@@ -23186,7 +23423,8 @@ function contiCantiere(cantiereId) {
     if (r.verso === 'entrata') {
       // Il FATTURATO conta il documento emesso, a prescindere dall'incasso:
       // e' quello che decide il margine, e non cambia con la FASE 8.
-      c.fatturato.importo += imp; c.fatturato.righe.push(r)
+      // 105.4 — tranne la parte d'acconto (2030/2200): lavoro non ancora finito, a parte. L'incasso resta incasso.
+      aggiungiEntrataCantiere(c, r, imp, frazioneAccontiFlusso(r, cantiereId))
       if (pagato > 0.005)      { c.incassato.importo += pagato;   c.incassato.righe.push(r) }
       // 70·R — la vista nega i pagamenti sulle note di credito: un importo
       // negativo qui è un RIMBORSO. Prima si perdeva (il controllo era solo
@@ -23208,7 +23446,7 @@ function contiCantiere(cantiereId) {
     var qf = rf ? quotaCantiere(rf, cantiereId) : null
     if (!qf) return
     var fxS = fattoreChfFlusso(rf)   // 104.7 — lo stralcio è nella valuta della fattura
-    if (fxS == null) { segnaFuoriCambio(c.fuori, rf.tabella_origine + ':' + rf.id_origine, valutaRigaScadenza(rf), rf.importo_totale, rf.controparte_nome, rf.data_documento); return }
+    if (fxS == null) { segnaFuoriCambio(c.fuori, rf.tabella_origine + ':' + rf.id_origine, valutaRigaScadenza(rf), rf.importo_totale, nomeControparteFlusso(rf), rf.data_documento); return }
     // 91 — lo sconto di cassa: stesse quote, ma è un ricavo in meno, non una perdita.
     var dove = eScontoCassa(s) ? c.sconti : c.perdite
     dove.importo += (safeNum(s.importo) || 0) * qf.frazione * fxS
@@ -23263,7 +23501,7 @@ function contiCantiere(cantiereId) {
   // scrive che non e' calcolabile, non esce NaN ne' Infinity.
   c.marginePerc = (c.fatturato.importo > 0) ? (c.margine / c.fatturato.importo * 100) : null
 
-  c.vuoto = !c.fatturato.righe.length && !c.fornitori.righe.length &&
+  c.vuoto = !c.fatturato.righe.length && !c.acconti.righe.length && !c.fornitori.righe.length &&   // 105.4
             !c.spese.righe.length && !c.regiaAperta.righe.length && !c.ore && !c.fuori.n   // 104.7 — solo documenti in EUR: non è vuoto
   return c
 }
@@ -23396,6 +23634,9 @@ async function initCantieriPage() {
   try {
     await loadImpostazioniConta(true)
     await loadCantieri()
+    // 105.4 — il piano dei conti serve a riconoscere gli acconti (2030): senza, sarebbero contati nel fatturato. Si dice.
+    try { await ensureContiIva() } catch (eCI) { /* l'avviso qui sotto lo dice */ }
+    var contiPerAcconti = !!(contiCache && contiCache.length)
     await loadFlussi(true)
     // 62h / 84 — pagamenti, note di credito e stralci: il «da incassare» del
     // cantiere è la cifra unica. Dalla 84 non è più facoltativo: senza note o
@@ -23420,6 +23661,8 @@ async function initCantieriPage() {
     // che quello fosse tutto, e l'elenco non lo si trovava piu'.
     // tornaElencoCantieri() azzera anche cantiereApertoId.
     tornaElencoCantieri()
+    if (!contiPerAcconti) showCantieriBanner('warn', 'Piano dei conti non letto: gli acconti (conto ' + CONTO_ACCONTI_CLIENTI +
+      ') non si riconoscono e qui sono contati nel fatturato. Ricarica la pagina.')
   } catch (e) {
     html('cantieri-tabella', '')
     showCantieriBanner('err', 'Cantieri non caricati: ' + (e.message || e))
@@ -23485,11 +23728,12 @@ function renderElencoCantieri() {
     return pb - pa
   })
 
-  var tot = { fatturato: 0, costi: 0, margine: 0 }
+  var tot = { fatturato: 0, costi: 0, margine: 0, acconti: 0 }
   var body = righe.map(function (x) {
     var k = x.k
     var costi = k.fornitori.importo + k.spese.importo + k.perdite.importo + k.sconti.importo + (k.costoManodopera || 0)   // 84 · 91 (sconti: ricavo in meno, qui per far tornare fatturato − costi = margine)
     tot.fatturato += k.fatturato.importo
+    tot.acconti   += k.acconti.importo   // 105.4
     tot.costi     += costi
     tot.margine   += k.margine
 
@@ -23507,7 +23751,7 @@ function renderElencoCantieri() {
 
     return '<tr class="row-clickable" onclick="apriCantiere(\'' + esc(x.cantiere.id) + '\')">' +
       '<td>' + esc(nomeCantiere(x.cantiere, true)) + '</td>' +
-      '<td class="num">' + esc(fmtNumIt(k.fatturato.importo)) + ' CHF</td>' +
+      '<td class="num">' + esc(fmtNumIt(k.fatturato.importo)) + ' CHF' + notaAccontiCella(k.acconti.importo) + '</td>' +
       '<td class="num">' + esc(fmtNumIt(costi)) + ' CHF</td>' +
       '<td class="num">' + esc(fmtNumIt(k.margine)) + ' CHF' + senzaMano + '</td>' +
       '<td class="num">' + percTxt + segnale + '</td>' +
@@ -23520,6 +23764,7 @@ function renderElencoCantieri() {
   // totale non sarebbe il totale di niente.
   var fuori = contiFuoriCantiere()
   tot.fatturato += fuori.fatturato.importo
+  tot.acconti   += fuori.acconti.importo   // 105.4
   tot.costi     += fuori.fornitori.importo + fuori.perdite.importo + fuori.sconti.importo   // 84 · 91
   tot.margine   += fuori.margine
 
@@ -23550,7 +23795,7 @@ function renderElencoCantieri() {
     '<tr class="riga-fuori-cantiere">' +
       '<td><strong>Fuori cantiere</strong> ' +
         '<span class="dim">non ancora assegnato</span></td>' +   // 76 — il magazzino ha il suo cantiere
-      '<td class="num">' + esc(fmtNumIt(fuori.fatturato.importo)) + ' CHF</td>' +
+      '<td class="num">' + esc(fmtNumIt(fuori.fatturato.importo)) + ' CHF' + notaAccontiCella(fuori.acconti.importo) + '</td>' +
       '<td class="num">' + esc(fmtNumIt(fuori.fornitori.importo + fuori.perdite.importo + fuori.sconti.importo)) + ' CHF</td>' +
       '<td class="num">' + esc(fmtNumIt(fuori.margine)) + ' CHF</td>' +
       '<td class="num"><span class="dim">—</span></td>' +
@@ -23562,6 +23807,14 @@ function renderElencoCantieri() {
       '<td class="num"><strong>' + esc(fmtNumIt(tot.margine)) + ' CHF</strong></td>' +
       '<td class="num"><strong>' + (percTot == null ? '—' : esc(fmtNumIt(percTot)) + ' %') + '</strong></td>' +
     '</tr>' +
+    // 105.4 — gli acconti per lavori non ancora finiti: a parte, sotto il totale. Non sono fatturato né margine.
+    (Math.abs(tot.acconti) > 0.005
+      ? '<tr class="riga-acconti-cantieri">' +
+          '<td><strong>' + esc(TITOLO_ACCONTI_CANTIERE) + '</strong> <span class="dim">conto ' + esc(CONTO_ACCONTI_CLIENTI) + ', non nel margine</span></td>' +
+          '<td class="num">' + esc(fmtNumIt(tot.acconti)) + ' CHF</td>' +
+          '<td class="num"><span class="dim">—</span></td><td class="num"><span class="dim">—</span></td><td class="num"><span class="dim">—</span></td>' +
+        '</tr>'
+      : '') +
     '</tbody></table></div>' +
     (costoOrario() == null
       ? '<div class="nota-cruscotto avviso" style="margin-top:12px">' +
@@ -23570,6 +23823,13 @@ function renderElencoCantieri() {
         'non sono contate in nessuna riga. ' +
         '<button type="button" class="link-btn" onclick="vaiAlCostoOrario()">Imposta il costo orario</button></span></div>'
       : ''))
+}
+
+// 105.4 — la scritta degli acconti, uguale nell'elenco e nella scheda.
+var TITOLO_ACCONTI_CANTIERE = 'Acconti ricevuti (lavoro non ancora finito)'
+function notaAccontiCella(importo) {
+  if (!(Math.abs(importo) > 0.005)) return ''
+  return '<div class="cant-acconti-cella dim">+ acconti a parte: ' + esc(fmtNumIt(importo)) + ' CHF</div>'
 }
 
 // ── 6B — la scheda del singolo cantiere ──────────────────────────────────────
@@ -23623,6 +23883,11 @@ function renderSchedaCantiere() {
   // ── ENTRATE
   var entrate = '<div class="card cant-blocco"><div class="card-title">🪙 Entrate</div>' +
     rigaClic('fatturato',   'Fatturato',    k.fatturato.importo,   k.fatturato.righe.length) +
+    // 105.4 — gli acconti per lavori non ancora finiti: sotto il fatturato, fuori da fatturato e margine.
+    (k.acconti.righe.length
+      ? rigaClic('acconti', TITOLO_ACCONTI_CANTIERE, k.acconti.importo, k.acconti.righe.length) +
+        '<div class="cant-sub">conto ' + esc(CONTO_ACCONTI_CLIENTI) + ': non sono fatturato e non entrano nel margine finché il lavoro non è finito</div>'
+      : '') +
     // 91 — gli sconti di cassa concessi: sotto il fatturato, che resta quello emesso.
     (k.sconti.importo > 0.005
       ? rigaClic('sconti', '✂️ Sconti di cassa concessi', k.sconti.importo, k.sconti.righe.length) +
@@ -23741,6 +24006,7 @@ function apriElencoCantiere(chiave) {
   var righe = [], titolo = '', tipo = 'flusso'
 
   if (chiave === 'fatturato')   { righe = k.fatturato.righe;   titolo = '💰 Fatturato' }
+  else if (chiave === 'acconti')     { righe = k.acconti.righe;     titolo = '🧾 ' + TITOLO_ACCONTI_CANTIERE }   // 105.4
   else if (chiave === 'incassato')   { righe = k.incassato.righe;   titolo = '🪙 Incassato' }
   else if (chiave === 'rimborsato')  { righe = k.rimborsato.righe;  titolo = '↩️ Rimborsato al cliente' }
   else if (chiave === 'daIncassare') { righe = k.daIncassare.righe; titolo = '🔵 Da incassare' }
@@ -27980,7 +28246,7 @@ var perContoMostraTutti = false // anche i conti a zero nel periodo
 function calcolaPerConto(ds, da, a) {
   var d = docsPeriodo(ds, da, a)
   var t = totaliSezioni(d)
-  var conti = { ricavi: {}, costi: {}, acconti: {} }   // 105.3 — il 2200 delle fatture: fuori dai ricavi, blocco suo
+  var conti = { ricavi: {}, costi: {}, acconti: {} }   // 105.3 — gli acconti delle fatture (2030, 105.4): fuori dai ricavi, blocco suo
 
   function acc(lato, contoId, netto, iva, tot, docKey, senzaImporto) {
     var k = contoId || '__nc__'
@@ -28001,7 +28267,7 @@ function calcolaPerConto(ds, da, a) {
     var qTot = ripartisci(safeNum(f.totale) || 0, righe)
     for (var i = 0; i < righe.length; i++) {
       var c = righe[i]
-      // 105.3 (RISPOSTE_DIRETTORE_14-12_0430 C) — il 2200 è un debito verso il cliente (lavoro ancora da fare), non un ricavo.
+      // 105.3 (RISPOSTE_DIRETTORE_14-12_0430 C) — l'acconto (2030, 105.4) è un debito verso il cliente (lavoro ancora da fare), non un ricavo.
       acc((c && eContoAccontiClienti(c.conto_id)) ? 'acconti' : 'ricavi', c ? c.conto_id : null, segno * qImp[i], segno * qIva[i], segno * qTot[i],
           'fattura:' + f.id, !!(c && c.imponibile == null))
     }
@@ -28072,7 +28338,7 @@ function calcolaPerConto(ds, da, a) {
   var ricavi = chiudi('ricavi'), costi = chiudi('costi'), acconti = chiudi('acconti')   // 105.3
   var attesoRicavi = round2(t.vendite + t.note - t.perditeRicavi - (t.scontiRicavi || 0))   // le note sono gia' negative · 91
   var attesoCosti  = round2(t.acquisti + t.spese + t.perditeCosti + (t.scontiCosti || 0))   // 84 · 91
-  // 105.3 — la verifica con l'export: ricavi + acconti (2200) = vendite + note − perdite − sconti. L'IVA ricevuta
+  // 105.3 — la verifica con l'export: ricavi + acconti (2030, 105.4) = vendite + note − perdite − sconti. L'IVA ricevuta
   // comprende anche quella sugli acconti: è IVA incassata dal cliente, come prima.
   var ricaviPiuAcconti = round2(ricavi.tot.tot + acconti.tot.tot)
   return {
@@ -28224,7 +28490,7 @@ function renderPerConto(p) {
   }
 
   var s = r.sezioni
-  // 105.3 (RISPOSTE_DIRETTORE_14-12_0430 C) — il 2200 esce dai Ricavi: blocco suo, sotto. La verifica con l'export
+  // 105.3 (RISPOSTE_DIRETTORE_14-12_0430 C) — gli acconti (2030, 105.4) escono dai Ricavi: blocco suo, sotto. La verifica con l'export
   // somma i due blocchi (il file del commercialista ha le fatture intere) e lo scrive.
   var haAcconti = r.acconti.righe.length || r.acconti.nonClassificato
   var verRicavi = Object.assign({}, r.verifica.ricavi, haAcconti
@@ -30744,7 +31010,7 @@ window.addEventListener('beforeunload', function (ev) {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '105.3c'
+var VERSIONE = '105.4'
 
 function controllaVersionePagina() {
   try {
