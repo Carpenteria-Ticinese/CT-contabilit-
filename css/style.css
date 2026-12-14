@@ -3301,6 +3301,11 @@ tr.off-vecchia td { color: var(--text2); }
 .pc-tabella tr.pc-zero td { color: var(--text3); }
 .pc-tabella tr.pc-nc td { background: var(--bg); }
 .pc-tabella tr.pc-totale td { font-weight: 700; border-top: 2px solid var(--border); background: var(--primary-lt); }
+/* 105.3b — Ricavi, Acconti e Costi: colonne alla stessa larghezza, una sotto l'altra (sul telefono si scorre nella tabella) */
+.pc-tabella { table-layout: fixed; min-width: 560px; }
+.pc-tabella col.pc-col-num { width: 9.5em; }
+.pc-tabella col.pc-col-doc { width: 4.5em; }
+.pc-tabella td:first-child { overflow-wrap: anywhere; }
 
 /* ── 61e · RICEVUTA DI PAGAMENTO ──────────────────────────────────────────
    Il foglio riusa .inv (carta intestata della fattura): stesso corpo, stessa

@@ -1366,7 +1366,7 @@ function renderListeDaClassificare() {
             avvisoSenzaGiornataHtml(cm) +
             giustificativoRigaHtml(cm, true) +   // 88
             avvisoCorrettaDopoHtml(cm, j) +   // 96
-            avvisoClassificatoDiversoHtml(cm, cm._totClassConImporto ? cm._totClass : null, '✏️ Riclassifica') +   // 105.3
+            avvisoClassificatoDiversoHtml(cm, cm._totClassConImporto ? cm._totClass : null, '✏️ Riclassifica', cc.stato === 'bloccato') +   // 105.3 · 105.3b (R3)
             avvisoSenzaFornitoreHtml(cm) +   // 105.3
           '</td>' +
           '<td class="num">' + fmtImporto(importoRiga(cm), cm.valuta) + importoAppCantieriHtml(cm) + '</td>' +
@@ -1515,7 +1515,9 @@ function classificatoDiverso(m, somma) {
   if (Math.abs(diff) <= TOLLERANZA_CLASSIFICATO + 0.000001) return null
   return { classificato: round2(somma), totale: round2(tot), differenza: diff, valuta: String(m.valuta || 'CHF').toUpperCase() }
 }
-function avvisoClassificatoDiversoHtml(m, somma, nomeTasto) {
+// 105.3b (R3) — `bloccato`: periodo consegnato, il tasto è spento. Si dice come sbloccare, con i nomi veri a schermo.
+var FRASE_PERIODO_CONSEGNATO_CORREGGI = 'Periodo consegnato: per correggere, prima sbloccalo dalla pagina «🤝 Consegna al commercialista» (tasto «🔓 Sblocca periodo»).'
+function avvisoClassificatoDiversoHtml(m, somma, nomeTasto, bloccato) {
   var x = classificatoDiverso(m, somma)
   if (!x) return ''
   var conta = (m.origine_tipo === 'fattura' || m.origine_tipo === 'acquisto')
@@ -1523,7 +1525,7 @@ function avvisoClassificatoDiversoHtml(m, somma, nomeTasto) {
   return '<div class="avviso-classificato" role="alert"><span aria-hidden="true">⚠️</span> <span><strong>Classificati ' +
     esc(x.valuta + ' ' + fmtNumIt(x.classificato)) + ' su ' + esc(x.valuta + ' ' + fmtNumIt(x.totale)) + '</strong> ' +
     '(differenza ' + esc(fmtNumIt(x.differenza)) + '): la classificazione non fa il totale del documento.' + conta +
-    ' Correggi con «' + esc(nomeTasto || '🏷 Riclassifica') + '».</span></div>'
+    (bloccato ? ' ' + esc(FRASE_PERIODO_CONSEGNATO_CORREGGI) : ' Correggi con «' + esc(nomeTasto || '🏷 Riclassifica') + '».') + '</span></div>'
 }
 // La somma classificata di un documento dalle righe in memoria (classRigheByKey). null: nessuna riga con importo.
 function sommaClassificataDi(origineTipo, origineId) {
@@ -3324,12 +3326,16 @@ async function consiglioAcconto(mov) {
   var conto = contoPerCodice(CONTO_ACCONTI_CLIENTI)
   if (!conto) return null
   try {
-    var rR = await sb.from('tm_conta_cantiere_acconti').select('id, ordine, tipo').eq('fattura_id', mov.origine_id)
-    if (rR.error) rR = await sb.from('tm_conta_cantiere_acconti').select('id, ordine').eq('fattura_id', mov.origine_id)
+    var rR = await sb.from('tm_conta_cantiere_acconti').select('id, ordine, tipo, descrizione').eq('fattura_id', mov.origine_id)
+    if (rR.error) rR = await sb.from('tm_conta_cantiere_acconti').select('id, ordine, descrizione').eq('fattura_id', mov.origine_id)
     if (rR.error || !(rR.data || []).length) return null
-    var tipo = tipoDiRata(rR.data[0])
+    var rata = rR.data[0]
+    // 105.3b (R4) — una rata vecchia senza tipo (prima della 90): l'ordine non basta (la terza può essere il saldo).
+    // Si propone il 2200 solo se il suo nome contiene «Acconto»; altrimenti nessun consiglio.
+    if (!TIPI_RATA[rata.tipo] && !/acconto/i.test(String(rata.descrizione || ''))) return null
+    var tipo = tipoDiRata(rata)
     if (tipo !== 'acconto' && tipo !== 'intermedia') return null
-    return { conto_id: conto.id, iva_inclusa: true, _fonte: 'acconto', _rata: rR.data[0].ordine, _tipoRata: tipo }
+    return { conto_id: conto.id, iva_inclusa: true, _fonte: 'acconto', _rata: rata.ordine, _tipoRata: tipo }
   } catch (_) { return null }
 }
 
@@ -9219,7 +9225,7 @@ async function saveBozza() {
 //    l'ultima prende il resto), col segno meno come li scrive «Da classificare»
 //  · stato: 'bozza' resta 'bozza', il resto diventa 'confermato'. Una riga nuova
 //    non nasce mai 'esportato' né 'bloccato'.
-// righeRicaviDi resta come paracadute per le note emesse prima della 73.
+// 105.3b — righeRicaviDi non fa più da paracadute: una nota senza righe sue è fra i non classificati, con un avviso.
 // 75·2 — dopo l'emissione: una fattura ancora senza scadenza la prende dalla
 // data di emissione vera (quella che la RPC ha appena scritto se era vuota).
 // data_scadenza non è fra i campi congelati (SQL_PASSO1): si scrive anche su un
@@ -18512,21 +18518,39 @@ function eContoNonPiuProposto(c) {
 }
 
 // ── I ricavi per gruppo ─────────────────────────────────────────────────────
-// Le righe da cui prendere il gruppo di un documento di ricavo. Una nota di
-// credito senza righe di classificazione sue prende quelle della FATTURA CHE
-// STORNA, con le stesse proporzioni: va sotto lo stesso gruppo, mai «Non
-// assegnato». Se non è classificata nemmeno la fattura, la nota la segue anche
-// lì. È un PARACADUTE: alla fonte, all'emissione la nota copia la
-// classificazione della fattura (72·3).
+// Le righe di un documento di ricavo: SOLO le sue. Una regola sola per «Fatturato per gruppo» e per «Costi e ricavi
+// per conto» (105.3b, decisione del Direttore sulla riserva R1 del controllo separato: prima la nota di credito senza
+// righe sue prendeva quelle della fattura che storna — paracadute 72·3 — solo nel «per gruppo», e il «di cui acconti»
+// non tornava con il blocco Acconti del «per conto»). Una nota senza classificazione sua è fra i NON classificati in
+// tutti e due i posti, e lo si dice con un avviso (noteSenzaClassificazione). Di solito non succede: all'emissione
+// la nota copia la classificazione della fattura (73).
 function righeRicaviDi(ds, f) {
   var proprie = righeExportDi(ds, 'fattura', f.id)
-  var senzaClassificazione = (proprie.length === 1 && proprie[0] === null)
-  if (f.tipo === 'nota_credito' && senzaClassificazione && f.rif_fattura_id) {
-    var orig = (ds.fatture || []).filter(function (x) { return x.id === f.rif_fattura_id })[0]
-    if (orig) return { righe: righeExportDi(ds, 'fattura', orig.id),
-                       manuale: f.gruppo_codice || orig.gruppo_codice || null }
-  }
-  return { righe: proprie, manuale: f.gruppo_codice || null }
+  return { righe: proprie, manuale: f.gruppo_codice || null,
+           senzaClassificazione: proprie.length === 1 && proprie[0] === null }
+}
+// 105.3b (R1) — le note di credito del periodo senza classificazione loro: per l'avviso giallo nei due riquadri.
+// Importo in franchi, negativo come nel fatturato (le note fuori cambio non ci sono: sono già nell'avviso del cambio).
+function noteSenzaClassificazione(ds, d) {
+  return (d.note || []).filter(function (f) { return righeRicaviDi(ds, f).senzaClassificazione }).map(function (f) {
+    var orig = f.rif_fattura_id ? (ds.fatture || []).filter(function (x) { return x.id === f.rif_fattura_id })[0] : null
+    return { id: f.id, numero: f.numero || '', cliente: f.cliente_nome || '', data: f.data_emissione, gruppoManuale: f.gruppo_codice || null,
+             importo: round2(-(safeNum(f.totale) || 0)), rifNumero: orig ? (orig.numero || '') : null }
+  })
+}
+// `dove`: dove la si trova nel riquadro («Non assegnato» / «Non classificato» dei Ricavi).
+function avvisoNoteSenzaClassificazioneHtml(lista, dove) {
+  if (!lista || !lista.length) return ''
+  var una = lista.length === 1
+  return '<div class="nota-cruscotto avviso" role="alert" style="margin:10px 0 0"><span aria-hidden="true">⚠️</span><span><strong>' +
+    (una ? '1 nota di credito non classificata' : lista.length + ' note di credito non classificate') + '</strong>: ' +
+    (una ? 'è contata' : 'sono contate') + ' fra i non classificati (' + esc(dove) + '), anche se storna una fattura classificata: ' +
+    'non toglie niente agli acconti né al conto della fattura. ' + (una ? 'Classificala' : 'Classificale') + ' in «Da classificare».<br>' +
+    lista.slice(0, 10).map(function (x) {
+      return esc(fmtDate(x.data) + ' · Nota di credito ' + x.numero + ' ' + x.cliente + ': ' + fmtNumIt(x.importo) + ' CHF' +
+        (x.rifNumero ? ' (storna la fattura ' + x.rifNumero + ')' : '') +
+        (x.gruppoManuale ? ' — gruppo scelto a mano: ' + x.gruppoManuale : ''))
+    }).join('<br>') + (lista.length > 10 ? '<br>e altre ' + (lista.length - 10) : '') + '</span></div>'
 }
 
 // Stessi documenti e stessa ripartizione di «Costi e ricavi per conto» (60):
@@ -18579,6 +18603,7 @@ function calcolaRicaviPerGruppo(ds, da, a) {
                      (f.numero ? 'Fattura ' + f.numero + ' ' : '') + (f.cliente_nome || ''), f.data_emissione)
   })
   return { gruppi: lista, totale: totale, acconti: accontiTot, vecchio: vecchioTot, fuoriCambio: fuori, erroreCambi: d.erroreCambi,
+           noteSenzaClassificazione: noteSenzaClassificazione(ds, d),   // 105.3b (R1)
            verifica: { calcolato: totale, atteso: atteso, ok: Math.abs(totale - atteso) < 0.005 } }
 }
 
@@ -18616,7 +18641,7 @@ function renderRicaviPerGruppo(p) {
       '</span>' +
       '<span class="gruppo-barra-sfondo"><span class="gruppo-barra" style="width:' + larghezza.toFixed(1) + '%"></span></span>' +
       '<span class="dim" style="font-size:12px">' + g.nDocs + (g.nDocs === 1 ? ' documento' : ' documenti') + '</span>' +
-      diCuiAcconti(g.acconti) +
+      (Math.abs(g.acconti) >= 0.005 ? diCuiAcconti(g.acconti) : '') +   // 105.3b — «0.00» sotto ogni gruppo era rumore; nel totale resta sempre
     '</div>'
   }).join('')
   var ver = r.verifica.ok
@@ -18636,7 +18661,10 @@ function renderRicaviPerGruppo(p) {
   var ponte = frasePonteFatturatoRicavi(perContoDataset, p.da, p.a)
   cont.innerHTML = avvisoCambioRG + '<div class="cant-sub" style="margin-bottom:8px">Fatturato del periodo: <strong>' +
     esc(fmtNumIt(totale)) + ' CHF</strong> — fatture emesse meno note di credito, per data della fattura. Documenti emessi, non incassi.</div>' +
-    righe + totaleAcconti + ver + (ponte ? '<div class="cant-sub">' + esc(ponte) + '</div>' : '') + mappaAvviso
+    righe + totaleAcconti + ver + (ponte ? '<div class="cant-sub">' + esc(ponte) + '</div>' : '') +
+    avvisoNoteSenzaClassificazioneHtml(r.noteSenzaClassificazione,
+      r.noteSenzaClassificazione.some(function (x) { return x.gruppoManuale }) ? '«Non assegnato», o il gruppo scelto a mano sulla nota' : '«Non assegnato»') +   // 105.3b (R1)
+    mappaAvviso
 }
 
 // 105.3 (RISPOSTE_DIRETTORE_14-12_0430 B) — un nome per ogni numero: «Fatturato» (fatture emesse meno note) e «Ricavi»
@@ -21812,6 +21840,13 @@ function valutaEstera(v) {
 
 // Il conto deve esistere davvero nel piano dei conti: se l'AI inventa un codice,
 // il campo resta vuoto invece di riempirsi con qualcosa di falso.
+// 105.3b (R5) — il messaggio per il conto letto dall'AI e non usato: il 3300 c'è, ma non si propone più.
+function testoContoScartato(codice) {
+  var t = String(codice || '').trim()
+  var c = (contiCache || []).filter(function (x) { return String(x.codice_conto) === t })[0]
+  if (eContoNonPiuProposto(c)) return 'Conto ' + t + ' non più proposto: scegli il ' + CONTO_ACCONTI_CLIENTI + ' (acconto) o il conto del lavoro.'
+  return 'il conto «' + codice + '» non esiste nel piano dei conti'
+}
 function validaConto(codice) {
   if (!codice) return null
   var t = String(codice).trim()
@@ -21998,7 +22033,7 @@ async function applicaTestoLettura(testo) {
 
   var conto = validaConto(dati.conto_suggerito)
   if (dati.conto_suggerito && !conto) {
-    scartati.push('il conto «' + dati.conto_suggerito + '» non esiste nel piano dei conti')
+    scartati.push(testoContoScartato(dati.conto_suggerito))   // 105.3b (R5)
   }
 
   // 104.7 (Umberto, 3.12: fatture dall'estero, es. Anthropic Ireland) — il codice IVA si propone SOLO se l'IVA è scritta
@@ -27615,7 +27650,7 @@ function boxClassificazioneHtml(tabella, doc) {
   }
 
   // 105.3 — H: la classificazione che non fa il totale, accanto al tasto «Riclassifica».
-  var avvisoTot = avvisoClassificatoDiversoHtml(m, sommaClassificataDi(m.origine_tipo, m.origine_id), '🏷 Riclassifica')
+  var avvisoTot = avvisoClassificatoDiversoHtml(m, sommaClassificataDi(m.origine_tipo, m.origine_id), '🏷 Riclassifica', bloccato)   // 105.3b (R3)
   return '<div class="card">' +
     '<div class="card-title">🏷 Classificazione</div>' +
     riga('Conto',    contoLabel(c.conto_id)) +
@@ -27959,7 +27994,7 @@ function calcolaPerConto(ds, da, a) {
   // Ricavi: fatture (+) e note di credito (−), ripartite sulle righe di
   // classificazione come nel foglio Vendite.
   function docFattura(f, segno) {
-    var righe = righeExportDi(ds, 'fattura', f.id)
+    var righe = righeRicaviDi(ds, f).righe   // 105.3b (R1) — la stessa regola di «Fatturato per gruppo»
     var qImp = ripartisci(safeNum(f.totale_imponibile) || 0, righe)
     var qIva = ripartisci(safeNum(f.totale_iva) || 0, righe)
     var qTot = ripartisci(safeNum(f.totale) || 0, righe)
@@ -28041,6 +28076,7 @@ function calcolaPerConto(ds, da, a) {
   var ricaviPiuAcconti = round2(ricavi.tot.tot + acconti.tot.tot)
   return {
     d: d, sezioni: t, ricavi: ricavi, costi: costi, acconti: acconti, fuori: fuori,
+    noteSenzaClassificazione: noteSenzaClassificazione(ds, d),   // 105.3b (R1)
     ivaRicevuta: round2(ricavi.tot.iva + acconti.tot.iva), ivaPagata: costi.tot.iva,
     verifica: {
       ricavi: { calcolato: ricaviPiuAcconti, atteso: attesoRicavi, ok: Math.abs(ricaviPiuAcconti - attesoRicavi) < 0.005 },
@@ -28161,13 +28197,15 @@ function renderPerConto(p) {
       '</tr>'
     }).join('')
     var nc = blocco.nonClassificato
-    var trNc = nc
+    var trNc = (!nc && lato === 'acconti') ? '' : nc   // 105.3b — negli Acconti la riga «Non classificato 0.00» non dice niente
       ? '<tr class="pc-nc"><td><em>Non classificato / senza importo</em> <span class="dim">— ' + nc.nDocs + (nc.nDocs === 1 ? ' documento' : ' documenti') + '</span></td>' +
         '<td class="num">' + esc(fmtNumIt(nc.netto)) + '</td><td class="num">' + esc(fmtNumIt(nc.iva)) + '</td>' +
         '<td class="num"><strong>' + esc(fmtNumIt(nc.tot)) + '</strong></td><td class="dim num">' + nc.nDocs + '</td></tr>'
       : '<tr class="pc-nc"><td><em>Non classificato / senza importo</em></td><td class="num">0.00</td><td class="num">0.00</td><td class="num"><strong>0.00</strong></td><td></td></tr>'
     return '<div class="card-title" style="margin-top:14px">' + titolo + '</div>' +
       '<div class="table-wrap"><table class="pc-tabella">' +
+      // 105.3b — stesse larghezze in Ricavi, Acconti e Costi: le colonne una sotto l'altra
+      '<colgroup><col><col class="pc-col-num"><col class="pc-col-num"><col class="pc-col-num"><col class="pc-col-doc"></colgroup>' +
       '<thead><tr><th>Conto</th><th class="num">Netto</th><th class="num">IVA</th><th class="num">Totale</th><th class="num">Doc.</th></tr></thead>' +
       '<tbody>' + (tr || '<tr><td colspan="5" class="dim">Nessun conto con importi nel periodo.</td></tr>') + trNc +
       '<tr class="pc-totale"><td>' + esc(etichettaTotale || ('Totale ' + titolo.toLowerCase())) + '</td>' +
@@ -28205,7 +28243,8 @@ function renderPerConto(p) {
         'vendite ' + fmtNumIt(s.vendite) + ' + note ' + fmtNumIt(s.note) +
         (s.perditeRicavi ? ' − perdite ' + fmtNumIt(s.perditeRicavi) : '') +
         (s.scontiRicavi ? ' − sconti di cassa ' + fmtNumIt(s.scontiRicavi) : ''), verRicavi, 'Totale acconti ricevuti',
-        '<div class="cant-sub">Conto ' + CONTO_ACCONTI_CLIENTI + ': soldi del cliente per un lavoro non ancora fatto. Diventano ricavo con il lavoro finito (fattura finale).</div>')
+        // 105.3b (R2) — la verità di oggi: il passaggio a ricavo con la fattura finale è il punto F, nel blocco 4.
+        '<div class="cant-sub">Conto ' + CONTO_ACCONTI_CLIENTI + ': soldi del cliente per un lavoro non ancora fatto. Non sono ricavo finché il lavoro non è finito.</div>')
     : ''
   var ponte = frasePonteFatturatoRicavi(perContoDataset, p.da, p.a)
   var htmlCosti = tabella('Costi', 'costi', r.costi,
@@ -28218,7 +28257,9 @@ function renderPerConto(p) {
       '. Stessi dati e stesso metodo dell\'export per il commercialista: fatture emesse, acquisti e movimenti confermati, ' +
       'documenti divisi ripartiti riga per riga. Il lato (ricavi / costi) lo decide la sezione del documento. Sola lettura.</div>' +
     avvisoCambioPC + testaIva + htmlRicavi + htmlAcconti +
-    (ponte ? '<div class="cant-sub">' + esc(ponte) + '</div>' : '') + htmlCosti +
+    (ponte ? '<div class="cant-sub">' + esc(ponte) + '</div>' : '') +
+    avvisoNoteSenzaClassificazioneHtml(r.noteSenzaClassificazione, '«Non classificato» dei Ricavi') +   // 105.3b (R1)
+    htmlCosti +
     avvisoClassificatiDiversiHtml(documentiClassificatiDiversi(perContoDataset, r.d)) +   // 105.3 (H)
     (r.fuori.n
       ? '<div class="nota-cruscotto" style="margin:12px 0 0"><span aria-hidden="true">ℹ️</span><span>' + r.fuori.n +
@@ -30700,7 +30741,7 @@ window.addEventListener('beforeunload', function (ev) {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '105.3'
+var VERSIONE = '105.3b'
 
 function controllaVersionePagina() {
   try {
