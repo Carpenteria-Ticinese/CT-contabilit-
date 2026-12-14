@@ -4006,3 +4006,12 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 .sconto-diverso > span:not([aria-hidden]) { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 /* 105 (prova d'uso 10.12) — a 1366 px «🚫 Annulla» finiva fuori dalla tabella (taglio a destra): i tasti degli acquisti vanno a capo. */
 @media (max-width: 1700px) { #acquisti-table td.row-actions { flex-wrap: wrap; white-space: normal; min-width: 170px; } }   /* sugli schermi larghi restano in fila */
+/* 105.5 — «Pagamento unico» / «📅 A rate» nel modulo della fattura: due scelte grandi, da toccare anche coi guanti. */
+.scelta-pagamento { display: flex; flex-wrap: wrap; gap: 10px; }
+.scelta-pag-voce { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 14px; border: 1px solid var(--border, #ccc);
+  border-radius: 8px; font-size: 16px; cursor: pointer; background: var(--surface, #fff); }
+.scelta-pag-voce input { width: 20px; height: 20px; margin: 0; }
+.scelta-pag-voce:has(input:checked) { border-color: var(--accent, #2563eb); font-weight: 600; }
+.rate-riassunto { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 15px; line-height: 1.45; }
+.rate-riassunto > span { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.rate-riassunto button { min-height: 44px; }
