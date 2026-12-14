@@ -26299,11 +26299,13 @@ async function eliminaPagamento(idPagamento, importoTesto, dataTesto) {
 let rateBozza = []          // righe dell'anteprima, modificabili prima di salvare
 let docRateCorrente = null
 
-async function apriPianoRateale(tabella, id, importoDoc, nome) {
-  docRateCorrente = { tabella: tabella, id: id, importo: safeNum(importoDoc) || 0, nome: nome || '' }
+async function apriPianoRateale(tabella, id, importoDoc, nome, valuta) {
+  // 105.5 — la moneta del documento: una fattura in EUR dice EUR in tutta la finestra, mai CHF.
+  var vDoc = valuta || (typeof valutaDoc === 'function' ? valutaDoc(tabella, id) : '') || 'CHF'
+  docRateCorrente = { tabella: tabella, id: id, importo: safeNum(importoDoc) || 0, nome: nome || '', valuta: String(vDoc).toUpperCase() }
   await loadRate(true)
   try { if (tabella === 'tm_conta_fatture') await loadContrattiCantiere() } catch (_) { /* la percentuale si fa sulla fattura */ }
-  html('rate-riepilogo', rigaPag('Importo da ripartire', docRateCorrente.importo, true))
+  html('rate-riepilogo', rigaPag('Importo da ripartire', docRateCorrente.importo, true, docRateCorrente.valuta))
   setVal('rate-numero', '4')
   setVal('rate-prima', oggiISO())
   setVal('rate-ogni', 'mese')
@@ -26447,6 +26449,7 @@ function quandoRata(r) {
 }
 
 function renderAnteprimaRate() {
+  var vR = String((docRateCorrente && docRateCorrente.valuta) || 'CHF').toUpperCase()   // 105.5 — la moneta del documento
   var somma = rateBozza.reduce(function (s, r) { return s + (safeNum(r.importo) || 0) }, 0)
   var tot = docRateCorrente ? docRateCorrente.importo : 0
   var torna = Math.abs(somma - tot) < 0.005
@@ -26457,7 +26460,7 @@ function renderAnteprimaRate() {
     if (r.pagata) {
       return '<div class="rata-riga rata-pagata">' +
         '<span class="rata-n">' + r.numero + '</span>' +
-        '<span class="rata-ferma">✅ pagata · ' + esc(quandoRata(r)) + ' · <strong>' + esc(fmtNumIt(r.importo)) + ' CHF</strong>' +
+        '<span class="rata-ferma">✅ pagata · ' + esc(quandoRata(r)) + ' · <strong>' + esc(fmtNumIt(r.importo)) + ' ' + esc(vR) + '</strong>' +
           (r.nota ? ' · ' + esc(r.nota) : '') + '</span>' +
         '<span class="rata-pct">' + esc(testoPercentualeRata(r.importo, base)) + '</span>' +
       '</div>'
@@ -26470,7 +26473,7 @@ function renderAnteprimaRate() {
         'onchange="modificaRata(' + i + ', \'testo\', this.value)" aria-label="Scadenza scritta, rata ' + r.numero + '" />' +
       '<input type="text" inputmode="decimal" step="0.01" min="0" class="form-input rata-imp" value="' + esc(r.importo) + '" ' +
         'onchange="modificaRata(' + i + ', \'importo\', this.value)" aria-label="Importo rata ' + r.numero + '" />' +
-      '<span class="rata-chf">CHF</span>' +
+      '<span class="rata-chf">' + esc(vR) + '</span>' +
       '<span class="rata-pct">' + esc(testoPercentualeRata(r.importo, base)) + '</span>' +
       '<input type="text" class="form-input rata-nota" value="' + esc(r.nota || '') + '" placeholder="Descrizione (facoltativa)" ' +
         'onchange="modificaRata(' + i + ', \'nota\', this.value)" aria-label="Descrizione rata ' + r.numero + '" />' +
@@ -26480,10 +26483,10 @@ function renderAnteprimaRate() {
   html('rate-anteprima', righe +
     '<div class="rata-totale' + (torna && !senzaScadenza ? ' ok' : ' err') + '">' +
       '<span>Totale delle rate</span>' +
-      '<span>' + esc(fmtNumIt(somma)) + ' CHF</span>' +
+      '<span>' + esc(fmtNumIt(somma)) + ' ' + esc(vR) + '</span>' +
       '<span>' + (torna
         ? '✅ corrisponde all\'importo del documento'
-        : '❌ non corrisponde: mancano ' + esc(fmtNumIt(tot - somma)) + ' CHF') + '</span>' +
+        : '❌ non corrisponde: mancano ' + esc(fmtNumIt(tot - somma)) + ' ' + esc(vR)) + '</span>' +
       (senzaScadenza ? '<span>❌ ' + senzaScadenza + (senzaScadenza === 1 ? ' rata senza' : ' rate senza') + ' data né testo</span>' : '') +
     '</div>')
 
@@ -26503,10 +26506,11 @@ function modificaRata(i, campo, valore) {
 }
 
 // 105.5 — i controlli del piano, uguali per la scheda e per il modulo della fattura. '' = va bene.
-function erroreRateBozza(bozza, importo) {
+function erroreRateBozza(bozza, importo, valuta) {
+  var v = String(valuta || 'CHF').toUpperCase()   // 105.5 — la moneta del documento
   var somma = bozza.reduce(function (s, r) { return s + (safeNum(r.importo) || 0) }, 0)
   if (Math.abs(somma - importo) > 0.005) {
-    return 'Le rate sommano ' + fmtNumIt(somma) + ' CHF invece di ' + fmtNumIt(importo) + ' CHF.'
+    return 'Le rate sommano ' + fmtNumIt(somma) + ' ' + v + ' invece di ' + fmtNumIt(importo) + ' ' + v + '.'
   }
   var daScrivere = bozza.filter(function (r) { return !r.pagata })
   for (var i = 0; i < daScrivere.length; i++) {
@@ -26555,7 +26559,7 @@ async function salvaPianoRateale() {
   var d = docRateCorrente
   var btn = el('rate-salva-btn')
   try {
-    var errRate = erroreRateBozza(rateBozza, d.importo)
+    var errRate = erroreRateBozza(rateBozza, d.importo, d.valuta)
     if (errRate) throw new Error(errRate)
     if (btn) { btn.disabled = true; btn.textContent = '⏳ Salvataggio…' }
 
@@ -26711,10 +26715,10 @@ async function apriRateEditor() {
       '<span>Scrivi prima le righe della fattura: le rate dividono il totale, che adesso è 0.</span></div>')
     return
   }
-  docRateCorrente = { tabella: 'tm_conta_fatture', id: editorFatturaId || null, importo: tot, nome: getVal('f-cli-nome'), editor: true,
+  docRateCorrente = { tabella: 'tm_conta_fatture', id: editorFatturaId || null, importo: tot, nome: getVal('f-cli-nome'), editor: true, valuta: valutaRateModulo(),
                       fattura: { id: editorFatturaId || null, cantiere_id: valoreCantiere('v'), totale: tot, totale_imponibile: t.imponibile } }
   try { await loadContrattiCantiere() } catch (_) { /* la percentuale si fa sulla fattura */ }
-  html('rate-riepilogo', rigaPag('Importo da ripartire', tot, true))
+  html('rate-riepilogo', rigaPag('Importo da ripartire', tot, true, docRateCorrente.valuta))
   setVal('rate-numero', '4')
   setVal('rate-prima', oggiISO())
   setVal('rate-ogni', 'mese')
@@ -26737,7 +26741,7 @@ async function apriRateEditor() {
 function usaRateNelModulo() {
   var d = docRateCorrente
   if (!d || !d.editor) return
-  var errRate = erroreRateBozza(rateBozza, d.importo)
+  var errRate = erroreRateBozza(rateBozza, d.importo, d.valuta)
   if (errRate) {
     html('rate-banner', '<div class="fase-banner err"><span class="icon" aria-hidden="true">❌</span><div class="msg">' + esc(errRate) + '</div></div>')
     return
@@ -26825,7 +26829,8 @@ async function togliRateBozzaEliminata(id) {
 
 // ── Elenco delle rate nella scheda ──────────────────────────────────────────
 
-function elencoRateHtml(tabella, id) {
+function elencoRateHtml(tabella, id, valuta) {
+  var vE = String(valuta || 'CHF').toUpperCase()   // 105.5 — la moneta del documento
   var lista = rateDi(tabella, id)
   if (!lista.length) return ''
   var pag = pagamentiCache || []
@@ -26841,7 +26846,7 @@ function elencoRateHtml(tabella, id) {
     return '<div class="rata-elenco-riga' + (scaduta ? ' rata-scaduta' : '') + '">' +
       '<span class="rata-n">' + r.numero_rata + '</span>' +
       '<span class="rata-data-txt">' + esc(quandoRata(r)) + '</span>' +
-      '<span class="rata-imp-txt">' + esc(fmtNumIt(r.importo_previsto)) + ' CHF</span>' +
+      '<span class="rata-imp-txt">' + esc(fmtNumIt(r.importo_previsto)) + ' ' + esc(vE) + '</span>' +
       '<span class="rata-pct">' + esc(testoPercentualeRata(r.importo_previsto, base)) + '</span>' +
       '<span class="rata-stato">' + (p
         ? '✅ pagata il ' + esc(fmtDate(p.data))
@@ -26850,7 +26855,7 @@ function elencoRateHtml(tabella, id) {
     '</div>'
   }).join('') +
   '<div class="rata-prossima">' + pagate + ' di ' + lista.length + (lista.length === 1 ? ' rata pagata' : ' rate pagate') +
-    (prossima ? ' · <strong>Prossima rata: n. ' + prossima.numero_rata + ', ' + esc(fmtNumIt(prossima.importo_previsto)) + ' CHF, ' + esc(quandoRata(prossima)) + '</strong>' : ' · tutte pagate') +
+    (prossima ? ' · <strong>Prossima rata: n. ' + prossima.numero_rata + ', ' + esc(fmtNumIt(prossima.importo_previsto)) + ' ' + esc(vE) + ', ' + esc(quandoRata(prossima)) + '</strong>' : ' · tutte pagate') +
   '</div></div>'
 }
 
@@ -27799,7 +27804,7 @@ function boxPagamentiHtml(tabella, id, importoDoc, verso, nome, valuta) {
             ? 'Incasso nuovo: «➕ Registra incasso», in alto fra i tasti della scheda.'
             : 'Pagamento nuovo: «➕ Registra pagamento», in alto fra i tasti della scheda.') + '</span>' +
           '<button type="button" class="btn-secondary" onclick="apriPianoRateale(\'' + esc(tabella) + '\', \'' +
-            esc(id) + '\', ' + (safeNum(importoDoc) || 0) + ', \'' + esc(String(nome || '').replace(/'/g, '')) + '\')">' +
+            esc(id) + '\', ' + (safeNum(importoDoc) || 0) + ', \'' + esc(String(nome || '').replace(/'/g, '')) + '\', \'' + esc(vb) + '\')">' +
             (rate.length ? '📅 Modifica il piano rateale' : '📅 Crea piano rateale') + '</button>') +
       // 103 — sulle vendite la storia la vede solo il titolare (CONT_103).
       ((tabella === 'tm_conta_fatture' && titolareCache !== true) ? '' :
@@ -27808,7 +27813,7 @@ function boxPagamentiHtml(tabella, id, importoDoc, verso, nome, valuta) {
         esc(String(nome || '').replace(/'/g, '')) + '\')">🕐 Storia</button>') +
     '</div>' +
     (rate.length
-      ? '<div class="card-title" style="margin-top:16px">📅 Rate</div>' + elencoRateHtml(tabella, id)
+      ? '<div class="card-title" style="margin-top:16px">📅 Rate</div>' + elencoRateHtml(tabella, id, vb)   // 105.5 — EUR dice EUR
       : '') +
   '</div>'
 }
