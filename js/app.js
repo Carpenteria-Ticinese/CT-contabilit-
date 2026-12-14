@@ -1099,6 +1099,7 @@ async function loadDaClassificare() {
         classMap[kc] = data[k]
         if (!totClass[kc]) totClass[kc] = { tot: 0, consegnata: false }
         totClass[kc].tot = round2(totClass[kc].tot + (safeNum(data[k].imponibile) || 0) + (safeNum(data[k].iva_importo) || 0))
+        if (data[k].imponibile != null || data[k].iva_importo != null) totClass[kc].conImporto = true   // 105.3
         if (data[k].stato === 'bloccato' || data[k].stato === 'esportato') totClass[kc].consegnata = true
       }
       // 88·3 — le quote per documento: la stessa mappa della pagina Cantieri,
@@ -1137,7 +1138,7 @@ async function loadDaClassificare() {
     if (mm.origine_tipo === 'spesa') speseDaClassPerId[String(mm.origine_id)] = mm   // 88
     var cls = classMap[mm.origine_tipo + ':' + mm.origine_id]
     var tc = totClass[mm.origine_tipo + ':' + mm.origine_id]   // 88
-    if (cls) { mm._class = cls; mm._totClass = tc ? tc.tot : null; mm._consegnata = !!(tc && tc.consegnata); classificati.push(mm) }
+    if (cls) { mm._class = cls; mm._totClass = tc ? tc.tot : null; mm._totClassConImporto = !!(tc && tc.conImporto); mm._consegnata = !!(tc && tc.consegnata); classificati.push(mm) }
     else if (scartoAttivo('scarto', mm.origine_tipo, mm.origine_id)) { /* scartata: sta nello storico */ }
     else { daClass.push(mm) }
   }
@@ -1296,6 +1297,7 @@ function renderListeDaClassificare() {
             (testoExtraRiga(m) ? '<div class="dim" style="font-size:11px;margin-top:2px">' + esc(testoExtraRiga(m)) + '</div>' : '') +
             notaRigaSpesaHtml(m) +   // 104
             avvisoSenzaGiornataHtml(m) +   // 86
+            avvisoSenzaFornitoreHtml(m) +   // 105.3
             giustificativoRigaHtml(m, false) +   // 88
           '</td>' +
           '<td class="num">' + fmtImporto(importoRiga(m), m.valuta) + '</td>' +
@@ -1364,6 +1366,8 @@ function renderListeDaClassificare() {
             avvisoSenzaGiornataHtml(cm) +
             giustificativoRigaHtml(cm, true) +   // 88
             avvisoCorrettaDopoHtml(cm, j) +   // 96
+            avvisoClassificatoDiversoHtml(cm, cm._totClassConImporto ? cm._totClass : null, '✏️ Riclassifica') +   // 105.3
+            avvisoSenzaFornitoreHtml(cm) +   // 105.3
           '</td>' +
           '<td class="num">' + fmtImporto(importoRiga(cm), cm.valuta) + importoAppCantieriHtml(cm) + '</td>' +
           '<td><span class="cod">' + esc(contoLabel(cc.conto_id)) + '</span></td>' +
@@ -1483,6 +1487,56 @@ function regiaSenzaGiornata(m, chiavi) {
   if (!chiavi || m.origine_tipo !== 'regia' || !m.operaio_id) return false
   return !chiavi[m.cantiere_id + '|' + m.operaio_id + '|' + m.data]
 }
+// 105.3 (RISPOSTE_DIRETTORE_14-12_0430 D) — una fattura d'acquisto senza fornitore (salvata da una strada che non lo
+// chiedeva, es. una lettura vecchia): negli elenchi si leggeva solo «—». Avviso giallo sulla riga, con dove si scrive.
+// Solo le fatture d'acquisto: un movimento scritto a mano può non avere un fornitore (entrate, banca).
+function avvisoSenzaFornitoreHtml(m) {
+  if (!m || m.origine_tipo !== 'acquisto') return ''
+  if (String(m.ente || '').trim()) return ''
+  return '<div class="avviso-origine avviso-giallo" role="note"><span aria-hidden="true">⚠️</span> <strong>Documento senza fornitore.</strong> ' +
+    'Scrivilo nella fattura: Acquisti → ✏️ Modifica.</div>'
+}
+
+// 105.3 (RISPOSTE_DIRETTORE_14-12_0430 H) — la classificazione che non fa il totale del documento. È un errore di
+// soldi: «Classificati CHF X su CHF Y», giallo, vicino al documento e al tasto per correggerla. Solo fatture,
+// fatture d'acquisto e movimenti scritti a mano: le spese dell'App Cantieri hanno già la loro «cifra classificata»
+// (88/96), che può essere diversa per scelta. `somma` = imponibile + IVA delle righe (null = righe senza importo).
+// Tolleranza 0.05: l'arrotondamento ai 5 centesimi non è un errore.
+var TOLLERANZA_CLASSIFICATO = 0.05
+// Vero oggi (letto nel codice, 105.3 G): «Costi e ricavi per conto» e «Fatturato per gruppo» dividono il TOTALE del
+// documento sulle righe; il «RIEPILOGO PER CONTO» del file per il commercialista somma la cifra CLASSIFICATA delle righe.
+var FRASE_DUE_CIFRE_CLASSIFICATO = 'Nella Situazione conta il totale del documento; nel riepilogo per conto del file per il ' +
+  'commercialista conta la cifra classificata: finché non la correggi, i due numeri non tornano.'
+function classificatoDiverso(m, somma) {
+  if (!m || ['fattura', 'acquisto', 'proprio'].indexOf(m.origine_tipo) === -1) return null
+  var tot = safeNum(m.importo)
+  if (tot == null || somma == null) return null
+  var diff = round2(somma - tot)
+  if (Math.abs(diff) <= TOLLERANZA_CLASSIFICATO + 0.000001) return null
+  return { classificato: round2(somma), totale: round2(tot), differenza: diff, valuta: String(m.valuta || 'CHF').toUpperCase() }
+}
+function avvisoClassificatoDiversoHtml(m, somma, nomeTasto) {
+  var x = classificatoDiverso(m, somma)
+  if (!x) return ''
+  var conta = (m.origine_tipo === 'fattura' || m.origine_tipo === 'acquisto')
+    ? ' ' + FRASE_DUE_CIFRE_CLASSIFICATO : ''
+  return '<div class="avviso-classificato" role="alert"><span aria-hidden="true">⚠️</span> <span><strong>Classificati ' +
+    esc(x.valuta + ' ' + fmtNumIt(x.classificato)) + ' su ' + esc(x.valuta + ' ' + fmtNumIt(x.totale)) + '</strong> ' +
+    '(differenza ' + esc(fmtNumIt(x.differenza)) + '): la classificazione non fa il totale del documento.' + conta +
+    ' Correggi con «' + esc(nomeTasto || '🏷 Riclassifica') + '».</span></div>'
+}
+// La somma classificata di un documento dalle righe in memoria (classRigheByKey). null: nessuna riga con importo.
+function sommaClassificataDi(origineTipo, origineId) {
+  var righe = classificazioniDi(origineTipo, origineId)
+  var conImporto = false, s = 0
+  righe.forEach(function (r) {
+    if (r.imponibile == null && r.iva_importo == null) return
+    conImporto = true
+    s += (safeNum(r.imponibile) || 0) + (safeNum(r.iva_importo) || 0)
+  })
+  return conImporto ? round2(s) : null
+}
+
 function avvisoSenzaGiornataHtml(m) {
   if (!m._senzaGiornata) return ''
   return '<div class="avviso-origine">⚠️ La giornata di questa regia non c\'è più nell\'App Cantieri (forse è stata ' +
@@ -2812,8 +2866,14 @@ function nomeCantiere(c, conStato) {
 }
 
 // Costruisce le <option> del conto (filtrate), con conti propri etichettati "mio".
-function buildContoOptions(filter, selectedId) {
-  var conti = contiCache || []
+// 105.3 — i conti non più proposti (3300) restano fuori dalla tendina, TRANNE quando il documento li usa già
+// (selectedId, o `tenere` per le righe di un documento diviso): così una classificazione vecchia si apre e si
+// rilegge com'è, e non cambia conto da sola.
+function buildContoOptions(filter, selectedId, tenere) {
+  var conti = (contiCache || []).filter(function (c) {
+    if (!eContoNonPiuProposto(c)) return true
+    return c.id === selectedId || (tenere || []).indexOf(c.id) !== -1
+  })
   var f = (filter || '').toLowerCase().trim()
   if (f) {
     conti = conti.filter(function (c) {
@@ -2825,7 +2885,8 @@ function buildContoOptions(filter, selectedId) {
   function opt(c) {
     var sel = (selectedId && c.id === selectedId) ? ' selected' : ''
     var mio = c.azienda_id != null ? ' — mio' : ''
-    return '<option value="' + esc(c.id) + '"' + sel + '>' + esc(c.codice_conto + ' · ' + c.descrizione + mio) + '</option>'
+    var vecchio = eContoNonPiuProposto(c) ? ' — non più proposto' : ''   // 105.3
+    return '<option value="' + esc(c.id) + '"' + sel + '>' + esc(c.codice_conto + ' · ' + c.descrizione + mio + vecchio) + '</option>'
   }
   if (!contiCache || !contiCache.length) {
     return '<option value="">⚠️ Piano dei conti non caricato — ricarica la pagina</option>'
@@ -3238,15 +3299,38 @@ async function createCustomConto() {
 
 // ── Suggerimento ultimo-usato (solo proposta) ────────────────────────────────
 async function suggestClassificazione(mov) {
+  // 105.3 — una fattura d'acconto (collegata a una rata «Acconto» o «Acconto intermedio»): conto 2200.
+  var acc = await consiglioAcconto(mov)
+  if (acc) return acc
   // 89·6 — la fattura letta dall'AI porta il SUO conto proposto: viene prima
   // dell'ultima classificazione simile. È una proposta: si conferma o si cambia.
-  if (mov && mov.origine_tipo === 'acquisto' && mov._conto_proposto) {
+  if (mov && mov.origine_tipo === 'acquisto' && mov._conto_proposto && !eContoNonPiuProposto(contoPianoDaId(mov._conto_proposto))) {
     return { conto_id: mov._conto_proposto, codice_iva_id: mov.codice_iva_id || null, iva_inclusa: true, _daLettura: true }
   }
   // 104 — l'ordine: stessa descrizione, poi stesso tipo di spesa. La lettura AI solo col tasto: costa.
+  // 105.3 — un consiglio sul conto non più proposto (3300) non si dà: si sceglie a mano.
   var uguale = await consiglioDaDescrizione(mov)
-  if (uguale) return Object.assign({}, uguale, { _fonte: 'descrizione' })
-  return consiglioDaTipoSpesa(mov)
+  if (uguale && !eContoNonPiuProposto(contoPianoDaId(uguale.conto_id))) return Object.assign({}, uguale, { _fonte: 'descrizione' })
+  var tipo = consiglioDaTipoSpesa(mov)
+  return (tipo && !eContoNonPiuProposto(contoPianoDaId(tipo.conto_id))) ? tipo : null
+}
+
+// 105.3 (RISPOSTE_DIRETTORE_14-12_0450 p.3) — la fattura nata da una rata d'acconto propone il 2200 «Acconti
+// ricevuti da clienti». La rata si legge come in giorniDiFatturaDb. Il saldo NON propone niente qui (il passaggio
+// degli acconti a ricavo con la fattura finale è nel blocco 4). Una lettura che non riesce: nessun consiglio.
+async function consiglioAcconto(mov) {
+  if (!mov || mov.origine_tipo !== 'fattura' || !mov.origine_id) return null
+  if ((safeNum(mov.importo) || 0) < 0) return null   // una nota di credito non è un acconto
+  var conto = contoPerCodice(CONTO_ACCONTI_CLIENTI)
+  if (!conto) return null
+  try {
+    var rR = await sb.from('tm_conta_cantiere_acconti').select('id, ordine, tipo').eq('fattura_id', mov.origine_id)
+    if (rR.error) rR = await sb.from('tm_conta_cantiere_acconti').select('id, ordine').eq('fattura_id', mov.origine_id)
+    if (rR.error || !(rR.data || []).length) return null
+    var tipo = tipoDiRata(rR.data[0])
+    if (tipo !== 'acconto' && tipo !== 'intermedia') return null
+    return { conto_id: conto.id, iva_inclusa: true, _fonte: 'acconto', _rata: rR.data[0].ordine, _tipoRata: tipo }
+  } catch (_) { return null }
 }
 
 // 104 — l'ultima spesa dello stesso tipo già classificata. «Altro» non dice niente: non si usa.
@@ -3327,7 +3411,10 @@ function applySuggestion(s) {
   if (sg) {
     var conto = (contiCache || []).filter(function (c) { return c.id === s.conto_id })[0]
     sg.style.display = 'block'
-    sg.innerHTML = (s._daLettura ? '🤖 <strong>Proposta della lettura AI</strong> della fattura'   // 89·6
+    sg.innerHTML = (s._fonte === 'acconto'   // 105.3
+                   ? '💡 <strong>Consiglio</strong>: è una fattura d\'acconto (rata ' + esc(String(s._rata || '')) + ', ' +
+                     esc(TIPI_RATA[s._tipoRata] || 'Acconto') + '). L\'acconto non è ricavo finché il lavoro non è fatto'
+                 : s._daLettura ? '🤖 <strong>Proposta della lettura AI</strong> della fattura'   // 89·6
                  : s._fonte === 'tipo' ? '💡 <strong>Consiglio</strong> dall\'ultima spesa di tipo «' + esc(s._tipo) + '» già classificata'   // 104
                  : '💡 <strong>Consiglio</strong> da una spesa già classificata con la stessa descrizione') +
       (conto ? ': conto ' + esc(conto.codice_conto + ' · ' + conto.descrizione) : '') +
@@ -3431,7 +3518,8 @@ function disegnaDivisione() {
   var cont = el('cls-div-righe')
   if (!cont) return
   var ivaOpts = buildIvaOptions(null)
-  var contoOpts = buildContoOptions('', null)
+  // 105.3 — i conti già usati dalle righe restano nella tendina anche se non più proposti (3300).
+  var contoOpts = buildContoOptions('', null, divisioneRighe.map(function (r) { return r.conto_id }))
 
   var righe = divisioneRighe.map(function (r, i) {
     return '<div class="cls-div-riga">' +
@@ -12610,6 +12698,7 @@ function statoEAvvisoAcquisto(a) {
   var cf = avvisoConfermaAcquisto(a)   // 79·1
   var bo = badgeOrdine(a)   // 89·7
   return badgePagamentoConResiduo('uscita', a.stato_pagamento, 'tm_conta_fatture_acquisto', a.id, a.importo, a.valuta) +
+    (String(a.fornitore || '').trim() ? '' : ' ' + badge('warn', '⚠️ Senza fornitore: scrivilo con ✏️ Modifica')) +   // 105.3 (D)
     (bo ? ' ' + bo : '') +
     (av ? ' ' + av : '') +
     (cf ? ' ' + badge('err', '⚠️ ' + testoAvvisoConferma(cf, true)) : '')
@@ -18403,6 +18492,25 @@ function mappaRicaviHtml() {
   }).join('')
 }
 
+// ══ 105.3 — GLI ACCONTI: IL 2200 NON È RICAVO, IL 3300 NON SI PROPONE PIÙ ════════════════════════════════════
+// Decisione del Direttore (RISPOSTE_DIRETTORE_14-12_0450, regola di Umberto del 2.12): l'acconto per un lavoro non
+// ancora fatto è un anticipo del cliente, conto 2200 «Acconti ricevuti da clienti» (passivo), mai ricavo subito.
+// Il 3300 «Acconto per lavori» non si propone più per i documenti nuovi: NON si cancella e NON si cambia nel
+// database (lo usano già 8 documenti, che si vedono e si leggono come prima). Qui si cambia solo come si MOSTRA.
+var CONTO_ACCONTI_CLIENTI = '2200'
+var CONTI_NON_PIU_PROPOSTI = ['3300']
+function contoPianoDaId(contoId) {
+  if (!contoId) return null
+  return (contiCache || []).filter(function (x) { return x.id === contoId })[0] || null
+}
+function eContoAccontiClienti(contoId) {
+  var c = contoPianoDaId(contoId)
+  return !!(c && String(c.codice_conto) === CONTO_ACCONTI_CLIENTI)
+}
+function eContoNonPiuProposto(c) {
+  return !!(c && CONTI_NON_PIU_PROPOSTI.indexOf(String(c.codice_conto)) !== -1)
+}
+
 // ── I ricavi per gruppo ─────────────────────────────────────────────────────
 // Le righe da cui prendere il gruppo di un documento di ricavo. Una nota di
 // credito senza righe di classificazione sue prende quelle della FATTURA CHE
@@ -18429,10 +18537,13 @@ function calcolaRicaviPerGruppo(ds, da, a) {
   var d = docsPeriodo(ds, da, a)
   var t = totaliSezioni(d)
   var per = {}
-  function acc(codice, importo, docKey) {
+  // 105.3 — «di cui acconti per lavori non ancora fatti» (conto 2200) e «di cui sul vecchio 3300», per gruppo.
+  function acc(codice, importo, docKey, contoId) {
     var k = codice || '__nessuno__'
-    if (!per[k]) per[k] = { codice: codice || null, importo: 0, docs: {} }
+    if (!per[k]) per[k] = { codice: codice || null, importo: 0, acconti: 0, vecchio: 0, docs: {} }
     per[k].importo += importo
+    if (eContoAccontiClienti(contoId)) per[k].acconti += importo
+    else if (eContoNonPiuProposto(contoPianoDaId(contoId))) per[k].vecchio += importo
     per[k].docs[docKey] = true
   }
   function doc(f, segno) {
@@ -18440,7 +18551,7 @@ function calcolaRicaviPerGruppo(ds, da, a) {
     var q = ripartisci(safeNum(f.totale) || 0, r.righe)
     for (var i = 0; i < r.righe.length; i++) {
       var c = r.righe[i]
-      acc(r.manuale || gruppoDelConto(c ? c.conto_id : null), segno * q[i], 'fattura:' + f.id)
+      acc(r.manuale || gruppoDelConto(c ? c.conto_id : null), segno * q[i], 'fattura:' + f.id, c ? c.conto_id : null)
     }
   }
   d.vendite.forEach(function (f) { doc(f, 1) })
@@ -18448,7 +18559,8 @@ function calcolaRicaviPerGruppo(ds, da, a) {
 
   var lista = Object.keys(per).map(function (k) {
     var g = per[k]
-    return { codice: g.codice, importo: round2(g.importo), nDocs: Object.keys(g.docs).length }
+    return { codice: g.codice, importo: round2(g.importo), acconti: round2(g.acconti), vecchio: round2(g.vecchio),
+             nDocs: Object.keys(g.docs).length }
   })
   // «Non assegnato» sempre in fondo: non è un gruppo, è un lavoro che manca.
   lista.sort(function (x, y) {
@@ -18457,6 +18569,8 @@ function calcolaRicaviPerGruppo(ds, da, a) {
     return y.importo - x.importo
   })
   var totale = round2(lista.reduce(function (s, g) { return s + g.importo }, 0))
+  var accontiTot = round2(lista.reduce(function (s, g) { return s + g.acconti }, 0))   // 105.3
+  var vecchioTot = round2(lista.reduce(function (s, g) { return s + g.vecchio }, 0))   // 105.3
   var atteso = round2(t.vendite + t.note)      // come la 60: le note sono già negative
   // 104.7 — le fatture e le note in EUR/USD senza cambio: fuori dai ricavi in franchi, e dette.
   var fuori = nuovoFuoriCambio()
@@ -18464,7 +18578,7 @@ function calcolaRicaviPerGruppo(ds, da, a) {
     segnaFuoriCambio(fuori, 'fattura:' + f.id, f.valuta, (f.tipo === 'nota_credito' ? -1 : 1) * (safeNum(f.totale) || 0),
                      (f.numero ? 'Fattura ' + f.numero + ' ' : '') + (f.cliente_nome || ''), f.data_emissione)
   })
-  return { gruppi: lista, totale: totale, fuoriCambio: fuori, erroreCambi: d.erroreCambi,
+  return { gruppi: lista, totale: totale, acconti: accontiTot, vecchio: vecchioTot, fuoriCambio: fuori, erroreCambi: d.erroreCambi,
            verifica: { calcolato: totale, atteso: atteso, ok: Math.abs(totale - atteso) < 0.005 } }
 }
 
@@ -18472,17 +18586,22 @@ function renderRicaviPerGruppo(p) {
   var cont = el('cru-ricavi-gruppo')
   if (!cont) return
   if (!perContoDataset) {
-    cont.innerHTML = '<div class="cru-vuoto">❌ Ricavi non leggibili: ' + esc(perContoErrore || 'dati dell\'export non letti') + '.</div>'
+    cont.innerHTML = '<div class="cru-vuoto">❌ Fatturato non leggibile: ' + esc(perContoErrore || 'dati dell\'export non letti') + '.</div>'
     return
   }
   if (!p.da || !p.a || p.da > p.a) { cont.innerHTML = '<div class="cru-vuoto">Scegli un periodo valido (da / a).</div>'; return }
   var r = calcolaRicaviPerGruppo(perContoDataset, p.da, p.a)
-  var avvisoCambioRG = avvisoCambioHtml(r.fuoriCambio, 'nei ricavi in franchi qui sotto', r.erroreCambi, '', true)   // 104.7 (F5: numeri come il file)
+  var avvisoCambioRG = avvisoCambioHtml(r.fuoriCambio, 'nel fatturato in franchi qui sotto', r.erroreCambi, '', true)   // 104.7 (F5: numeri come il file)
   if (!r.gruppi.length) {
-    cont.innerHTML = avvisoCambioRG + '<div class="cru-vuoto">' + (r.fuoriCambio.n ? 'Nessun ricavo in franchi in questo periodo.' : 'Nessun ricavo in questo periodo.') + '</div>'
+    cont.innerHTML = avvisoCambioRG + '<div class="cru-vuoto">' + (r.fuoriCambio.n ? 'Nessuna fattura in franchi emessa in questo periodo.' : 'Nessuna fattura emessa in questo periodo.') + '</div>'
     return
   }
   var totale = r.totale
+  // 105.3 (RISPOSTE_DIRETTORE_14-12_0430 B) — sotto ogni gruppo e nel totale: quanto sono acconti per lavori non ancora fatti.
+  function diCuiAcconti(importo) {
+    return '<span class="gruppo-dicui">di cui acconti per lavori non ancora fatti (conto ' + CONTO_ACCONTI_CLIENTI + '): <strong>' +
+      esc(fmtNumIt(importo)) + ' CHF</strong></span>'
+  }
   var righe = r.gruppi.map(function (g) {
     var perc = totale ? (g.importo / totale * 100) : 0
     var nonAss = !g.codice
@@ -18497,20 +18616,47 @@ function renderRicaviPerGruppo(p) {
       '</span>' +
       '<span class="gruppo-barra-sfondo"><span class="gruppo-barra" style="width:' + larghezza.toFixed(1) + '%"></span></span>' +
       '<span class="dim" style="font-size:12px">' + g.nDocs + (g.nDocs === 1 ? ' documento' : ' documenti') + '</span>' +
+      diCuiAcconti(g.acconti) +
     '</div>'
   }).join('')
   var ver = r.verifica.ok
     ? '<div class="cant-sub">✅ La somma dei gruppi fa ' + esc(fmtNumIt(r.verifica.calcolato)) +
-      ' CHF, come i ricavi del periodo (fatture meno note di credito).</div>'
+      ' CHF, come il fatturato del periodo (fatture meno note di credito).</div>'
     : '<div class="nota-cruscotto avviso" style="margin:10px 0 0"><span aria-hidden="true">⚠️</span><span>' +
-      'La somma dei gruppi fa ' + esc(fmtNumIt(r.verifica.calcolato)) + ' CHF, i ricavi del periodo sono ' +
+      'La somma dei gruppi fa ' + esc(fmtNumIt(r.verifica.calcolato)) + ' CHF, il fatturato del periodo è ' +
       esc(fmtNumIt(r.verifica.atteso)) + ' CHF: differenza ' +
       esc(fmtNumIt(round2(r.verifica.calcolato - r.verifica.atteso))) + ' CHF.</span></div>'
   var mappaAvviso = mappaContoGruppoPresente ? '' :
     '<div class="cant-sub">ℹ️ SQL_FASE72 non lanciato: i conti svizzeri non hanno ancora un gruppo di ricavo, e compaiono sotto «Non assegnato».</div>'
-  cont.innerHTML = avvisoCambioRG + '<div class="cant-sub" style="margin-bottom:8px">Totale ricavi del periodo: <strong>' +
-    esc(fmtNumIt(totale)) + ' CHF</strong>. Documenti emessi, non incassi.</div>' +
-    righe + ver + mappaAvviso
+  var totaleAcconti = '<div class="gruppo-totale-acconti">' + diCuiAcconti(r.acconti).replace('di cui', 'Nel totale, di cui') +
+    (Math.abs(r.vecchio) >= 0.005
+      ? '<span class="gruppo-dicui">e sul vecchio conto 3300 «Acconto per lavori» (non più proposto, da sistemare): <strong>' +
+        esc(fmtNumIt(r.vecchio)) + ' CHF</strong></span>'
+      : '') + '</div>'
+  var ponte = frasePonteFatturatoRicavi(perContoDataset, p.da, p.a)
+  cont.innerHTML = avvisoCambioRG + '<div class="cant-sub" style="margin-bottom:8px">Fatturato del periodo: <strong>' +
+    esc(fmtNumIt(totale)) + ' CHF</strong> — fatture emesse meno note di credito, per data della fattura. Documenti emessi, non incassi.</div>' +
+    righe + totaleAcconti + ver + (ponte ? '<div class="cant-sub">' + esc(ponte) + '</div>' : '') + mappaAvviso
+}
+
+// 105.3 (RISPOSTE_DIRETTORE_14-12_0430 B) — un nome per ogni numero: «Fatturato» (fatture emesse meno note) e «Ricavi»
+// (la tabella per conto) sono due numeri diversi. La frase dice da dove viene la differenza, con le cifre vere.
+// Se i pezzi non tornano al centesimo non scrive niente: lo dice già la verifica rossa della tabella.
+function frasePonteFatturatoRicavi(ds, da, a) {
+  var pc = calcolaPerConto(ds, da, a)
+  var s = pc.sezioni
+  var fatturato = round2(s.vendite + s.note)
+  var sconti = round2(s.scontiRicavi || 0), perdite = round2(s.perditeRicavi || 0), acconti = round2(pc.acconti.tot.tot)
+  var ricavi = round2(pc.ricavi.tot.tot)
+  if (Math.abs(round2(fatturato - sconti - perdite - acconti) - ricavi) >= 0.005) return ''
+  if (!sconti && !perdite && !acconti) return 'Fatturato ' + fmtNumIt(fatturato) + ' CHF = Ricavi ' + fmtNumIt(ricavi) +
+    ' CHF nella tabella «Costi e ricavi per conto»: nel periodo non ci sono sconti di cassa, perdite su crediti né acconti per lavori non ancora fatti.'
+  return 'Perché il Fatturato (' + fmtNumIt(fatturato) + ' CHF) non è uguale ai Ricavi della tabella «Costi e ricavi per conto» (' +
+    fmtNumIt(ricavi) + ' CHF): ' + fmtNumIt(fatturato) +
+    (sconti ? ' − sconti di cassa ' + fmtNumIt(sconti) : '') +
+    (perdite ? ' − perdite su crediti ' + fmtNumIt(perdite) : '') +
+    (acconti ? ' − acconti per lavori non ancora fatti (conto ' + CONTO_ACCONTI_CLIENTI + ') ' + fmtNumIt(acconti) : '') +
+    ' = ' + fmtNumIt(ricavi) + ' CHF.'
 }
 
 function stampaElencoCodici() {
@@ -19622,6 +19768,7 @@ function renderCruscotto() {
 
   renderAvvisoCambioCruscotto(t.fuori)
   renderRiquadri(t)
+  renderFattureDelPeriodo(p)    // 105.3 — Fatturato e Acquisti del periodo (per data della fattura)
   renderSaldoPeriodo(t)
   renderIvaRiga(p)
   renderDifferenzaIva(p)        // FASE 24 - l'indicatore, sotto la riga IVA
@@ -19670,6 +19817,44 @@ function renderRiquadri(t) {
   )
 }
 
+// 105.3 (RISPOSTE_DIRETTORE_14-12_0430 A) — Situazione: mancava il fatturato. Due riquadri in più, sotto i quattro di
+// cassa: «Fatturato (fatture emesse)» e «Acquisti (fatture ricevute)». Contano le FATTURE con la data nel periodo,
+// pagate o no: stessi documenti e stessa regola dell'export per il commercialista (docsPeriodo, totaliSezioni), quindi
+// il Fatturato è lo stesso numero di «Fatturato per gruppo» qui sotto. Speso/Incassato/Da pagare/Da incassare/Saldo
+// restano come prima.
+function calcolaFattureDelPeriodo(ds, da, a) {
+  var d = docsPeriodo(ds, da, a)
+  var t = totaliSezioni(d)
+  var fcd = d.fuoriCambioDoc || {}
+  return {
+    fatturato: { importo: round2(t.vendite + t.note), righe: d.vendite.concat(d.note),
+                 fuori: (fcd.vendite || []).length + (fcd.note || []).length },
+    acquisti:  { importo: t.acquisti, righe: d.acquisti.slice(), fuori: (fcd.acquisti || []).length }
+  }
+}
+function renderFattureDelPeriodo(p) {
+  var b = boxDopo('cru-riquadri', 'cru-riquadri-fatture')   // boxDopo (6635) gli dà la classe degli elenchi: qui la sua
+  if (!b) return
+  b.className = 'cru-fatture-periodo'
+  if (!perContoDataset) {
+    b.innerHTML = '<div class="cru-vuoto">❌ Fatturato e acquisti non leggibili: ' + esc(perContoErrore || 'dati dell\'export non letti') + '.</div>'
+    return
+  }
+  if (!p.da || !p.a || p.da > p.a) { b.innerHTML = ''; return }
+  var f = calcolaFattureDelPeriodo(perContoDataset, p.da, p.a)
+  function notaFuori(n) {
+    return n ? '<div class="cru-box-nota giallo"><span aria-hidden="true">⚠️</span> ' + n +
+      (n === 1 ? ' documento in valuta senza cambio: fuori dal totale' : ' documenti in valuta senza cambio: fuori dal totale') + '</div>' : ''
+  }
+  b.innerHTML =
+    '<div class="cru-riquadri-titolo">📄 Fatture del periodo — per data della fattura, pagate o no</div>' +
+    '<div class="cru-riquadri">' +
+      boxCruscotto('cru-box-fatturato', 'entrata', '📤', 'Fatturato (fatture emesse)', f.fatturato).replace('</button>', notaFuori(f.fatturato.fuori) + '</button>') +
+      boxCruscotto('cru-box-acquisti', 'uscita', '📥', 'Acquisti (fatture ricevute)', f.acquisti).replace('</button>', notaFuori(f.acquisti.fuori) + '</button>') +
+    '</div>' +
+    '<div class="cant-sub" style="margin:-6px 0 14px">Fatturato = fatture emesse meno note di credito (anche gli acconti). ' +
+      'Acquisti = fatture dei fornitori confermate. Non sono soldi entrati o usciti: quelli sono Incassato e Speso.</div>'
+}
 // Il saldo del periodo: quanto e' rimasto, fra quello che e' entrato e quello
 // che e' uscito. Stessa regola di cassa dei quattro riquadri: conta la data in
 // cui il denaro si e' mosso, non quella dei documenti.
@@ -20101,6 +20286,10 @@ function apriElencoCruscotto(quale, param) {
   } else if (quale === 'cru-box-daincassare') {
     righe = t.daIncassare.righe; titolo = '🔵 Da incassare'
     sotto = 'Tutto quello che resta da incassare, a qualunque data: questo elenco non dipende dal periodo scelto.'
+  } else if (quale === 'cru-box-fatturato' || quale === 'cru-box-acquisti') {
+    // 105.3 — le fatture del periodo: dall'export, una riga per documento.
+    elencoFattureDelPeriodo(quale, p)
+    return
   } else if (quale === 'gruppo') {
     var g = calcolaGruppi(t.speso.righe).filter(function (x) { return (x.codice || '') === (param || '') })[0]
     righe = g ? g.righe : []
@@ -20130,6 +20319,33 @@ function apriElencoCruscotto(quale, param) {
     }).join(''))
   }
 
+  var card = el('cru-elenco-card')
+  if (card) { card.style.display = 'block'; card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }) }
+}
+
+// 105.3 — l'elenco dei riquadri «Fatturato» e «Acquisti»: numero, data, cliente o fornitore, importo in franchi.
+function elencoFattureDelPeriodo(quale, p) {
+  var vendite = quale === 'cru-box-fatturato'
+  var righe = []
+  if (perContoDataset && p.da && p.a && p.da <= p.a) {
+    var f = calcolaFattureDelPeriodo(perContoDataset, p.da, p.a)
+    righe = (vendite ? f.fatturato.righe : f.acquisti.righe).slice()
+  }
+  if (el('cru-elenco-titolo')) el('cru-elenco-titolo').textContent = vendite ? '📤 Fatturato (fatture emesse)' : '📥 Acquisti (fatture ricevute)'
+  if (el('cru-elenco-sottotitolo')) el('cru-elenco-sottotitolo').textContent = (vendite
+    ? 'Fatture e note di credito emesse fra il ' : 'Fatture dei fornitori con la data fra il ') + fmtDate(p.da) + ' e il ' + fmtDate(p.a) + ', pagate o no.'
+  righe.sort(function (x, y) { return String(y.data_emissione || y.data || '').localeCompare(String(x.data_emissione || x.data || '')) })
+  html('cru-elenco', !righe.length ? '<div class="cru-vuoto">Nessun documento in questo elenco.</div>' : righe.map(function (x) {
+    var nota = x.tipo === 'nota_credito'
+    var nome = vendite ? (x.cliente_nome || '') : (x.fornitore || '')
+    var imp = vendite ? (nota ? -(safeNum(x.totale) || 0) : (safeNum(x.totale) || 0)) : (safeNum(x.importo) || 0)
+    return '<div class="cru-elenco-riga">' +
+      '<span class="cru-elenco-nome">' + (nome ? esc(nome) : (vendite ? '—' : '— ' + badge('warn', '⚠️ Senza fornitore'))) + '</span>' +
+      '<span class="cru-elenco-meta">' + esc(fmtDate(x.data_emissione || x.data)) + ' · ' +
+        esc(vendite ? (nota ? 'Nota di credito ' : 'Fattura ') + (x.numero || '') : 'N. ' + (x.numero_fornitore || '—')) + '</span>' +
+      '<span class="cru-elenco-imp">' + esc(fmtNumIt(imp)) + ' CHF</span>' +
+    '</div>'
+  }).join(''))
   var card = el('cru-elenco-card')
   if (card) { card.style.display = 'block'; card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }) }
 }
@@ -21164,12 +21380,17 @@ function fuoriDellaSezione(d, nomeSezione) {
   })
   return f
 }
+// 105.3 (D) — al posto del solo «—»: una fattura d'acquisto senza fornitore lo dice.
+function nomeMancanteFuori(chiave) {
+  return /^(acquisto|tm_conta_fatture_acquisto):/.test(String(chiave || ''))
+    ? '— ⚠️ senza fornitore (scrivilo nel documento)' : '—'
+}
 // L'elenco dei documenti fuori: al massimo 10, poi «e altri N».
-function elencoFuoriCambio(f, max) {
+function elencoFuoriCambio(f, max, schermo) {   // 105.3 — schermo: il nome mancante si dice (il file resta com'era)
   max = max || 10
   var l = f.righe.slice().sort(function (a, b) { return String(a.data).localeCompare(String(b.data)) })
   var testi = l.slice(0, max).map(function (x) {
-    return (x.data ? fmtDate(x.data) + ' · ' : '') + (x.nome || '—') + ' · ' + fmtNumIt(x.importo) + ' ' + x.valuta + ' · manca il cambio'
+    return (x.data ? fmtDate(x.data) + ' · ' : '') + (String(x.nome || '').trim() || (schermo ? nomeMancanteFuori(x.chiave) : '—')) + ' · ' + fmtNumIt(x.importo) + ' ' + x.valuta + ' · manca il cambio'
   })
   if (l.length > max) testi.push('e altri ' + (l.length - max))
   return testi
@@ -21194,7 +21415,7 @@ function avvisoCambioHtml(f, dove, erroreValute, coda, comeIlFile) {
   if (f && f.n) {
     parti.push('<div class="nota-cruscotto avviso avviso-cambio" role="alert"><span aria-hidden="true">💱</span><span>' +
       '<b>' + esc(testoAvvisoCambio(f, dove)) + '</b>' + (coda ? ' ' + esc(coda) : '') +
-      '<br>' + elencoFuoriCambio(f).map(esc).join('<br>') + '</span></div>')
+      '<br>' + elencoFuoriCambio(f, 10, true).map(esc).join('<br>') + '</span></div>')
   }
   return parti.join('')
 }
@@ -21595,6 +21816,7 @@ function validaConto(codice) {
   if (!codice) return null
   var t = String(codice).trim()
   var c = (contiCache || []).filter(function (x) { return String(x.codice_conto) === t })[0]
+  if (eContoNonPiuProposto(c)) return null   // 105.3 — il 3300 non si propone più
   return c || null
 }
 
@@ -27392,6 +27614,8 @@ function boxClassificazioneHtml(tabella, doc) {
       '<span class="class-val">' + esc(valore) + '</span></div>'
   }
 
+  // 105.3 — H: la classificazione che non fa il totale, accanto al tasto «Riclassifica».
+  var avvisoTot = avvisoClassificatoDiversoHtml(m, sommaClassificataDi(m.origine_tipo, m.origine_id), '🏷 Riclassifica')
   return '<div class="card">' +
     '<div class="card-title">🏷 Classificazione</div>' +
     riga('Conto',    contoLabel(c.conto_id)) +
@@ -27400,6 +27624,7 @@ function boxClassificazioneHtml(tabella, doc) {
     riga('IVA',      ivaLabel(c.codice_iva_id)) +
     (c.note ? riga('Note', c.note) : '') +
     '<div class="class-stato">' + statoBadge(c.stato) + '</div>' +
+    avvisoTot +
     '<div class="form-actions" style="margin-top:12px">' + azione + '</div>' +
   '</div>'
 }
@@ -27719,7 +27944,7 @@ var perContoMostraTutti = false // anche i conti a zero nel periodo
 function calcolaPerConto(ds, da, a) {
   var d = docsPeriodo(ds, da, a)
   var t = totaliSezioni(d)
-  var conti = { ricavi: {}, costi: {} }
+  var conti = { ricavi: {}, costi: {}, acconti: {} }   // 105.3 — il 2200 delle fatture: fuori dai ricavi, blocco suo
 
   function acc(lato, contoId, netto, iva, tot, docKey, senzaImporto) {
     var k = contoId || '__nc__'
@@ -27740,7 +27965,8 @@ function calcolaPerConto(ds, da, a) {
     var qTot = ripartisci(safeNum(f.totale) || 0, righe)
     for (var i = 0; i < righe.length; i++) {
       var c = righe[i]
-      acc('ricavi', c ? c.conto_id : null, segno * qImp[i], segno * qIva[i], segno * qTot[i],
+      // 105.3 (RISPOSTE_DIRETTORE_14-12_0430 C) — il 2200 è un debito verso il cliente (lavoro ancora da fare), non un ricavo.
+      acc((c && eContoAccontiClienti(c.conto_id)) ? 'acconti' : 'ricavi', c ? c.conto_id : null, segno * qImp[i], segno * qIva[i], segno * qTot[i],
           'fattura:' + f.id, !!(c && c.imponibile == null))
     }
   }
@@ -27807,17 +28033,56 @@ function calcolaPerConto(ds, da, a) {
     righe.sort(function (x, y) { return contoLabel(x.conto_id).localeCompare(contoLabel(y.conto_id)) })
     return { righe: righe, nonClassificato: nc, tot: { netto: round2(tot.netto), iva: round2(tot.iva), tot: round2(tot.tot) } }
   }
-  var ricavi = chiudi('ricavi'), costi = chiudi('costi')
+  var ricavi = chiudi('ricavi'), costi = chiudi('costi'), acconti = chiudi('acconti')   // 105.3
   var attesoRicavi = round2(t.vendite + t.note - t.perditeRicavi - (t.scontiRicavi || 0))   // le note sono gia' negative · 91
   var attesoCosti  = round2(t.acquisti + t.spese + t.perditeCosti + (t.scontiCosti || 0))   // 84 · 91
+  // 105.3 — la verifica con l'export: ricavi + acconti (2200) = vendite + note − perdite − sconti. L'IVA ricevuta
+  // comprende anche quella sugli acconti: è IVA incassata dal cliente, come prima.
+  var ricaviPiuAcconti = round2(ricavi.tot.tot + acconti.tot.tot)
   return {
-    d: d, sezioni: t, ricavi: ricavi, costi: costi, fuori: fuori,
-    ivaRicevuta: ricavi.tot.iva, ivaPagata: costi.tot.iva,
+    d: d, sezioni: t, ricavi: ricavi, costi: costi, acconti: acconti, fuori: fuori,
+    ivaRicevuta: round2(ricavi.tot.iva + acconti.tot.iva), ivaPagata: costi.tot.iva,
     verifica: {
-      ricavi: { calcolato: ricavi.tot.tot, atteso: attesoRicavi, ok: Math.abs(ricavi.tot.tot - attesoRicavi) < 0.005 },
+      ricavi: { calcolato: ricaviPiuAcconti, atteso: attesoRicavi, ok: Math.abs(ricaviPiuAcconti - attesoRicavi) < 0.005 },
       costi:  { calcolato: costi.tot.tot,  atteso: attesoCosti,  ok: Math.abs(costi.tot.tot  - attesoCosti)  < 0.005 }
     }
   }
+}
+
+// 105.3 (H) — i documenti del periodo la cui classificazione non fa il totale (fatture, note, acquisti). Nella valuta
+// del documento, come le righe di classificazione. Per l'elenco giallo sotto le tabelle per conto.
+function documentiClassificatiDiversi(ds, d) {
+  var out = []
+  function somma(tipo, id) {
+    var l = (ds.classRighe || {})[tipo + ':' + id] || [], con = false, z = 0
+    l.forEach(function (r) {
+      if (r.imponibile == null && r.iva_importo == null) return
+      con = true; z += (safeNum(r.imponibile) || 0) + (safeNum(r.iva_importo) || 0)
+    })
+    return con ? round2(z) : null
+  }
+  ;(d.vendite || []).concat(d.note || []).forEach(function (f) {
+    var tot = f._cambio ? f._totaleDoc : (safeNum(f.totale) || 0)
+    if (f.tipo === 'nota_credito') tot = -tot
+    var x = classificatoDiverso({ origine_tipo: 'fattura', importo: tot, valuta: f._valutaDoc || f.valuta }, somma('fattura', f.id))
+    if (x) out.push(Object.assign(x, { nome: (f.tipo === 'nota_credito' ? 'Nota di credito ' : 'Fattura ') + (f.numero || '') + ' ' + (f.cliente_nome || ''), data: f.data_emissione }))
+  })
+  ;(d.acquisti || []).forEach(function (a) {
+    var tot = a._cambio ? a._totaleDoc : (safeNum(a.importo) || 0)
+    var x = classificatoDiverso({ origine_tipo: 'acquisto', importo: tot, valuta: a._valutaDoc || a.valuta }, somma('acquisto', a.id))
+    if (x) out.push(Object.assign(x, { nome: 'Acquisto ' + (a.fornitore || '— senza fornitore') + (a.numero_fornitore ? ' n. ' + a.numero_fornitore : ''), data: a.data }))
+  })
+  return out.sort(function (x, y) { return String(x.data || '').localeCompare(String(y.data || '')) })
+}
+function avvisoClassificatiDiversiHtml(lista) {
+  if (!lista.length) return ''
+  return '<div class="nota-cruscotto avviso" role="alert" style="margin:12px 0 0"><span aria-hidden="true">⚠️</span><span>' +
+    (lista.length === 1 ? '1 documento classificato' : lista.length + ' documenti classificati') +
+    ' con una cifra diversa dal suo totale. ' + esc(FRASE_DUE_CIFRE_CLASSIFICATO) + ' ' +
+    'Si corregge dalla scheda del documento, con «🏷 Riclassifica».<br>' +
+    lista.slice(0, 10).map(function (x) {
+      return esc(fmtDate(x.data) + ' · ' + x.nome + ': classificati ' + x.valuta + ' ' + fmtNumIt(x.classificato) + ' su ' + x.valuta + ' ' + fmtNumIt(x.totale))
+    }).join('<br>') + (lista.length > 10 ? '<br>e altri ' + (lista.length - 10) : '') + '</span></div>'
 }
 
 function togglePerContoTutti() {
@@ -27861,11 +28126,11 @@ function renderPerConto(p) {
   }
 
   // ── Le due tabelle
-  function tabella(titolo, lato, blocco, attesoTesto, ver) {
-    var tipoAtteso = lato === 'ricavi' ? 'ricavo' : 'costo'
+  function tabella(titolo, lato, blocco, attesoTesto, ver, etichettaTotale, notaSotto) {
+    var tipoAtteso = lato === 'ricavi' ? 'ricavo' : lato === 'costi' ? 'costo' : null   // 105.3 — acconti: nessun tipo atteso
     var righe = blocco.righe.slice()
     var zeriNascosti = 0
-    if (perContoMostraTutti) {
+    if (perContoMostraTutti && tipoAtteso) {
       // Anche i conti del piano che nel periodo non hanno niente.
       var presenti = {}
       righe.forEach(function (x) { presenti[x.conto_id] = true })
@@ -27883,7 +28148,7 @@ function renderPerConto(p) {
     }
     var tr = righe.map(function (x) {
       var conto = (contiCache || []).filter(function (c) { return c.id === x.conto_id })[0]
-      var fuoriTipo = conto && conto.tipo && conto.tipo !== tipoAtteso
+      var fuoriTipo = tipoAtteso && conto && conto.tipo && conto.tipo !== tipoAtteso
       return '<tr' + (x.vuoto ? ' class="pc-zero"' : '') + '>' +
         '<td>' + esc(contoLabel(x.conto_id)) +
           (fuoriTipo ? ' <span class="badge badge-warn" title="Il lato lo decide la sezione del documento, come nell\'export">conto di tipo ' + esc(conto.tipo) + '</span>' : '') +
@@ -27905,22 +28170,44 @@ function renderPerConto(p) {
       '<div class="table-wrap"><table class="pc-tabella">' +
       '<thead><tr><th>Conto</th><th class="num">Netto</th><th class="num">IVA</th><th class="num">Totale</th><th class="num">Doc.</th></tr></thead>' +
       '<tbody>' + (tr || '<tr><td colspan="5" class="dim">Nessun conto con importi nel periodo.</td></tr>') + trNc +
-      '<tr class="pc-totale"><td>Totale ' + titolo.toLowerCase() + '</td>' +
+      '<tr class="pc-totale"><td>' + esc(etichettaTotale || ('Totale ' + titolo.toLowerCase())) + '</td>' +
         '<td class="num">' + esc(fmtNumIt(blocco.tot.netto)) + '</td><td class="num">' + esc(fmtNumIt(blocco.tot.iva)) + '</td>' +
         '<td class="num">' + esc(fmtNumIt(blocco.tot.tot)) + '</td><td></td></tr>' +
-      '</tbody></table></div>' +
-      '<div class="cant-sub">' + (ver.ok ? '✅ ' : '❌ ') + 'Verifica con l\'export: ' + esc(fmtNumIt(ver.calcolato)) + ' CHF ' +
-        (ver.ok ? '=' : '≠') + ' ' + attesoTesto + ' = ' + esc(fmtNumIt(ver.atteso)) + ' CHF' +
-        (ver.ok ? '' : ' — <strong>differenza ' + esc(fmtNumIt(round2(ver.calcolato - ver.atteso))) + ' CHF: da capire prima di fidarsi di questi numeri</strong>') +
-        (zeriNascosti ? ' · ' + zeriNascosti + (zeriNascosti === 1 ? ' conto a zero nascosto' : ' conti a zero nascosti') : '') +
-      '</div>'
+      '</tbody></table></div>' + (notaSotto || '') +
+      (ver
+        ? '<div class="cant-sub">' + (ver.ok ? '✅ ' : '❌ ') + 'Verifica con l\'export: ' + (ver.calcTesto ? esc(ver.calcTesto) + ' = ' : '') + esc(fmtNumIt(ver.calcolato)) + ' CHF ' +
+          (ver.ok ? '=' : '≠') + ' ' + attesoTesto + ' = ' + esc(fmtNumIt(ver.atteso)) + ' CHF' +
+          (ver.ok ? '' : ' — <strong>differenza ' + esc(fmtNumIt(round2(ver.calcolato - ver.atteso))) + ' CHF: da capire prima di fidarsi di questi numeri</strong>') +
+          (zeriNascosti ? ' · ' + zeriNascosti + (zeriNascosti === 1 ? ' conto a zero nascosto' : ' conti a zero nascosti') : '') +
+          '</div>'
+        : '')
   }
 
   var s = r.sezioni
+  // 105.3 (RISPOSTE_DIRETTORE_14-12_0430 C) — il 2200 esce dai Ricavi: blocco suo, sotto. La verifica con l'export
+  // somma i due blocchi (il file del commercialista ha le fatture intere) e lo scrive.
+  var haAcconti = r.acconti.righe.length || r.acconti.nonClassificato
+  var verRicavi = Object.assign({}, r.verifica.ricavi, haAcconti
+    ? { calcTesto: 'ricavi ' + fmtNumIt(r.ricavi.tot.tot) + ' + acconti ' + fmtNumIt(r.acconti.tot.tot) } : {})
+  var tot3300 = r.ricavi.righe.filter(function (x) { return eContoNonPiuProposto(contoPianoDaId(x.conto_id)) })
+    .reduce(function (z, x) { return z + x.tot }, 0)
+  var nota3300 = Math.abs(tot3300) >= 0.005
+    ? '<div class="cant-sub">ℹ️ Il conto 3300 «Acconto per lavori» (' + esc(fmtNumIt(round2(tot3300))) + ' CHF nel periodo) è un conto vecchio, ' +
+      'non più proposto: resta qui fra i ricavi come è registrato. Le sue fatture sono da sistemare: lavoro finito → conto del lavoro, ' +
+      'lavoro non ancora fatto → ' + CONTO_ACCONTI_CLIENTI + '.</div>'
+    : ''
   var htmlRicavi = tabella('Ricavi', 'ricavi', r.ricavi,
     'vendite ' + fmtNumIt(s.vendite) + ' + note ' + fmtNumIt(s.note) +
     (s.perditeRicavi ? ' − perdite ' + fmtNumIt(s.perditeRicavi) : '') +
-    (s.scontiRicavi ? ' − sconti di cassa ' + fmtNumIt(s.scontiRicavi) : ''), r.verifica.ricavi)   // 91
+    (s.scontiRicavi ? ' − sconti di cassa ' + fmtNumIt(s.scontiRicavi) : ''), haAcconti ? null : verRicavi, null, nota3300)   // 91
+  var htmlAcconti = haAcconti
+    ? tabella('Acconti ricevuti — lavori ancora da fare (non sono ricavo)', 'acconti', r.acconti,
+        'vendite ' + fmtNumIt(s.vendite) + ' + note ' + fmtNumIt(s.note) +
+        (s.perditeRicavi ? ' − perdite ' + fmtNumIt(s.perditeRicavi) : '') +
+        (s.scontiRicavi ? ' − sconti di cassa ' + fmtNumIt(s.scontiRicavi) : ''), verRicavi, 'Totale acconti ricevuti',
+        '<div class="cant-sub">Conto ' + CONTO_ACCONTI_CLIENTI + ': soldi del cliente per un lavoro non ancora fatto. Diventano ricavo con il lavoro finito (fattura finale).</div>')
+    : ''
+  var ponte = frasePonteFatturatoRicavi(perContoDataset, p.da, p.a)
   var htmlCosti = tabella('Costi', 'costi', r.costi,
     'acquisti ' + fmtNumIt(s.acquisti) + ' + spese ' + fmtNumIt(s.spese) +
     (s.perditeCosti ? ' + perdite su crediti ' + fmtNumIt(s.perditeCosti) : '') +
@@ -27930,7 +28217,9 @@ function renderPerConto(p) {
     '<div class="form-hint" style="margin-top:0">Periodo ' + esc(fmtDate(p.da)) + ' → ' + esc(fmtDate(p.a)) +
       '. Stessi dati e stesso metodo dell\'export per il commercialista: fatture emesse, acquisti e movimenti confermati, ' +
       'documenti divisi ripartiti riga per riga. Il lato (ricavi / costi) lo decide la sezione del documento. Sola lettura.</div>' +
-    avvisoCambioPC + testaIva + htmlRicavi + htmlCosti +
+    avvisoCambioPC + testaIva + htmlRicavi + htmlAcconti +
+    (ponte ? '<div class="cant-sub">' + esc(ponte) + '</div>' : '') + htmlCosti +
+    avvisoClassificatiDiversiHtml(documentiClassificatiDiversi(perContoDataset, r.d)) +   // 105.3 (H)
     (r.fuori.n
       ? '<div class="nota-cruscotto" style="margin:12px 0 0"><span aria-hidden="true">ℹ️</span><span>' + r.fuori.n +
         (r.fuori.n === 1 ? ' movimento non classificato' : ' movimenti non classificati') + ' nel periodo (' +
@@ -30411,7 +30700,7 @@ window.addEventListener('beforeunload', function (ev) {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '105.1'
+var VERSIONE = '105.3'
 
 function controllaVersionePagina() {
   try {
