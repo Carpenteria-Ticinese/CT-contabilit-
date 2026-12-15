@@ -7800,8 +7800,9 @@ function avvisiDopoCorrezione(f, versioni) {
   if (rate.length) {
     var somma = round2(rate.reduce(function (s, r) { return s + (safeNum(r.importo_previsto) || 0) }, 0))
     if (Math.abs(somma - (safeNum(f.totale) || 0)) > 0.005) {
-      out.push('⚠️ Il piano rateale fa ' + fmtNumIt(somma) + ' CHF, la fattura adesso ' +
-        fmtNumIt(safeNum(f.totale) || 0) + ': rifallo dal riquadro Pagamenti.')
+      var vPr = String(f.valuta || 'CHF').toUpperCase()   // 105.5 (controllo) — la moneta della fattura, in tutte e due le cifre
+      out.push('⚠️ Il piano rateale fa ' + fmtNumIt(somma) + ' ' + vPr + ', la fattura adesso ' +
+        fmtNumIt(safeNum(f.totale) || 0) + ' ' + vPr + ': rifallo dal riquadro Pagamenti.')
     }
   }
   return out
@@ -8180,6 +8181,7 @@ async function newFattura(tipo) {
 
 async function editFattura(id, correzione) {
   if (!currentAziendaId) return
+  azzeraRateEditor()   // 105.5 (controllo, riserva 1) — le rate della bozza aperta prima non restano mai in memoria, anche se l'apertura si ferma
   impostaModoCorrezione(null)   // 83 — si entra sempre da bozza; la correzione si accende sotto
   html('f-fat-salva-esito', '')   // 104.9
   arrotondamentoVecchio = false   // 104.5 giro 4 — di base il modo nuovo (ROUND di Excel)
@@ -10045,7 +10047,10 @@ async function doEmitById(id, firmaMostrata) {
 }
 
 async function deleteBozza(id) {
-  if (!window.confirm('Eliminare la bozza? Verranno cancellate la fattura e le sue righe. (Solo le bozze si possono eliminare — le fatture emesse restano.)')) return
+  // 105.5 (controllo, riserva 2) — una rata già pagata resta registrata: lo si dice nella domanda, accanto al tasto, e dopo.
+  var frasePagate = await frasePagateBozza(id)
+  if (!window.confirm('Eliminare la bozza? Verranno cancellate la fattura e le sue righe. (Solo le bozze si possono eliminare — le fatture emesse restano.)' +
+      (frasePagate ? '\n\n' + frasePagate : ''))) return
   html('fatture-list-banner', loadingRow('Eliminazione…'))
   try {
     // .eq('stato','bozza') → non tocca mai una emessa (i numeri non si riusano)
@@ -10061,7 +10066,10 @@ async function deleteBozza(id) {
     var rateRimaste = (data && data.length) ? await togliRateBozzaEliminata(id) : ''
     fattureBackToList()
     await loadFattureList()
-    if (data && data.length && rateRimaste) showFattureBanner('fatture-list-banner', 'warn', 'Bozza eliminata. ' + rateRimaste)
+    if (data && data.length && (rateRimaste || frasePagate)) {
+      showFattureBanner('fatture-list-banner', 'warn', 'Bozza eliminata. ' + [frasePagate, rateRimaste].filter(Boolean).join(' '))
+      var bL = el('fatture-list-banner'); if (bL && bL.scrollIntoView) { try { bL.scrollIntoView({ block: 'center' }) } catch (_) { bL.scrollIntoView() } }   // al centro: in cima lo coprirebbe la barra fissa (375 px)
+    }
     else if (data && data.length) showFattureBanner('fatture-list-banner', 'ok', 'Bozza eliminata.')
     else showFattureBanner('fatture-list-banner', 'warn', 'Nessuna bozza eliminata: la fattura potrebbe essere già emessa (in tal caso usa una nota di credito).')
   } catch (e) {
@@ -26812,6 +26820,17 @@ function rigaRateConferma() {
   if (editorTipo === 'nota_credito' || editorCorrezione || modoPagamentoEditor !== 'rate' || !rateEditor.length) return ''
   var prima = rateEditor.filter(function (r) { return !r.pagata })[0]
   return rateEditor.length + (rateEditor.length === 1 ? ' rata' : ' rate') + (prima ? ', la prima ' + quandoRata(prima) + ' (' + fmtNumIt(prima.importo) + ' ' + valutaRateModulo() + ')' : '')
+}
+// 105.5 (controllo, riserva 2) — le rate già pagate di una bozza: restano registrate (si tolgono solo le non pagate). '' = nessuna.
+// Se non si leggono, '' : l'eliminazione non si ferma per questo (la rata pagata resta comunque, non si tocca).
+async function frasePagateBozza(id) {
+  try {
+    const { data, error } = await sb.from('tm_conta_rate').select('id, pagamento_id')
+      .eq('tabella_origine', 'tm_conta_fatture').eq('id_origine', id).eq('azienda_id', currentAziendaId)
+    if (error) return ''
+    var n = (data || []).filter(function (r) { return !!r.pagamento_id }).length
+    return n === 1 ? 'Una rata è già pagata: resta registrata.' : n > 1 ? n + ' rate sono già pagate: restano registrate.' : ''
+  } catch (_) { return '' }
 }
 // La bozza è stata eliminata: via anche le sue rate. Torna '' oppure la frase da dire.
 async function togliRateBozzaEliminata(id) {
