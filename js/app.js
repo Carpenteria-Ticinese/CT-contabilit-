@@ -8304,6 +8304,12 @@ async function editFattura(id, correzione) {
     if (editorFatturaId !== f.id) return   // 105.5 (Fable NO 2) — nel frattempo è aperta un'altra bozza: il resto di questa non la tocca
     renderRigheEditor()
     riempiScontoFrase(f)   // 104.8 C — prima lo sconto salvato nella fattura
+    // 105.5 (conferma Fable acef35c) — rate perse: il riquadro rosso con «Pagamento unico, niente rate» si porta in vista all'apertura
+    // (a 375 px il tasto restava a filo del bordo basso).
+    if (ratePerseDi(f.id)) {
+      var rossoAp = document.querySelector('#f-fat-rate-riassunto .avviso-rosso')
+      if (rossoAp && rossoAp.scrollIntoView) { try { rossoAp.scrollIntoView({ block: 'center' }) } catch (_) { rossoAp.scrollIntoView() } }
+    }
   } catch (e) {
     showFattureBanner('fatture-list-banner', 'err', 'Apertura bozza: ' + friendlyFatturaError(e))
     // 105.5 (Fable riserva 1) — se il modulo di questa bozza è già a schermo, l'errore si vede anche lì.
