@@ -9870,8 +9870,10 @@ async function controlliPrimaDelNumero(id, firmaMostrata) {
       .eq('tabella_origine', 'tm_conta_fatture').eq('id_origine', id).eq('azienda_id', currentAziendaId)
     if (e3) throw new Error('rate salvate non rilette (' + (e3.message || e3) + '): riprova')
     // 105.5 (Fable riserva 2) — rate andate perse e non ancora rifatte: anche dalla scheda non si emette
-    if (ratePerseDi(id)) { out.rosso = true; return ferma('rate', RATE_PERSE_TESTO) }
     var bloccoRt = testoRateNonTornano(rt || [], fs.totale, 'importo_previsto', fs.valuta)
+    // 105.5 (conferma Fable, riserva C) — rate rilette giuste: il segno «perse» è vecchio, si toglie
+    if (!bloccoRt && (rt || []).some(function (r) { return !r.pagamento_id })) segnaRatePerse(id, false)
+    if (ratePerseDi(id)) { out.rosso = true; return ferma('rate', RATE_PERSE_TESTO) }
     if (bloccoRt) return ferma('rate', bloccoRt + ' Apri la bozza con «✏️ Modifica bozza», correggi con «📅 Cambia le rate» e salvala di nuovo.')
     // 105.5 (Fable riserva 4) — le rate rilette, per la riga «📅 Pagamento» della conferma dalla scheda
     out.rate = (rt || []).slice().sort(function (a, b) { return (a.numero_rata || 0) - (b.numero_rata || 0) }).map(function (r) {
@@ -9901,8 +9903,18 @@ function bloccoEmissioneHtml(dove, ck, id) {
     : (dove === 'scheda' || dove === 'riuso')
       ? '<button type="button" class="btn-secondary" onclick="apriCaselleSconto(&#39;' + esc(id) + '&#39;)">✏️ Cambia lo sconto salvato</button>'
       : '<button type="button" class="btn-secondary" onclick="vaiAlleCaselleSconto()">✏️ Cambia lo sconto salvato</button>'
+  // 105.5 (conferma Fable, riserva A) — rate perse: il tasto per il pagamento unico (scheda: toglie il segno lì; modulo: la scelta)
+  if (ck.rosso) tasto = dove === 'scheda'
+    ? '<button type="button" class="btn-secondary" onclick="pagamentoUnicoDaScheda(&#39;' + esc(id) + '&#39;)">Pagamento unico, niente rate</button>'
+    : '<button type="button" class="btn-secondary" onclick="sceltaModoPagamento(&#39;unico&#39;)">Pagamento unico, niente rate</button>'
   return '<div class="avviso-tasto avviso-emetti-sconto' + (ck.rosso ? ' avviso-rosso' : '') + '"' + (dove === 'scheda' ? ' id="sconto-domanda"' : '') + '><span aria-hidden="true">' + (ck.rosso ? '❌' : '⚠️') + '</span> <span>' +
     esc(testo) + '</span>' + (tasto ? ' ' + tasto : '') + '</div>'
+}
+// 105.5 (conferma Fable, riserva A) — dalla scheda di una bozza con le rate perse: «Pagamento unico, niente rate».
+function pagamentoUnicoDaScheda(id) {
+  segnaRatePerse(id, false)
+  var vecchio = el('fatture-emetti-esito'); if (vecchio && vecchio.parentNode) vecchio.parentNode.removeChild(vecchio)
+  showFattureBanner('fatture-detail-banner', 'ok', 'Pagamento unico, niente rate: «📨 Emetti» la emette a pagamento unico.')
 }
 function mostraBloccoEmissione(dove, ck, id) {
   var testo = ck.blocco + ' La fattura non è emessa.', x = null
@@ -26695,6 +26707,8 @@ async function caricaRateEditor(f, inCorrezione) {
     })
     rateEditorSalvate = rateEditor.length
     modoPagamentoEditor = rateEditor.length ? 'rate' : 'unico'
+    // 105.5 (conferma Fable, riserva C) — rate lette e giuste (fanno il totale salvato): il segno «perse» è vecchio, si toglie
+    if (rateEditor.some(function (r) { return !r.pagata }) && !testoRateNonTornano(rateEditor, f.totale, 'importo', f.valuta)) segnaRatePerse(f.id, false)
   } catch (e) {
     if (editorFatturaId !== f.id) return   // 105.5 (Fable NO 2) — anche l'errore di un'altra bozza non tocca questa
     rateEditorNonLette = String((e && e.message) || e)
@@ -26744,7 +26758,8 @@ function aggiornaRiassuntoRate(totale) {
 
 function riassuntoRateEditorHtml(totale) {
   var perseH = ratePerseDi(editorFatturaId) && !editorCorrezione && editorTipo !== 'nota_credito'   // 105.5 (Fable riserva 2)
-    ? '<div class="avviso-tasto rate-riassunto avviso-rosso" role="alert"><span aria-hidden="true">❌</span><span>' + esc(RATE_PERSE_TESTO) + '</span></div>' : ''
+    ? '<div class="avviso-tasto rate-riassunto avviso-rosso" role="alert"><span aria-hidden="true">❌</span><span>' + esc(RATE_PERSE_TESTO) + '</span>' +
+      '<button type="button" class="btn-secondary" onclick="sceltaModoPagamento(&#39;unico&#39;)">Pagamento unico, niente rate</button>' + '</div>' : ''   // riserva A: il tasto per il pagamento unico
   return perseH + riassuntoRateEditorHtmlSenzaPerse(totale)
 }
 function riassuntoRateEditorHtmlSenzaPerse(totale) {
@@ -26775,6 +26790,16 @@ function riassuntoRateEditorHtmlSenzaPerse(totale) {
 function sceltaModoPagamento(m) {
   modoPagamentoEditor = m === 'rate' ? 'rate' : 'unico'
   _unicoScelto = modoPagamentoEditor === 'unico'   // 105.5 (Fable riserva 2)
+  // 105.5 (conferma Fable, riserva A) — rate perse e «Pagamento unico» scelto (dalla scelta o dal tasto nell'avviso rosso):
+  // è la decisione di Umberto. Il segno si toglie subito, il rosso sparisce, si emette a pagamento unico.
+  if (modoPagamentoEditor === 'unico' && ratePerseDi(editorFatturaId)) {
+    rateEditor = []
+    segnaRatePerse(editorFatturaId, false)
+    if (_avvisoRateBozza === RATE_PERSE_TESTO) { _avvisoRateBozza = ''; _rateBozzaFerma = false }
+    html('f-fat-salva-esito', '')
+    showFattureBanner('fatture-edit-banner', 'ok', 'Pagamento unico, niente rate: la fattura si emette a pagamento unico.')
+    moduloModificato('fattura')
+  }
   renderSceltaPagamento()
   if (modoPagamentoEditor === 'rate' && !rateEditor.length && !rateEditorNonLette) apriRateEditor()
 }
@@ -26887,7 +26912,8 @@ function avvisoRateTastoHtml(testo) {
   // 105.5 (Fable riserva 2) — rate andate perse: rosso, con la sua icona
   var rosso = t.indexOf(RATE_PERSE_TESTO) !== -1
   return '<div class="avviso-tasto avviso-rate-tasto' + (rosso ? ' avviso-rosso' : '') + '" role="' + (rosso ? 'alert' : 'status') + '"><span aria-hidden="true">' + (rosso ? '❌' : '⚠️') + '</span> <span>' + esc(t.charAt(0).toUpperCase() + t.slice(1)) + '</span> ' +
-    '<button type="button" class="btn-secondary" onclick="apriRateEditor()">📅 Cambia le rate</button></div>'
+    '<button type="button" class="btn-secondary" onclick="apriRateEditor()">📅 Cambia le rate</button>' +
+    (rosso ? ' ' + '<button type="button" class="btn-secondary" onclick="sceltaModoPagamento(&#39;unico&#39;)">Pagamento unico, niente rate</button>' : '') + '</div>'   // 105.5 (conferma Fable, riserva A)
 }
 // All'emissione dal modulo: '' = si può; se no la frase (e ci si ferma).
 function controlloRateModulo(totale) {
