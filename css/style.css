@@ -638,6 +638,8 @@ tr.riga-orig-ai > td:first-child { box-shadow: inset 4px 0 0 #7c3aed; }
 .fid-esito-ok { font-size: 15px; padding: 6px 10px; border-radius: 6px; background: var(--ok-bg, #e8f5e9); border: 1px solid var(--ok, #2e7d32); }
 .avviso-tasto { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 15px; line-height: 1.45; padding: 8px 12px; border-radius: 8px;
   background: var(--warn-bg); border: 2px solid var(--warn); margin-top: 6px; }
+/* 105.5 (Fable riserva 2) — rate andate perse: l'avviso accanto al tasto è rosso. */
+.avviso-tasto.avviso-rosso { background: var(--err-bg); border-color: var(--err); color: var(--err); font-weight: 600; }
 
 /* 84 — lo stralcio come perdita, nella scheda e nell'anteprima dell'export. */
 .stralcio-box { border-left: 4px solid #b45309; }

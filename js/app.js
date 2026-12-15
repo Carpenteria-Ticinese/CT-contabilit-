@@ -9256,7 +9256,7 @@ async function saveBozza() {
     if (_avvisoAccontoBozza) avvisiBozza.push(_avvisoAccontoBozza + '. Risalva per riprovare.')   // FASE 58
     if (_avvisoCambioBozza) avvisiBozza.push(_avvisoCambioBozza)   // 104.8
     if (_scontoBozza && _scontoBozza.avviso) avvisiBozza.push(_scontoBozza.avviso)   // 104.8 — sconto non salvato, o solo come frase
-    if (_avvisoRateBozza) avvisiBozza.push(_avvisoRateBozza + '.')   // 105.5 — le rate: non salvate, o che non fanno il totale
+    if (_avvisoRateBozza) avvisiBozza.push(_avvisoRateBozza === RATE_PERSE_TESTO ? _avvisoRateBozza : _avvisoRateBozza + '.')   // 105.5 — le rate: non salvate, o che non fanno il totale
     // 104.4 R3 — lo sconto scritto oltre il 10 % del totale: avviso (non blocca).
     var avvScB = avvisoScontoAlto(fatturaRighe, getVal('f-fat-note'), recalcFatturaTotals().totale)
     if (avvScB) avvisiBozza.push(avvScB)
@@ -9266,7 +9266,7 @@ async function saveBozza() {
     var fraseSc = avvisoFraseScontoSalvata(_scontoBozza)
     if (fraseSc) infoSc += ' ' + fraseSc.charAt(0).toUpperCase() + fraseSc.slice(1)
     if (avvisiBozza.length) {
-      showFattureBanner('fatture-edit-banner', 'warn', 'Bozza salvata alle ' + oraAdesso() + '.' + infoSc + '\nMa:\n' +
+      showFattureBanner('fatture-edit-banner', _avvisoRateBozza === RATE_PERSE_TESTO ? 'err' : 'warn', 'Bozza salvata alle ' + oraAdesso() + '.' + infoSc + '\nMa:\n' +
         avvisiBozza.map(function (a) { return '• ' + a }).join('\n'))
     } else {
       showFattureBanner('fatture-edit-banner', 'ok', 'Bozza salvata alle ' + oraAdesso() + '.' + infoSc)
@@ -9869,6 +9869,8 @@ async function controlliPrimaDelNumero(id, firmaMostrata) {
     const { data: rt, error: e3 } = await sb.from('tm_conta_rate').select('numero_rata, data_prevista, scadenza_testo, importo_previsto, pagamento_id')
       .eq('tabella_origine', 'tm_conta_fatture').eq('id_origine', id).eq('azienda_id', currentAziendaId)
     if (e3) throw new Error('rate salvate non rilette (' + (e3.message || e3) + '): riprova')
+    // 105.5 (Fable riserva 2) — rate andate perse e non ancora rifatte: anche dalla scheda non si emette
+    if (ratePerseDi(id)) { out.rosso = true; return ferma('rate', RATE_PERSE_TESTO) }
     var bloccoRt = testoRateNonTornano(rt || [], fs.totale, 'importo_previsto', fs.valuta)
     if (bloccoRt) return ferma('rate', bloccoRt + ' Apri la bozza con «✏️ Modifica bozza», correggi con «📅 Cambia le rate» e salvala di nuovo.')
     // 105.5 (Fable riserva 4) — le rate rilette, per la riga «📅 Pagamento» della conferma dalla scheda
@@ -9899,13 +9901,13 @@ function bloccoEmissioneHtml(dove, ck, id) {
     : (dove === 'scheda' || dove === 'riuso')
       ? '<button type="button" class="btn-secondary" onclick="apriCaselleSconto(&#39;' + esc(id) + '&#39;)">✏️ Cambia lo sconto salvato</button>'
       : '<button type="button" class="btn-secondary" onclick="vaiAlleCaselleSconto()">✏️ Cambia lo sconto salvato</button>'
-  return '<div class="avviso-tasto avviso-emetti-sconto"' + (dove === 'scheda' ? ' id="sconto-domanda"' : '') + '><span aria-hidden="true">⚠️</span> <span>' +
+  return '<div class="avviso-tasto avviso-emetti-sconto' + (ck.rosso ? ' avviso-rosso' : '') + '"' + (dove === 'scheda' ? ' id="sconto-domanda"' : '') + '><span aria-hidden="true">' + (ck.rosso ? '❌' : '⚠️') + '</span> <span>' +
     esc(testo) + '</span>' + (tasto ? ' ' + tasto : '') + '</div>'
 }
 function mostraBloccoEmissione(dove, ck, id) {
   var testo = ck.blocco + ' La fattura non è emessa.', x = null
   if (dove === 'scheda') {
-    showFattureBanner('fatture-detail-banner', 'warn', testo)
+    showFattureBanner('fatture-detail-banner', ck.rosso ? 'err' : 'warn', testo)   // 105.5 (Fable riserva 2) — rate perse: rosso anche in cima
     var vecchio = el('fatture-emetti-esito'); if (vecchio && vecchio.parentNode) vecchio.parentNode.removeChild(vecchio)
     var b = document.querySelector('#fatture-detail-actions button[onclick^="emettiFatturaById"]')
     if (b) b.insertAdjacentHTML('afterend', '<div id="fatture-emetti-esito" class="stampa-avviso-slot" role="status">' + bloccoEmissioneHtml('scheda', ck, id) + '</div>')
@@ -9914,7 +9916,7 @@ function mostraBloccoEmissione(dove, ck, id) {
     html('riuso-errore', bloccoEmissioneHtml('riuso', ck, id))
     x = el('riuso-errore')
   } else {
-    showFattureBanner('fatture-edit-banner', 'warn', testo)
+    showFattureBanner('fatture-edit-banner', ck.rosso ? 'err' : 'warn', testo)
     html('f-fat-salva-esito', bloccoEmissioneHtml('modulo', ck))
     x = el('f-fat-salva-esito')
   }
@@ -9943,7 +9945,7 @@ async function doEmitCorrente(firmaMostrata) {
     if (_avvisoAccontoBozza) throw new Error('la bozza è salvata ma ' + _avvisoAccontoBozza + '. Emissione fermata: riprova.')
     // 105.5 — le rate scelte nel modulo non si sono scritte: emettere adesso darebbe una fattura senza le sue rate.
     // 105.5 (Fable riserva 3) — si ferma con l'avviso giallo accanto al tasto (e in cima), non con l'errore tecnico.
-    if (_rateBozzaFerma) { mostraBloccoRate('La bozza è salvata, ma ' + _avvisoRateBozza + '.'); return }
+    if (_rateBozzaFerma) { mostraBloccoRate(_avvisoRateBozza === RATE_PERSE_TESTO ? RATE_PERSE_TESTO : 'La bozza è salvata, ma ' + _avvisoRateBozza + '.'); return }
     await assicuraScadenzaBozza(editorFatturaId)   // 92 — la scadenza la decide il programma, non il ripiego del database
     var hdrSalv = collectFatturaHeader()   // 104.5 — le righe appena salvate, rilette, contro il totale
     await controllaRigheSalvate(editorFatturaId, hdrSalv.totale, hdrSalv.arrotondamento)
@@ -26562,6 +26564,14 @@ function righeRateDaScrivere(bozza, tabella, id) {
   })
 }
 async function scriviPianoRate(tabella, id, righe) {
+  // 105.5 (Fable riserva 2, senza SQL) — prima si leggono le rate non pagate che ci sono: se le nuove sono rifiutate,
+  // si rimettono subito quelle. L'errore lanciato porta e.ripristino: 'rimesse' | 'perse' | 'nessuna' (non ce n'erano).
+  const { data: vecchie, error: eLet } = await sb.from('tm_conta_rate')
+    .select('id, azienda_id, tabella_origine, id_origine, numero_rata, data_prevista, importo_previsto, scadenza_testo, note')
+    .eq('tabella_origine', tabella).eq('id_origine', id)
+    .eq('azienda_id', currentAziendaId)
+    .is('pagamento_id', null)
+  if (eLet) throw eLet   // non lette: non si toglie niente
   const { error: eDel } = await sb.from('tm_conta_rate')
     .delete()
     .eq('tabella_origine', tabella).eq('id_origine', id)
@@ -26570,9 +26580,49 @@ async function scriviPianoRate(tabella, id, righe) {
   if (eDel) throw eDel
 
   if (righe.length) {
-    const { error } = await sb.from('tm_conta_rate').insert(righe).select()
-    if (error) throw error
+    var eIns = null
+    try {
+      const { error } = await sb.from('tm_conta_rate').insert(righe).select()
+      eIns = error || null
+    } catch (e) { eIns = e || new Error('scrittura delle rate non riuscita') }
+    if (eIns) {
+      var err = new Error((eIns && eIns.message) || String(eIns))
+      err.code = eIns && eIns.code
+      err.ripristino = await rimettiRateVecchie(vecchie || [], tabella, id)
+      if (err.ripristino === 'perse') segnaRatePerse(id, true)
+      throw err
+    }
   }
+  segnaRatePerse(id, false)   // scritte: se erano andate perse, adesso non più
+}
+// 105.5 (Fable riserva 2) — le rate vecchie, rimesse com'erano. 'rimesse' | 'perse' | 'nessuna' | 'altre'.
+// 'altre': non si sono rimesse perché nel frattempo un altro salvataggio ha scritto le sue (due clic insieme): non sono perse.
+async function rimettiRateVecchie(vecchie, tabella, id) {
+  if (!vecchie.length) return 'nessuna'
+  try {
+    const { error } = await sb.from('tm_conta_rate').insert(vecchie).select()
+    if (!error) return 'rimesse'
+  } catch (_) { /* si guarda cosa c'è */ }
+  try {
+    const { data, error } = await sb.from('tm_conta_rate').select('id')
+      .eq('tabella_origine', tabella).eq('id_origine', id).eq('azienda_id', currentAziendaId).is('pagamento_id', null)
+    if (!error && data && data.length) return 'altre'
+  } catch (_) { /* non si legge: perse */ }
+  return 'perse'
+}
+// Le bozze con le rate andate perse (rifiutate le nuove e anche le vecchie). Senza SQL: si ricorda in questo browser,
+// finché le rate non sono scritte di nuovo. Emissione ferma (modulo e scheda), avviso rosso vicino ai tasti.
+var RATE_PERSE_TESTO = 'Le rate di questa bozza sono andate perse: riaprila e rifai il piano prima di emettere.'
+function ratePerseDi(id) {
+  try { return !!(id && JSON.parse(localStorage.getItem('ct_rate_perse') || '{}')[id]) } catch (_) { return false }
+}
+function segnaRatePerse(id, perse) {
+  if (!id) return
+  try {
+    var m = JSON.parse(localStorage.getItem('ct_rate_perse') || '{}')
+    if (perse) m[id] = new Date().toISOString(); else if (m[id]) delete m[id]; else return
+    localStorage.setItem('ct_rate_perse', JSON.stringify(m))
+  } catch (_) { /* senza memoria del browser: resta l'avviso di questo salvataggio */ }
 }
 
 async function salvaPianoRateale() {
@@ -26591,8 +26641,9 @@ async function salvaPianoRateale() {
     chiudiPianoRateale()
     await ricaricaDopoPagamento(d)
   } catch (e) {
+    var dopo = (e && e.ripristino === 'rimesse') ? ' Restano le rate di prima.' : (e && e.ripristino === 'perse') ? ' Le rate di questo documento sono andate perse: rifai il piano.' : ''   // 105.5 (Fable riserva 2)
     html('rate-banner', '<div class="fase-banner err"><span class="icon" aria-hidden="true">❌</span>' +
-      '<div class="msg">' + esc(e.message || e) + '</div></div>')
+      '<div class="msg">' + esc((e.message || e) + dopo) + '</div></div>')
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '💾 Salva il piano' }
   }
@@ -26612,6 +26663,7 @@ var rateEditorSalvate = 0           // quante rate ha la bozza nel database (all
 var rateEditorNonLette = ''         // le rate salvate non si sono lette: lo si dice, e salvando non si toccano
 var _avvisoRateBozza = ''           // detto da salvaRateDelModulo: letto da saveBozza, ecoEsitoAlTastoFattura e doEmitCorrente
 var _rateBozzaFerma = false         // le rate non si sono scritte: l'emissione si ferma
+var _unicoScelto = false            // 105.5 (Fable riserva 2) — «Pagamento unico» cliccato in questa apertura (dopo rate perse vale come scelta)
 
 function azzeraRateEditor() {
   modoPagamentoEditor = 'unico'
@@ -26620,6 +26672,7 @@ function azzeraRateEditor() {
   rateEditorNonLette = ''
   _avvisoRateBozza = ''
   _rateBozzaFerma = false
+  _unicoScelto = false
   renderSceltaPagamento()
 }
 
@@ -26690,6 +26743,11 @@ function aggiornaRiassuntoRate(totale) {
 }
 
 function riassuntoRateEditorHtml(totale) {
+  var perseH = ratePerseDi(editorFatturaId) && !editorCorrezione && editorTipo !== 'nota_credito'   // 105.5 (Fable riserva 2)
+    ? '<div class="avviso-tasto rate-riassunto avviso-rosso" role="alert"><span aria-hidden="true">❌</span><span>' + esc(RATE_PERSE_TESTO) + '</span></div>' : ''
+  return perseH + riassuntoRateEditorHtmlSenzaPerse(totale)
+}
+function riassuntoRateEditorHtmlSenzaPerse(totale) {
   if (rateEditorNonLette) {
     return '<div class="avviso-tasto rate-riassunto"><span aria-hidden="true">⚠️</span><span>Le rate salvate di questa bozza non si leggono (' +
       esc(rateEditorNonLette) + '). Salvando non le tocco, e «📨 Emetti» si ferma finché non sono lette: chiudi e riapri la bozza.</span></div>'
@@ -26716,6 +26774,7 @@ function riassuntoRateEditorHtml(totale) {
 
 function sceltaModoPagamento(m) {
   modoPagamentoEditor = m === 'rate' ? 'rate' : 'unico'
+  _unicoScelto = modoPagamentoEditor === 'unico'   // 105.5 (Fable riserva 2)
   renderSceltaPagamento()
   if (modoPagamentoEditor === 'rate' && !rateEditor.length && !rateEditorNonLette) apriRateEditor()
 }
@@ -26789,7 +26848,13 @@ async function salvaRateDelModulo(fatturaId) {
     return
   }
   var conRate = modoPagamentoEditor === 'rate' && rateEditor.length > 0
-  if (!conRate && !rateEditorSalvate) return   // niente rate, né prima né adesso: nessuna scrittura (come prima della 105.5)
+  var perse = ratePerseDi(fatturaId)   // 105.5 (Fable riserva 2)
+  if (perse && !conRate && !_unicoScelto) {   // rate perse e nessun piano nuovo: si ferma finché non si rifà il piano (o si sceglie «Pagamento unico»)
+    _avvisoRateBozza = RATE_PERSE_TESTO
+    _rateBozzaFerma = true
+    return
+  }
+  if (!conRate && !rateEditorSalvate && !perse) return   // niente rate, né prima né adesso: nessuna scrittura (come prima della 105.5)
   try {
     var righe = conRate ? righeRateDaScrivere(rateEditor, 'tm_conta_fatture', fatturaId) : []
     await scriviPianoRate('tm_conta_fatture', fatturaId, righe)
@@ -26799,9 +26864,12 @@ async function salvaRateDelModulo(fatturaId) {
   } catch (e) {
     // 105.5 (Fable riserva 3) — due salvataggi insieme (per esempio «Salva» e subito «Emetti»): il database rifiuta il doppio numero di rata.
     var doppio = e && (e.code === '23505' || /duplicate key|unique constraint/i.test(String(e.message || '')))
+    _rateBozzaFerma = true
+    if (e && e.ripristino === 'perse') { _avvisoRateBozza = RATE_PERSE_TESTO; return }   // 105.5 (Fable riserva 2) — anche le vecchie rifiutate
+    var rimesse = e && e.ripristino === 'rimesse' ? ' (restano quelle di prima)' : ''
     _avvisoRateBozza = doppio
-      ? 'le rate NON sono salvate da questo clic: un altro salvataggio era ancora in corso. Aspetta qualche secondo e salva di nuovo'
-      : 'le rate NON sono salvate (' + ((e && e.message) || e) + '): salva di nuovo per riprovare'
+      ? 'le rate NON sono salvate da questo clic' + rimesse + ': un altro salvataggio era ancora in corso. Aspetta qualche secondo e salva di nuovo'
+      : 'le rate NON sono salvate (' + ((e && e.message) || e) + ')' + rimesse + ': salva di nuovo per riprovare'
     _rateBozzaFerma = true
     return
   }
@@ -26816,13 +26884,16 @@ async function salvaRateDelModulo(fatturaId) {
 // L'avviso delle rate accanto ai tasti del modulo, con il tasto per correggerle.
 function avvisoRateTastoHtml(testo) {
   var t = String(testo || '')
-  return '<div class="avviso-tasto avviso-rate-tasto"><span aria-hidden="true">⚠️</span> <span>' + esc(t.charAt(0).toUpperCase() + t.slice(1)) + '</span> ' +
+  // 105.5 (Fable riserva 2) — rate andate perse: rosso, con la sua icona
+  var rosso = t.indexOf(RATE_PERSE_TESTO) !== -1
+  return '<div class="avviso-tasto avviso-rate-tasto' + (rosso ? ' avviso-rosso' : '') + '" role="' + (rosso ? 'alert' : 'status') + '"><span aria-hidden="true">' + (rosso ? '❌' : '⚠️') + '</span> <span>' + esc(t.charAt(0).toUpperCase() + t.slice(1)) + '</span> ' +
     '<button type="button" class="btn-secondary" onclick="apriRateEditor()">📅 Cambia le rate</button></div>'
 }
 // All'emissione dal modulo: '' = si può; se no la frase (e ci si ferma).
 function controlloRateModulo(totale) {
   if (editorTipo === 'nota_credito' || editorCorrezione) return ''
-  if (rateEditorNonLette) return 'Le rate salvate di questa bozza non sono lette: chiudi e riapri la bozza.'   // 105.5 (Fable riserva 1) — sempre
+  if (rateEditorNonLette) return 'Le rate salvate di questa bozza non sono lette: chiudi e riapri la bozza.'
+  if (ratePerseDi(editorFatturaId) && !(modoPagamentoEditor === 'rate' && rateEditor.length) && !(modoPagamentoEditor === 'unico' && _unicoScelto)) return RATE_PERSE_TESTO   // 105.5 (Fable riserva 2)   // 105.5 (Fable riserva 1) — sempre
   if (modoPagamentoEditor !== 'rate' || !rateEditor.length) return ''
   var st = statoRateEditor(totale)
   var nonTorna = testoRateNonTornano(rateEditor, st.totale, 'importo', valutaRateModulo())
@@ -26832,7 +26903,7 @@ function controlloRateModulo(totale) {
 }
 function mostraBloccoRate(testo) {
   var t = testo + ' La fattura non è emessa.'
-  showFattureBanner('fatture-edit-banner', 'warn', t)
+  showFattureBanner('fatture-edit-banner', String(testo).indexOf(RATE_PERSE_TESTO) !== -1 ? 'err' : 'warn', t)   // 105.5 (Fable riserva 2)
   html('f-fat-salva-esito', avvisoRateTastoHtml(t))
   var x = el('f-fat-salva-esito')
   if (x && x.scrollIntoView) { try { x.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
