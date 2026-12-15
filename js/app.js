@@ -8203,6 +8203,9 @@ async function editFattura(id, correzione) {
     editorFatturaId = f.id
     _scontoPrimaEditor = scontoCampoDi(f)   // 104.9f4 — lo sconto salvato prima (bozza): con le caselle in errore resta com'è
     editorTipo = f.tipo
+    // 105.5 (Fable riserva 1) — finché caricaRateEditor non le ha lette, le rate di questa bozza sono «non lette»: se l'apertura si ferma,
+    // il modulo lo dice accanto alla scelta (non «Pagamento unico» in silenzio), il salvataggio non le tocca ed «Emetti» si ferma.
+    if (f.tipo !== 'nota_credito' && !inCorrezione) { rateEditorNonLette = 'l\'apertura della bozza non è finita'; renderSceltaPagamento() }
     editorRifId = f.rif_fattura_id || null
     editorRifTotale = null
     editorRifInfo = null
@@ -8298,10 +8301,13 @@ async function editFattura(id, correzione) {
     populateEditorIban(f.iban || null)
     applyIvaModeEditor()
     await caricaRateEditor(f, inCorrezione)   // 105.5 — le rate salvate della bozza tornano nel modulo
+    if (editorFatturaId !== f.id) return   // 105.5 (Fable NO 2) — nel frattempo è aperta un'altra bozza: il resto di questa non la tocca
     renderRigheEditor()
     riempiScontoFrase(f)   // 104.8 C — prima lo sconto salvato nella fattura
   } catch (e) {
     showFattureBanner('fatture-list-banner', 'err', 'Apertura bozza: ' + friendlyFatturaError(e))
+    // 105.5 (Fable riserva 1) — se il modulo di questa bozza è già a schermo, l'errore si vede anche lì.
+    if (editorFatturaId === id) showFattureBanner('fatture-edit-banner', 'err', 'Apertura bozza: ' + friendlyFatturaError(e) + ' — chiudi e riapri la bozza.')
   }
 }
 
@@ -9221,6 +9227,7 @@ function ecoEsitoAlTastoFattura() {
 async function saveBozza() {
   html('fatture-edit-banner', '')
   html('f-fat-salva-esito', '')
+  _avvisoRateBozza = ''   // 105.5 (Fable riserva 5) — l'avviso delle rate è di QUESTO salvataggio: se si ferma prima, non resta quello di prima
   var btn = el('btn-salva-bozza'); if (btn) btn.disabled = true
   try {
     await persistBozza()
@@ -9859,11 +9866,15 @@ async function controlliPrimaDelNumero(id, firmaMostrata) {
   }
   // 105.5 — le rate salvate devono fare il totale salvato (vale per tutte le strade che danno il numero).
   if (fs.tipo !== 'nota_credito') {
-    const { data: rt, error: e3 } = await sb.from('tm_conta_rate').select('importo_previsto, pagamento_id')
+    const { data: rt, error: e3 } = await sb.from('tm_conta_rate').select('numero_rata, data_prevista, scadenza_testo, importo_previsto, pagamento_id')
       .eq('tabella_origine', 'tm_conta_fatture').eq('id_origine', id).eq('azienda_id', currentAziendaId)
     if (e3) throw new Error('rate salvate non rilette (' + (e3.message || e3) + '): riprova')
     var bloccoRt = testoRateNonTornano(rt || [], fs.totale, 'importo_previsto', fs.valuta)
     if (bloccoRt) return ferma('rate', bloccoRt + ' Apri la bozza con «✏️ Modifica bozza», correggi con «📅 Cambia le rate» e salvala di nuovo.')
+    // 105.5 (Fable riserva 4) — le rate rilette, per la riga «📅 Pagamento» della conferma dalla scheda
+    out.rate = (rt || []).slice().sort(function (a, b) { return (a.numero_rata || 0) - (b.numero_rata || 0) }).map(function (r) {
+      return { data: r.data_prevista || '', testo: r.scadenza_testo || '', importo: safeNum(r.importo_previsto) || 0, pagata: !!r.pagamento_id }
+    })
   }
   if (!indirizzoCompletoCliente(fs.cliente_indirizzo, fs.cliente_paese)) {
     return ferma('indirizzo', 'Manca l\'indirizzo completo del cliente (NPA e località). Completa la scheda del cliente in Anagrafiche, ' +
@@ -9931,7 +9942,8 @@ async function doEmitCorrente(firmaMostrata) {
     // fattura d'acconto che il cantiere non vede. Si ferma prima del numero.
     if (_avvisoAccontoBozza) throw new Error('la bozza è salvata ma ' + _avvisoAccontoBozza + '. Emissione fermata: riprova.')
     // 105.5 — le rate scelte nel modulo non si sono scritte: emettere adesso darebbe una fattura senza le sue rate.
-    if (_rateBozzaFerma) throw new Error('la bozza è salvata ma ' + _avvisoRateBozza + '. Emissione fermata: riprova.')
+    // 105.5 (Fable riserva 3) — si ferma con l'avviso giallo accanto al tasto (e in cima), non con l'errore tecnico.
+    if (_rateBozzaFerma) { mostraBloccoRate('La bozza è salvata, ma ' + _avvisoRateBozza + '.'); return }
     await assicuraScadenzaBozza(editorFatturaId)   // 92 — la scadenza la decide il programma, non il ripiego del database
     var hdrSalv = collectFatturaHeader()   // 104.5 — le righe appena salvate, rilette, contro il totale
     await controllaRigheSalvate(editorFatturaId, hdrSalv.totale, hdrSalv.arrotondamento)
@@ -10013,6 +10025,8 @@ async function emettiFatturaById(id) {
     var avvScId = avvisoScontoAlto(righeF, f.note, f.totale)   // 104.4 R3
     if (avvScId) sumRows.push(['⚠️ Sconto', avvScId])
     sumRows.push(['✂️ Sconto per pagamento rapido', ck.riga])   // 104.9f5 — sempre, come nel modulo
+    var rigaRateS = testoRigaRate(ck.rate || [], f.valuta)   // 105.5 (Fable riserva 4) — come nel modulo
+    if (rigaRateS) sumRows.push(['📅 Pagamento', rigaRateS])
   }
   sumRows.push(['Totale', fmtNum2(safeNum(f.totale)) + ' ' + (f.valuta || 'CHF'), true])
   var firma = ck.firma
@@ -26506,7 +26520,7 @@ function renderAnteprimaRate() {
 
 function modificaRata(i, campo, valore) {
   if (!rateBozza[i] || rateBozza[i].pagata) return
-  if (campo === 'importo') rateBozza[i].importo = safeNum(valore) || 0
+  if (campo === 'importo') rateBozza[i].importo = round2(safeNum(valore) || 0)   // 105.5 (Fable NO 1) — il database tiene 2 decimali: 33.334 è 33.33, e lo schermo lo dice
   else if (campo === 'testo') rateBozza[i].testo = String(valore || '').trim()
   else if (campo === 'nota') rateBozza[i].nota = String(valore || '').trim()
   else rateBozza[i].data = valore
@@ -26612,6 +26626,7 @@ function azzeraRateEditor() {
 // Le rate salvate della bozza. Lette qui, una per una: se la lettura non riesce lo si dice, e il salvataggio non le tocca
 // (con un elenco vuoto per errore, «Pagamento unico» le cancellerebbe).
 async function caricaRateEditor(f, inCorrezione) {
+  if (f && editorFatturaId !== f.id) return   // 105.5 (Fable NO 2) — un'apertura vecchia arrivata tardi: non azzera le rate della bozza aperta adesso
   azzeraRateEditor()
   if (!f || f.tipo === 'nota_credito' || inCorrezione) return
   try {
@@ -26619,6 +26634,7 @@ async function caricaRateEditor(f, inCorrezione) {
       .select('numero_rata, data_prevista, importo_previsto, pagamento_id, note, scadenza_testo')
       .eq('tabella_origine', 'tm_conta_fatture').eq('id_origine', f.id).eq('azienda_id', currentAziendaId)
       .order('numero_rata')
+    if (editorFatturaId !== f.id) return   // 105.5 (Fable NO 2) — nel frattempo è aperta un'altra bozza: la risposta non è sua
     if (error) throw error
     rateEditor = (data || []).map(function (r) {
       return { numero: r.numero_rata, data: r.data_prevista || '', testo: r.scadenza_testo || '',
@@ -26627,6 +26643,7 @@ async function caricaRateEditor(f, inCorrezione) {
     rateEditorSalvate = rateEditor.length
     modoPagamentoEditor = rateEditor.length ? 'rate' : 'unico'
   } catch (e) {
+    if (editorFatturaId !== f.id) return   // 105.5 (Fable NO 2) — anche l'errore di un'altra bozza non tocca questa
     rateEditorNonLette = String((e && e.message) || e)
   }
   renderSceltaPagamento()
@@ -26660,8 +26677,9 @@ function renderSceltaPagamento() {
     ? '<div class="form-hint">📅 Le rate di una fattura emessa si cambiano dalla sua scheda: Pagamenti → «📅 Modifica il piano rateale».</div>' : '')
   if (nascosta) { html('f-fat-rate-riassunto', ''); return }
   var u = el('f-fat-pag-unico'), r = el('f-fat-pag-rate')
-  if (u) u.checked = modoPagamentoEditor !== 'rate'
-  if (r) r.checked = modoPagamentoEditor === 'rate'
+  var ignoto = !!rateEditorNonLette   // 105.5 (Fable riserva 1) — rate non lette: nessuna delle due scelte è vera, nessuna è segnata
+  if (u) u.checked = !ignoto && modoPagamentoEditor !== 'rate'
+  if (r) r.checked = !ignoto && modoPagamentoEditor === 'rate'
   html('f-fat-rate-riassunto', riassuntoRateEditorHtml(totaleEditorFattura()))
 }
 // Chiamata da recalcFatturaTotals: il riassunto segue il totale mentre si scrivono le righe.
@@ -26674,7 +26692,7 @@ function aggiornaRiassuntoRate(totale) {
 function riassuntoRateEditorHtml(totale) {
   if (rateEditorNonLette) {
     return '<div class="avviso-tasto rate-riassunto"><span aria-hidden="true">⚠️</span><span>Le rate salvate di questa bozza non si leggono (' +
-      esc(rateEditorNonLette) + '). Salvando non le tocco: chiudi e riapri la bozza.</span></div>'
+      esc(rateEditorNonLette) + '). Salvando non le tocco, e «📨 Emetti» si ferma finché non sono lette: chiudi e riapri la bozza.</span></div>'
   }
   if (modoPagamentoEditor !== 'rate') {
     return rateEditorSalvate
@@ -26767,7 +26785,7 @@ async function salvaRateDelModulo(fatturaId) {
   if (editorTipo === 'nota_credito' || editorCorrezione) return
   if (rateEditorNonLette) {
     _avvisoRateBozza = 'le rate salvate di questa bozza non si sono lette all\'apertura e non le ho toccate: chiudi e riapri la bozza'
-    _rateBozzaFerma = modoPagamentoEditor === 'rate'
+    _rateBozzaFerma = true   // 105.5 (Fable riserva 1) — non si sa se la bozza è a rate: si ferma sempre
     return
   }
   var conRate = modoPagamentoEditor === 'rate' && rateEditor.length > 0
@@ -26779,7 +26797,11 @@ async function salvaRateDelModulo(fatturaId) {
     if (!conRate) rateEditor = []
     rateEditorSalvate = conRate ? rateEditor.length : 0
   } catch (e) {
-    _avvisoRateBozza = 'le rate NON sono salvate (' + ((e && e.message) || e) + '): salva di nuovo per riprovare'
+    // 105.5 (Fable riserva 3) — due salvataggi insieme (per esempio «Salva» e subito «Emetti»): il database rifiuta il doppio numero di rata.
+    var doppio = e && (e.code === '23505' || /duplicate key|unique constraint/i.test(String(e.message || '')))
+    _avvisoRateBozza = doppio
+      ? 'le rate NON sono salvate da questo clic: un altro salvataggio era ancora in corso. Aspetta qualche secondo e salva di nuovo'
+      : 'le rate NON sono salvate (' + ((e && e.message) || e) + '): salva di nuovo per riprovare'
     _rateBozzaFerma = true
     return
   }
@@ -26800,7 +26822,7 @@ function avvisoRateTastoHtml(testo) {
 // All'emissione dal modulo: '' = si può; se no la frase (e ci si ferma).
 function controlloRateModulo(totale) {
   if (editorTipo === 'nota_credito' || editorCorrezione) return ''
-  if (rateEditorNonLette) return modoPagamentoEditor === 'rate' ? 'Le rate salvate di questa bozza non si leggono: chiudi e riapri la bozza.' : ''
+  if (rateEditorNonLette) return 'Le rate salvate di questa bozza non sono lette: chiudi e riapri la bozza.'   // 105.5 (Fable riserva 1) — sempre
   if (modoPagamentoEditor !== 'rate' || !rateEditor.length) return ''
   var st = statoRateEditor(totale)
   var nonTorna = testoRateNonTornano(rateEditor, st.totale, 'importo', valutaRateModulo())
@@ -26818,8 +26840,14 @@ function mostraBloccoRate(testo) {
 // La riga della conferma di emissione: '' = pagamento unico.
 function rigaRateConferma() {
   if (editorTipo === 'nota_credito' || editorCorrezione || modoPagamentoEditor !== 'rate' || !rateEditor.length) return ''
-  var prima = rateEditor.filter(function (r) { return !r.pagata })[0]
-  return rateEditor.length + (rateEditor.length === 1 ? ' rata' : ' rate') + (prima ? ', la prima ' + quandoRata(prima) + ' (' + fmtNumIt(prima.importo) + ' ' + valutaRateModulo() + ')' : '')
+  return testoRigaRate(rateEditor, valutaRateModulo())
+}
+// 105.5 (Fable riserva 4) — la stessa riga per il modulo e per la scheda. rate: { data, testo, importo, pagata }.
+function testoRigaRate(rate, valuta) {
+  if (!rate || !rate.length) return ''
+  var prima = rate.filter(function (r) { return !r.pagata })[0]
+  return rate.length + (rate.length === 1 ? ' rata' : ' rate') + (prima ? ', la prima ' + quandoRata(prima) + ' (' + fmtNumIt(prima.importo) + ' ' +
+    String(valuta || 'CHF').toUpperCase() + ')' : '')
 }
 // 105.5 (controllo, riserva 2) — le rate già pagate di una bozza: restano registrate (si tolgono solo le non pagate). '' = nessuna.
 // Se non si leggono, '' : l'eliminazione non si ferma per questo (la rata pagata resta comunque, non si tocca).
