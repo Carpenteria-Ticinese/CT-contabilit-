@@ -23720,34 +23720,64 @@ async function aggiornaDaAnagrafiche(manuale) {
   } catch (e2) { console.warn('Elenchi non ridisegnati:', e2.message || e2) }
 }
 
-// 105.6 (riserva 2) — c'è un campo scritto e non salvato nella scheda del cantiere? Si confronta ogni campo con il valore
-// con cui è stato disegnato (defaultValue / defaultChecked / defaultSelected): diverso = scritto dopo e non salvato.
-// Torna il primo campo così (per mettere l'avviso nel suo riquadro), o null.
-function schedaConDatiNonSalvati() {
-  var box = el('cant-dettaglio')
-  if (!box || typeof box.querySelectorAll !== 'function') return null
+// 105.6 (riserva 2) — ci sono campi scritti e non salvati nella scheda del cantiere? Si confronta ogni campo con il valore
+// con cui è stato disegnato (defaultValue / defaultChecked; tendine: tendinaCambiata): diverso = scritto dopo e non salvato.
+// campiNonSalvati: tutti, nell'ordine della scheda. schedaConDatiNonSalvati: il primo (per mettere l'avviso nel suo riquadro), o null.
+function campiNonSalvati() {
+  var box = el('cant-dettaglio'), fuori = []
+  if (!box || typeof box.querySelectorAll !== 'function') return fuori
   var campi = box.querySelectorAll('input, textarea, select')
   for (var i = 0; i < campi.length; i++) {
     var f = campi[i], tipo = String(f.type || '').toLowerCase()
     if (tipo === 'button' || tipo === 'submit' || tipo === 'hidden' || f.disabled) continue
-    if (tipo === 'checkbox' || tipo === 'radio') { if (!!f.checked !== !!f.defaultChecked) return f; continue }
-    if (String(f.tagName || '').toLowerCase() === 'select') {
-      var ops = f.options || []
-      for (var j = 0; j < ops.length; j++) if (!!ops[j].selected !== !!ops[j].defaultSelected) return f
-      continue
-    }
-    if (String(f.value == null ? '' : f.value) !== String(f.defaultValue == null ? '' : f.defaultValue)) return f
+    if (tipo === 'checkbox' || tipo === 'radio') { if (!!f.checked !== !!f.defaultChecked) fuori.push(f); continue }
+    if (String(f.tagName || '').toLowerCase() === 'select') { if (tendinaCambiata(f)) fuori.push(f); continue }
+    if (String(f.value == null ? '' : f.value) !== String(f.defaultValue == null ? '' : f.defaultValue)) fuori.push(f)
   }
+  return fuori
+}
+function schedaConDatiNonSalvati() {
+  return campiNonSalvati()[0] || null
+}
+// 105.6 (P2) — una tendina è cambiata solo se la scelta di adesso non è quella di partenza: l'opzione scritta «selected»
+// (l'ultima, come fa il browser) o, se nessuna lo è, la prima non spenta. Prima si guardava opzione per opzione: una tendina
+// senza nessun «selected» (quella di «🔗 Collega», quella di «✅ È questa») risultava sempre cambiata, anche non toccata.
+function tendinaCambiata(f) {
+  var ops = f.options || [], j
+  if (f.multiple) {
+    for (j = 0; j < ops.length; j++) if (!!ops[j].selected !== !!ops[j].defaultSelected) return true
+    return false
+  }
+  var partenza = -1, ora = -1
+  for (j = 0; j < ops.length; j++) if (ops[j].defaultSelected) partenza = j
+  if (partenza === -1) for (j = 0; j < ops.length; j++) if (!ops[j].disabled) { partenza = j; break }
+  for (j = 0; j < ops.length; j++) if (ops[j].selected) { ora = j; break }
+  return ora !== partenza
+}
+// 105.6 (ritocco 1, P1, P2) — il tasto vero che salva quel campo, con il nome com'è sullo schermo; null = nessun tasto
+// (il conto del coefficiente, che non si salva).
+function comeSalvareCampo(campo) {
+  var id = String((campo && campo.id) || '')
+  var oc = String((campo && typeof campo.getAttribute === 'function' && campo.getAttribute('onchange')) || '')
+  if (id.indexOf('acc-c-') === 0) return 'premi «💾 Salva contratto»'
+  if (id.indexOf('acc-v-') === 0) return 'premi «➕ Aggiungi» per la variante'
+  if (id.indexOf('acc-r-') === 0) return 'premi «➕ Aggiungi» per la rata'
+  if (id === 'acc-pv-scelta') return 'premi «✅ È questa» per l\'offerta'
+  if (id === 'acc-collega-sel') return 'premi «🔗 Collega» per la fattura'
+  if (/modificaAcconto|salvaScontoRata/.test(oc)) return 'esci dal campo per salvarlo'   // le rate già scritte: si salvano uscendo
   return null
 }
-// 105.6 (ritocco 1) — la frase dice il tasto vero: contratto «💾 Salva contratto», variante «➕ Aggiungi», rata: si salva uscendo dal campo.
-function testoAnagraficheCambiate(campo) {
-  var id = String((campo && campo.id) || '')
-  var come = id.indexOf('acc-c-') === 0 ? 'premi «💾 Salva contratto»'
-           : id.indexOf('acc-v-') === 0 ? 'premi «➕ Aggiungi» per la variante'
-           : 'esci dal campo per salvarlo'
-  return 'Dati di Anagrafiche cambiati. La scheda non si è ridisegnata, per non perdere quello che hai scritto: ' + come +
-    ', poi torna al confronto e premi «↻ Aggiorna l\'elenco».'
+// La frase: ogni tasto da premere, una volta, nell'ordine della scheda. campi = un campo o l'elenco.
+function testoAnagraficheCambiate(campi) {
+  var lista = Array.isArray(campi) ? campi : (campi ? [campi] : [])
+  var azioni = [], soloTendine = lista.length > 0
+  lista.forEach(function (f) {
+    var a = comeSalvareCampo(f)
+    if (a && azioni.indexOf(a) === -1) azioni.push(a)
+    if (String((f && f.tagName) || '').toLowerCase() !== 'select') soloTendine = false
+  })
+  return 'Dati di Anagrafiche cambiati. La scheda non si è ridisegnata, per non perdere quello che hai ' + (soloTendine ? 'scelto' : 'scritto') + ': ' +
+    (azioni.length ? azioni.join(' e ') + ', poi torna' : 'quando hai finito, torna') + ' al confronto e premi «↻ Aggiorna l\'elenco».'
 }
 function segnalaClientiCommesse(schedaAperta) {
   var es = el('cantieri-aggiorna-esito')
@@ -23775,8 +23805,9 @@ function avvisaAnagraficheCambiate(campo) {
   if (!box) return
   var vecchio = el('cant-avviso-anagrafiche')
   if (vecchio && vecchio.parentNode) vecchio.parentNode.removeChild(vecchio)
+  var tutti = campiNonSalvati()   // la frase nomina i tasti di tutti i campi scritti, non solo del primo
   var avviso = '<div id="cant-avviso-anagrafiche" class="avviso-tasto" role="alert" style="margin:0 0 12px;scroll-margin-top:90px">' +   // sotto la barra in alto, mai coperto
-    '<span aria-hidden="true">⚠️</span><span>' + esc(testoAnagraficheCambiate(campo)) + '</span></div>'
+    '<span aria-hidden="true">⚠️</span><span>' + esc(testoAnagraficheCambiate(tutti.length ? tutti : campo)) + '</span></div>'
   // nel riquadro del campo scritto (di solito «Contratto e acconti»), subito sotto il suo titolo; se no in cima alla scheda
   var card = campo && typeof campo.closest === 'function' ? campo.closest('.card') : null
   var titolo = card && card.querySelector('.card-title')
