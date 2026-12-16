@@ -23696,9 +23696,6 @@ async function aggiornaDaAnagrafiche(manuale) {
   try {
     if (currentPage === 'rubrica' && el('rubrica-lista-view') && el('rubrica-lista-view').style.display !== 'none') renderContattiList()
     if (currentPage === 'cantieri') {
-      // 105.6 (riserva 3) — anche tornando da Anagrafiche: commesse lette senza il cliente → si dice vicino al tasto
-      if (erroriLettura.clientiCommesse) html('cantieri-aggiorna-esito', '<div class="avviso-tasto" role="alert"><span aria-hidden="true">⚠️</span><span>' +
-        'Clienti delle commesse non letti (' + esc(erroriLettura.clientiCommesse) + '): si vedono i nomi delle commesse. Premi «↻ Aggiorna l\'elenco».</span></div>')
       riempiTendinaCantieri()
       if (el('cantieri-elenco-view') && el('cantieri-elenco-view').style.display !== 'none') renderElencoCantieri()
       // 105.6 — tornando da «Apri in Anagrafiche» la scheda aperta si ridisegna (nome del cliente nuovo).
@@ -23709,6 +23706,10 @@ async function aggiornaDaAnagrafiche(manuale) {
         if (scritto) avvisaAnagraficheCambiate(scritto)
         else renderSchedaCantiere()
       }
+      // 105.6 (riserva 3) — commesse lette senza il cliente: si dice dove si guarda adesso (elenco: sotto il tasto; scheda aperta:
+      // in cima alla scheda). Letti bene: l'avviso messo da un ritorno di prima si toglie.
+      segnalaClientiCommesse(!!(cantiereApertoId && el('cantieri-scheda-view') && el('cantieri-scheda-view').style.display !== 'none' &&
+        !(el('cantieri-elenco-view') && el('cantieri-elenco-view').style.display !== 'none')))
     }
     // 104.4 — sempre, anche se la tendina era vuota (prima restava vuota: «Aggiorna l'elenco» non faceva niente).
     ;['cls-cantiere', 'cls-cantiere-comune'].forEach(function (id) {
@@ -23739,15 +23740,43 @@ function schedaConDatiNonSalvati() {
   }
   return null
 }
-var TESTO_ANAGRAFICHE_CAMBIATE = 'Dati di Anagrafiche cambiati. La scheda non si è ridisegnata, per non perdere quello che hai scritto: ' +
-  'salva, poi torna al confronto e premi «↻ Aggiorna l\'elenco».'
+// 105.6 (ritocco 1) — la frase dice il tasto vero: contratto «💾 Salva contratto», variante «➕ Aggiungi», rata: si salva uscendo dal campo.
+function testoAnagraficheCambiate(campo) {
+  var id = String((campo && campo.id) || '')
+  var come = id.indexOf('acc-c-') === 0 ? 'premi «💾 Salva contratto»'
+           : id.indexOf('acc-v-') === 0 ? 'premi «➕ Aggiungi» per la variante'
+           : 'esci dal campo per salvarlo'
+  return 'Dati di Anagrafiche cambiati. La scheda non si è ridisegnata, per non perdere quello che hai scritto: ' + come +
+    ', poi torna al confronto e premi «↻ Aggiorna l\'elenco».'
+}
+function segnalaClientiCommesse(schedaAperta) {
+  var es = el('cantieri-aggiorna-esito')
+  if (es && String(es.innerHTML || '').indexOf('id="cant-avviso-clienti') !== -1) es.innerHTML = ''   // anche «-elenco»
+  var v = el('cant-avviso-clienti')
+  if (v && v.parentNode) v.parentNode.removeChild(v)
+  if (!erroriLettura.clientiCommesse) return
+  var avviso = function (id, dopo) {
+    return '<div id="' + id + '" class="avviso-tasto" role="alert" style="margin:0 0 12px;scroll-margin-top:90px"><span aria-hidden="true">⚠️</span><span>' +
+      'Clienti delle commesse non letti (' + esc(erroriLettura.clientiCommesse) + '): si vedono i nomi delle commesse. ' + dopo + '</span></div>'
+  }
+  // sotto il tasto dell'elenco sempre (resta lì quando si torna al confronto); con la scheda aperta anche in cima alla scheda
+  if (es) es.innerHTML = avviso(schedaAperta ? 'cant-avviso-clienti-elenco' : 'cant-avviso-clienti', 'Premi «↻ Aggiorna l\'elenco».')
+  if (!schedaAperta) return
+  var h = avviso('cant-avviso-clienti', 'Torna al confronto e premi «↻ Aggiorna l\'elenco».')
+  var box = el('cant-dettaglio')
+  if (!box) return
+  box.insertAdjacentHTML('afterbegin', h)
+  // si porta in vista, ma non se c'è l'avviso dei dati scritti (quello conta di più: lì si lavora)
+  var a = el('cant-avviso-clienti')
+  if (a && !el('cant-avviso-anagrafiche') && typeof a.scrollIntoView === 'function') { try { a.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
+}
 function avvisaAnagraficheCambiate(campo) {
   var box = el('cant-dettaglio')
   if (!box) return
   var vecchio = el('cant-avviso-anagrafiche')
   if (vecchio && vecchio.parentNode) vecchio.parentNode.removeChild(vecchio)
   var avviso = '<div id="cant-avviso-anagrafiche" class="avviso-tasto" role="alert" style="margin:0 0 12px;scroll-margin-top:90px">' +   // sotto la barra in alto, mai coperto
-    '<span aria-hidden="true">⚠️</span><span>' + esc(TESTO_ANAGRAFICHE_CAMBIATE) + '</span></div>'
+    '<span aria-hidden="true">⚠️</span><span>' + esc(testoAnagraficheCambiate(campo)) + '</span></div>'
   // nel riquadro del campo scritto (di solito «Contratto e acconti»), subito sotto il suo titolo; se no in cima alla scheda
   var card = campo && typeof campo.closest === 'function' ? campo.closest('.card') : null
   var titolo = card && card.querySelector('.card-title')
