@@ -23764,7 +23764,8 @@ function comeSalvareCampo(campo) {
   if (id.indexOf('acc-r-') === 0) return 'premi «➕ Aggiungi» per la rata'
   if (id === 'acc-pv-scelta') return 'premi «✅ È questa» per l\'offerta'
   if (id === 'acc-collega-sel') return 'premi «🔗 Collega» per la fattura'
-  if (/modificaAcconto|salvaScontoRata/.test(oc)) return 'esci dal campo per salvarlo'   // le rate già scritte: si salvano uscendo
+  if (/^acc-e-|^acc-sc-/.test(id)) return 'premi «💾 Salva rata» nella sua riga'   // 105.6 (quinto giro): le rate già scritte, solo con il tasto
+  if (/modificaAcconto|salvaScontoRata/.test(oc)) return 'esci dal campo per salvarlo'   // (nessun campo della scheda lo fa più; resta per le prove vecchie)
   return null
 }
 // La frase: ogni tasto da premere, una volta, nell'ordine della scheda. campi = un campo o l'elenco.
@@ -23886,16 +23887,7 @@ function rimettiFuocoScheda(campi, fuoco) {
       try { f.setSelectionRange(Math.min(fuoco.inizio, n), Math.min(fuoco.fine != null ? fuoco.fine : fuoco.inizio, n), fuoco.verso || 'none') } catch (_) { /* senza cursore */ }
     }
     if (y != null && window.scrollY !== y && typeof window.scrollTo === 'function') window.scrollTo(window.scrollX, y)
-    // Un campo che si salva uscendo (rate già scritte, sconto): il valore rimesso dallo script il browser non lo conta come
-    // «cambiato», e uscendo non salverebbe. Se all'uscita è ancora diverso dal salvato e il browser non l'ha detto, lo si dice qui.
-    if (typeof f.getAttribute === 'function' && f.getAttribute('onchange') && typeof f.addEventListener === 'function' &&
-        String(f.tagName || '').toLowerCase() !== 'select' && String(f.value) !== String(f.defaultValue)) {
-      var detto = false
-      f.addEventListener('change', function () { detto = true }, { once: true })
-      f.addEventListener('blur', function () {
-        if (!detto && String(f.value) !== String(f.defaultValue)) f.dispatchEvent(new Event('change'))
-      }, { once: true })
-    }
+    // (quinto giro) nessun «change» all'uscita: nella scheda nessun campo salva da solo, si salva solo con il tasto.
     return
   }
 }
@@ -33354,12 +33346,12 @@ function cellaRataHtml(c, a, libera) {
       (cSc ? '<div class="rata-termine dim">Sconto di cassa ' + esc(descrizioneScontoRata(cSc)) + ' entro ' + cSc.giorni + ' giorni</div>' : '')
   }
   return '<div class="rata-termine">' +
-    '<select class="cell-input rata-tipo" aria-label="Tipo di rata" onchange="modificaAcconto(\'' + esc(a.id) + '\', \'tipo\', this.value)">' +
+    '<select id="acc-e-' + esc(a.id) + '-tipo" class="cell-input rata-tipo" aria-label="Tipo di rata">' +
       opzioniTipoRata(tipo) + '</select>' + (a.tipo ? '' : ' <span class="dim">(dall\'ordine: sceglilo)</span>') +
-    ' · Termine <input type="number" class="cell-input num rata-giorni" min="0" max="365" step="1" value="' + esc(String(giorni)) + '"' +
-      ' onfocus="this.select()" onchange="modificaAcconto(\'' + esc(a.id) + '\', \'termine_giorni\', this.value)"> giorni ' +
-    '<span class="dim">' + esc(testoScadenzaRata(giorni)) + '</span></div>' +
-    campiScontoRataHtml('acc-sc-' + a.id, a, 'salvaScontoRata(\'' + esc(a.id) + '\')')   // 91
+    ' · Termine <input type="number" id="acc-e-' + esc(a.id) + '-giorni" class="cell-input num rata-giorni" min="0" max="365" step="1" value="' + esc(String(giorni)) + '"' +
+      ' onfocus="this.select()" oninput="onGiorniRataScritta(\'' + esc(a.id) + '\')"> giorni ' +
+    '<span id="acc-e-' + esc(a.id) + '-scad" class="dim">' + esc(testoScadenzaRata(giorni)) + '</span></div>' +
+    campiScontoRataHtml('acc-sc-' + a.id, a, '')   // 91 — 105.6 (quinto giro): si salva con «💾 Salva rata», non uscendo
 }
 
 // ── In fattura: il termine della rata aperta nell'editor ────────────────────
@@ -34494,10 +34486,10 @@ function campiScontoRataHtml(pre, a, onchange) {
   var val = c ? (c.pct != null ? c.pct : c.importo) : ''
   return '<div class="rata-sconto">Sconto di cassa: entro ' +
     '<input type="number" id="' + pre + '-g" class="cell-input num rata-giorni" min="1" max="365" step="1"' +
-      ' value="' + esc(c ? String(c.giorni) : '') + '" placeholder="—" aria-label="Sconto di cassa: giorni" onchange="' + onchange + '"> giorni, ' +
+      ' value="' + esc(c ? String(c.giorni) : '') + '" placeholder="—" aria-label="Sconto di cassa: giorni"' + (onchange ? ' onchange="' + onchange + '"' : '') + '> giorni, ' +
     '<input type="text" inputmode="decimal" id="' + pre + '-v" class="cell-input num rata-sconto-val" min="0" step="0.01"' +
-      ' value="' + esc(String(val)) + '" placeholder="—" aria-label="Sconto di cassa: valore" onchange="' + onchange + '"> ' +
-    '<select id="' + pre + '-t" class="cell-input rata-sconto-tipo" aria-label="Percentuale o importo" onchange="' + onchange + '">' +
+      ' value="' + esc(String(val)) + '" placeholder="—" aria-label="Sconto di cassa: valore"' + (onchange ? ' onchange="' + onchange + '"' : '') + '> ' +
+    '<select id="' + pre + '-t" class="cell-input rata-sconto-tipo" aria-label="Percentuale o importo"' + (onchange ? ' onchange="' + onchange + '"' : '') + '>' +
       '<option value="pct"' + (tipo === 'pct' ? ' selected' : '') + '>%</option>' +
       '<option value="chf"' + (tipo === 'chf' ? ' selected' : '') + '>CHF</option></select> ' +
     '<span id="' + pre + '-msg" class="dim">' + esc(a ? anteprimaScontoRata(a.importo, a) : '') + '</span></div>'
@@ -35245,17 +35237,21 @@ function rigaAccontoHtml(c, a) {
       '<button type="button" class="icon-btn" onclick="apriCollegaFattura(\'' + esc(a.id) + '\')">🔗 Collega a fattura già emessa</button>' +
       '<button type="button" class="icon-btn danger" title="Togli la rata" onclick="eliminaAcconto(\'' + esc(a.id) + '\')">✕</button>'
   }
+  // 105.6 (quinto giro) — Umberto, 16.12: «la scheda non deve mai salvare da sola durante il ridisegno, salva solo con il tasto».
+  // I campi della riga non salvano più uscendo (Chromium manda «change» anche quando il ridisegno toglie il campo dove si scrive,
+  // e salvava un importo a metà: 4321 → 432). Si salva con «💾 Salva rata», in ogni riga.
+  var tastoSalva = '<div class="salva-rata-riga"><button type="button" class="icon-btn classify salva-rata" data-salva="salvarata-' + esc(a.id) + '" onclick="salvaRata(\'' + esc(a.id) + '\')">💾 Salva rata</button></div>'
   // Descrizione sempre correggibile (e' un'etichetta); importo solo finche'
   // la rata e' da fatturare. Su una fatturata si legge quello che sta sulla
   // fattura, e il trigger lo difende comunque.
   var riga = '<tr' + (annullata ? ' class="acc-annullata"' : '') + '>' +
     '<td class="dim">' + esc(String(a.ordine)) + '</td>' +
-    '<td><input type="text" class="cell-input" maxlength="200" value="' + esc(a.descrizione || '') + '"' +
-      ' onchange="modificaAcconto(\'' + esc(a.id) + '\', \'descrizione\', this.value)">' +
-      cellaRataHtml(c, a, libera && !annullata) + '</td>' +   // 90 — tipo e termine
+    '<td><input type="text" id="acc-e-' + esc(a.id) + '-desc" class="cell-input" maxlength="200" value="' + esc(a.descrizione || '') + '"' +
+      ' aria-label="Testo della rata ' + esc(String(a.ordine)) + '">' +
+      cellaRataHtml(c, a, libera && !annullata) + tastoSalva + '</td>' +   // 90 — tipo e termine; quinto giro: il tasto sotto i campi, visibile anche al telefono
     '<td class="num">' + (libera
-      ? '<input type="text" inputmode="decimal" class="cell-input num" step="0.01" min="0" value="' + esc(String(a.importo)) + '"' +
-        ' onfocus="this.select()" onchange="modificaAcconto(\'' + esc(a.id) + '\', \'importo\', this.value)">'
+      ? '<input type="text" inputmode="decimal" id="acc-e-' + esc(a.id) + '-imp" class="cell-input num" step="0.01" min="0" value="' + esc(String(a.importo)) + '"' +
+        ' aria-label="Importo della rata ' + esc(String(a.ordine)) + '" onfocus="this.select()">'
       : '<strong>' + esc(fmtNumIt(a.importo)) + '</strong>') + '</td>' +
     '<td>' + stato + '</td>' +
     '<td class="cell-azioni">' + azioni + '</td>' +
@@ -36455,6 +36451,130 @@ function trovaContrattoPerId(contrattoId) {
   return null
 }
 
+// 105.6 (quinto giro) — «💾 Salva rata»: salva i campi CAMBIATI della riga (testo, importo, tipo, termine, sconto di cassa) con UN solo
+// UPDATE. Si parte solo dal tasto: mai da un ridisegno. Le regole sono quelle di prima (90, 91): importo > 0, termine 0–365 giorni,
+// sconto con giorni E valore; cambiando tipo, il testo ancora proposto si rifà e il termine mai scritto prende quello del tipo.
+// Dopo un errore si rilegge la rata dal database e si dice cosa c'è davvero (vicino al tasto e in cima); quello scritto resta nei campi.
+function onGiorniRataScritta(id) {
+  html('acc-e-' + id + '-scad', esc(testoScadenzaRata(getVal('acc-e-' + id + '-giorni'))))
+}
+function campoRataCambiato(f) {
+  if (!f) return false
+  if (String(f.tagName || '').toLowerCase() === 'select') return tendinaCambiata(f)
+  return String(f.value == null ? '' : f.value) !== String(f.defaultValue == null ? '' : f.defaultValue)
+}
+// Cambi scritti nella riga e non salvati: i nomi dei campi (vuoto = niente). Si legge solo la pagina.
+function cambiNonSalvatiRata(id) {
+  var nomi = [['acc-e-' + id + '-desc', 'testo'], ['acc-e-' + id + '-imp', 'importo'], ['acc-e-' + id + '-tipo', 'tipo'], ['acc-e-' + id + '-giorni', 'termine'],
+    ['acc-sc-' + id + '-g', 'sconto'], ['acc-sc-' + id + '-v', 'sconto'], ['acc-sc-' + id + '-t', 'sconto']]
+  var fuori = []
+  nomi.forEach(function (x) { if (campoRataCambiato(el(x[0])) && fuori.indexOf(x[1]) === -1) fuori.push(x[1]) })
+  return fuori
+}
+function fermaSeRataNonSalvata(id, a, tasto) {
+  var cambi = cambiNonSalvatiRata(id)
+  if (!cambi.length) return false
+  var t = a ? null : trovaAcconto(id)
+  var n = 'Rata n. ' + ((a || (t && t.a) || {}).ordine || '')
+  var esito = { tipo: 'err', testo: n + ': hai cambiato ' + cambi.join(', ') + ' e non è salvato. Prima premi «💾 Salva rata», poi «' + tasto + '».' }
+  showCantieriBanner(esito.tipo, esito.testo)
+  avvisoVicinoRata(id, esito)
+  return true
+}
+async function salvaRata(id) {
+  var chiaveTasto = 'salvarata-' + id
+  if (!iniziaSalvataggio(chiaveTasto)) return   // un secondo clic mentre salva non fa niente
+  var esito
+  try {
+    esito = await salvaRataNelDatabase(id)
+  } catch (e) {
+    esito = { tipo: 'err', testo: 'Rata NON salvata: ' + (e.message || e) + '. Ricarica la pagina (Ctrl+F5) per vedere cosa c\'è nel database.' }
+  } finally {
+    fineSalvataggio(chiaveTasto)
+  }
+  showCantieriBanner(esito.tipo, esito.testo)
+  avvisoVicinoRata(id, esito)
+}
+async function salvaRataNelDatabase(id) {
+  var t = trovaAcconto(id)
+  if (!t) return { tipo: 'err', testo: 'Rata non trovata: ricarica la pagina (Ctrl+F5). Niente è stato salvato.' }
+  var a = t.a, pre = 'acc-e-' + id, n = 'Rata n. ' + a.ordine
+  var fDesc = el(pre + '-desc'), fImp = el(pre + '-imp'), fTipo = el(pre + '-tipo'), fGiorni = el(pre + '-giorni')
+  var fSc = [el('acc-sc-' + id + '-g'), el('acc-sc-' + id + '-v'), el('acc-sc-' + id + '-t')]
+  var campi = {}, errori = [], mandati = {}
+  var segna = function (f) { if (f && f.id) mandati['#' + f.id] = String(f.value == null ? '' : f.value) }
+  if (campoRataCambiato(fDesc)) {
+    var d = String(fDesc.value || '').trim()
+    if (!d) errori.push('il testo della rata non può essere vuoto'); else { campi.descrizione = d; segna(fDesc) }
+  }
+  if (campoRataCambiato(fImp)) {
+    var imp = safeNum(fImp.value)
+    if (imp == null || imp <= 0) errori.push('l\'importo deve essere maggiore di zero'); else { campi.importo = imp; segna(fImp) }
+  }
+  var giorniCambiati = campoRataCambiato(fGiorni)
+  if (giorniCambiati) {
+    var g = validaGiorniRata(fGiorni.value)
+    if (g == null) errori.push('il termine dev\'essere un numero intero di giorni fra 0 e 365'); else { campi.termine_giorni = g; segna(fGiorni) }
+  }
+  if (campoRataCambiato(fTipo) && TIPI_RATA[fTipo.value]) {
+    campi.tipo = fTipo.value; segna(fTipo)
+    // 90 — il testo ancora proposto si rifà; il termine mai scritto prende quello del tipo
+    var vecchio = testoRataProposto(t.c, tipoDiRata(a), a.ordine).testo
+    var nuovo = testoRataProposto(t.c, campi.tipo, a.ordine).testo
+    if (!('descrizione' in campi) && nuovo && (!a.descrizione || a.descrizione === vecchio)) campi.descrizione = nuovo
+    if (a.termine_giorni == null && !giorniCambiati) campi.termine_giorni = termineRataProposto(campi.tipo)
+  }
+  if (fSc.some(campoRataCambiato)) {
+    var sc = leggiScontoRata(getVal('acc-sc-' + id + '-g'), getVal('acc-sc-' + id + '-v'), getVal('acc-sc-' + id + '-t'))
+    if (sc.errore) errori.push(sc.incompleto ? 'per lo sconto di cassa scrivi giorni e sconto (o lasciali vuoti tutti e due)' : sc.errore)
+    else { Object.assign(campi, sc.campi); fSc.forEach(segna) }
+  }
+  if (errori.length) return { tipo: 'err', testo: n + ' NON salvata: ' + errori.join('; ') + '. Niente è cambiato nel database.' }
+  if (!Object.keys(campi).length) return { tipo: 'info', testo: n + ': niente da salvare, è già come nel database.' }
+  try {
+    const { error } = await sb.from('tm_conta_cantiere_acconti').update(campi).eq('id', id).select('id')
+    if (error) throw error
+  } catch (e) {
+    var causa = eErroreSql91(e) && /sconto_cassa/.test(String(e.message || e)) ? MSG_SQL91 : eErroreSql90(e) ? MSG_SQL90 : (e.message || e)
+    var nelDb = await rataNelDatabase(id)
+    await ricaricaContrattoERidisegna()   // i totali dicono il database; quello scritto resta nei campi (non salvato)
+    return { tipo: 'err', testo: n + ' NON salvata: ' + causa + '. ' + nelDb +
+      ' Quello che hai scritto è ancora nei campi: correggi e premi di nuovo «💾 Salva rata».' }
+  }
+  if (campi.termine_giorni != null) await ricordaTermineRata(campi.tipo || tipoDiRata(a), campi.termine_giorni)   // 90, come prima
+  // dopo il ridisegno i campi salvati mostrano il database; uno cambiato ancora mentre salvava resta (e non è salvato)
+  campiAppenaSalvati = function (k, f) { return k in mandati && (!f || String(f.value == null ? '' : f.value) === mandati[k]) }
+  await ricaricaContrattoERidisegna()
+  return { tipo: 'ok', testo: n + ' salvata alle ' + oraAdesso() + '.' }
+}
+// Quello che c'è davvero nel database per la rata, in una frase. Se non si legge, si dice di ricaricare: mai una cifra inventata.
+async function rataNelDatabase(id) {
+  try {
+    const { data, error } = await sb.from('tm_conta_cantiere_acconti').select('descrizione, importo, tipo, termine_giorni').eq('id', id)
+    if (error) throw error
+    var r = (data || [])[0]
+    if (!r) return 'Nel database la rata non c\'è più: ricarica la pagina (Ctrl+F5).'
+    return 'Nel database resta: importo ' + fmtNumIt(r.importo) + ' CHF, testo «' + (r.descrizione || '') + '»' +
+      (r.tipo && TIPI_RATA[r.tipo] ? ', ' + TIPI_RATA[r.tipo] : '') + (r.termine_giorni != null ? ', termine ' + r.termine_giorni + ' giorni' : '') + '.'
+  } catch (e2) {
+    return 'Non riesco a rileggere la rata (' + (e2.message || e2) + '): ricarica la pagina (Ctrl+F5) per vedere cosa c\'è nel database.'
+  }
+}
+// L'avviso sotto la riga della rata, accanto al tasto che l'ha fatto partire (regola del 7.12): giallo con l'icona, si vede senza scorrere.
+function avvisoVicinoRata(id, esito) {
+  if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return
+  var vecchio = document.getElementById('acc-e-' + id + '-avviso')
+  if (vecchio && vecchio.parentNode) vecchio.parentNode.removeChild(vecchio)
+  var tasto = tastiSalvataggio('salvarata-' + id)[0]
+  var tr = tasto && typeof tasto.closest === 'function' ? tasto.closest('tr') : null
+  if (!tr || !esito) return
+  var icona = esito.tipo === 'ok' ? '✅' : esito.tipo === 'info' ? 'ℹ️' : '⚠️'
+  tr.insertAdjacentHTML('afterend', '<tr id="acc-e-' + esc(id) + '-avviso"><td colspan="5"><div class="avviso-tasto avviso-rata' + (esito.tipo === 'err' ? ' avviso-rosso' : '') + '" role="alert">' +
+    '<span aria-hidden="true">' + icona + '</span><span>' + esc(esito.testo) + '</span></div></td></tr>')
+  var r = document.getElementById('acc-e-' + id + '-avviso')
+  if (r && typeof r.scrollIntoView === 'function') { try { r.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
+}
+
 async function modificaAcconto(id, campo, valore) {
   // 105.6 (quarto giro) — lo stesso campo della stessa rata non salva due volte insieme (Chromium manda «change» anche quando il
   // ridisegno toglie il campo dove si scrive): il secondo valore aspetta e si salva dopo, l'ultimo. (typeof: le prove vecchie
@@ -36548,6 +36668,7 @@ async function fattureEmesseCollegabili() {
 }
 
 async function apriCollegaFattura(accontoId) {
+  if (typeof fermaSeRataNonSalvata === 'function' && fermaSeRataNonSalvata(accontoId, null, '🔗 Collega a fattura già emessa')) return   // 105.6 (quinto giro)
   try {
     fattureCollegabili = await fattureEmesseCollegabili()
     // 62g — si riparte sempre dalle fatture di questo cantiere: la richiesta di
@@ -36675,6 +36796,7 @@ async function apriFatturaDaAcconto(fatturaId) {
 async function fatturaDaAcconto(accontoId) {
   var t = trovaAcconto(accontoId)
   if (!t) { showCantieriBanner('err', 'Rata non trovata: ricarica la pagina.'); return }
+  if (fermaSeRataNonSalvata(accontoId, t.a, '🧾 Fattura questa rata')) return   // 105.6 (quinto giro)
   showPage('fatture')
   await initFatturePage()
   await newFatturaDaAcconto(t.c, t.a)
