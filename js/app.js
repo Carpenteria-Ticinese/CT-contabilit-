@@ -2783,6 +2783,12 @@ var cacheRiuscite = {}
 function cacheOk(nome)        { return cacheRiuscite[nome] === true }
 function segnaCacheOk(nome)   { cacheRiuscite[nome] = true }
 function scadeCache(nome)     { cacheRiuscite[nome] = false }
+// 105.6 — la CAUSA delle letture che non fermano la pagina (commesse, impostazioni, ore, spese, regia, collegamenti):
+// prima finiva solo nella console. Si toglie all'inizio di ogni lettura e si scrive se non riesce. Chi la mostra:
+// «↻ Aggiorna l'elenco» e il banner di «Costi e ricavi per cantiere».
+var erroriLettura = {}
+function segnaErroreLettura(nome, e) { erroriLettura[nome] = String((e && e.message) || e || 'errore sconosciuto') }
+function togliErroreLettura(nome)    { delete erroriLettura[nome] }
 
 // Carica cantieri (sola lettura, con fallback progressivo). Mai bloccante.
 async function loadCantieri(force) {
@@ -2795,6 +2801,7 @@ async function loadCantieri(force) {
   // guardia, con lo stesso commento: senza sessione non si legge niente, ma
   // non e' una lettura riuscita.
   await richiediAccesso('loadCantieri')   // 52·B1: mai un elenco vuoto per silenzio
+  togliErroreLettura('cantieri')   // 105.6
   try {
     // FASE 6A — servono anche luogo e stato: il luogo distingue due cantieri
     // con lo stesso nome, lo stato decide l'ordine della tendina.
@@ -2841,6 +2848,7 @@ async function loadCantieri(force) {
       // La cache resta un array vuoto per chi la legge, ma NON si segna come
       // riuscita: il prossimo tentativo riprova.
       cantieriCache = cantieriCache || []
+      segnaErroreLettura('cantieri', e2)   // 105.6
       console.warn('Cantieri non disponibili:', e2.message)
     }
   }
@@ -20882,6 +20890,7 @@ async function loadImpostazioniConta(force) {
   // impostazioniConta = {} subito, e un altro calcolo partito insieme (dalla 104.7 le scadenze rileggono sempre)
   // vedeva per un momento i valori di base (5 giorni di preavviso, finestrella accesa) invece di quelli della ditta.
   var nuove = {}
+  togliErroreLettura('impostazioni')   // 105.6
   try {
     const { data, error } = await sb
       .from('tm_conta_impostazioni')
@@ -20892,6 +20901,7 @@ async function loadImpostazioniConta(force) {
     impostazioniConta = nuove
   } catch (e) {
     if (!impostazioniConta) impostazioniConta = nuove   // come prima: senza lettura, i valori di base
+    segnaErroreLettura('impostazioni', e)   // 105.6
     console.warn('Impostazioni contabilità non lette:', e.message || e)
   }
   return impostazioniConta
@@ -22566,6 +22576,7 @@ async function loadSpeseCantiere(force) {
   // riuscita: segnarla tale bloccherebbe ogni tentativo dopo il login.
   // Stessa guardia di loadContatti e loadCantieri.
   await richiediAccesso('loadSpeseCantiere')   // 52·B1: mai un elenco vuoto per silenzio
+  togliErroreLettura('speseCantiere')   // 105.6
   try {
     // 88 — anche foto_path: senza, il pacchetto per il commercialista non
     // trovava mai la foto delle spese («foto mai scattata» anche quando c'era).
@@ -22580,6 +22591,7 @@ async function loadSpeseCantiere(force) {
     segnaCacheOk('speseCantiere')
   } catch (e) {
     speseCantiereCache = speseCantiereCache || []   // non riuscita: il prossimo tentativo riprova
+    segnaErroreLettura('speseCantiere', e)   // 105.6
     console.warn('Spese di cantiere non lette:', e.message || e)
   }
   return speseCantiereCache
@@ -22591,6 +22603,7 @@ async function loadRegiaCantiere(force) {
   // riuscita: segnarla tale bloccherebbe ogni tentativo dopo il login.
   // Stessa guardia di loadContatti e loadCantieri.
   await richiediAccesso('loadRegiaCantiere')   // 52·B1: mai un elenco vuoto per silenzio
+  togliErroreLettura('regiaCantiere')   // 105.6
   try {
     const { data, error } = await leggiTutto(function () { return sb.from('regia')
       .select('id, cantiere_id, data, descrizione, quantita, um, prezzo_unitario, fatturato').order('id') })
@@ -22599,6 +22612,7 @@ async function loadRegiaCantiere(force) {
     segnaCacheOk('regiaCantiere')
   } catch (e) {
     regiaCantiereCache = regiaCantiereCache || []   // non riuscita: il prossimo tentativo riprova
+    segnaErroreLettura('regiaCantiere', e)   // 105.6
     console.warn('Regia non letta:', e.message || e)
   }
   return regiaCantiereCache
@@ -22610,6 +22624,7 @@ async function loadGiornate(force) {
   // riuscita: segnarla tale bloccherebbe ogni tentativo dopo il login.
   // Stessa guardia di loadContatti e loadCantieri.
   await richiediAccesso('loadGiornate')   // 52·B1: mai un elenco vuoto per silenzio
+  togliErroreLettura('giornate')   // 105.6
   try {
     const { data, error } = await leggiTutto(function () { return sb.from('giornate')
       .select('id, cantiere_id, data, ore_totali, note').order('id') })
@@ -22618,6 +22633,7 @@ async function loadGiornate(force) {
     segnaCacheOk('giornate')
   } catch (e) {
     giornateCache = giornateCache || []   // non riuscita: il prossimo tentativo riprova
+    segnaErroreLettura('giornate', e)   // 105.6
     console.warn('Giornate non lette:', e.message || e)
   }
   return giornateCache
@@ -23249,11 +23265,13 @@ async function loadMappaCantieri(force) {
   classCantiereMap = {}
   await richiediAccesso('loadMappaCantieri')   // 52·B1: mai un elenco vuoto per silenzio
   await loadCantiereDocumenti(force)
+  togliErroreLettura('collegamenti')   // 105.6
   try {
     const { data, error } = await leggiClassificazioniConOrigine('origine_tipo, origine_id, cantiere_id, conto_id, imponibile, iva_importo')   // 96
     if (error) throw error
     classCantiereMap = mappaQuoteDa(data)   // 88 — la stessa mappa di «Da classificare»
   } catch (e) {
+    segnaErroreLettura('collegamenti', e)   // 105.6
     console.warn('Collegamento cantieri non letto:', e.message || e)
   }
   return classCantiereMap
@@ -23675,6 +23693,8 @@ async function aggiornaDaAnagrafiche(manuale) {
     if (currentPage === 'cantieri') {
       riempiTendinaCantieri()
       if (el('cantieri-elenco-view') && el('cantieri-elenco-view').style.display !== 'none') renderElencoCantieri()
+      // 105.6 — tornando da «Apri in Anagrafiche» la scheda aperta si ridisegna (nome del cliente nuovo).
+      else if (cantiereApertoId && el('cantieri-scheda-view') && el('cantieri-scheda-view').style.display !== 'none') renderSchedaCantiere()
     }
     // 104.4 — sempre, anche se la tendina era vuota (prima restava vuota: «Aggiorna l'elenco» non faceva niente).
     ;['cls-cantiere', 'cls-cantiere-comune'].forEach(function (id) {
@@ -23695,48 +23715,127 @@ window.addEventListener('focus', ritornoDaAnagrafiche)
 // ── La pagina ────────────────────────────────────────────────────────────────
 
 var erroreValuteCantieri = null   // 104.7
+
+// 105.6 — UNA lettura della pagina, la stessa all'apertura e con «↻ Aggiorna l'elenco» (Umberto, 16.12: il tasto rileggeva
+// solo commesse e contatti, e non diceva niente). Rilegge TUTTO: impostazioni (costo orario), commesse e clienti di
+// Anagrafiche, fatture e pagamenti, collegamenti ai cantieri, spese, regia, ore delle giornate, contratti.
+// Lancia un errore se la pagina non si può mostrare; le letture che non fermano la pagina tornano in `avvisi`
+// (testo corto con la causa), così chi chiama lo dice: mai silenzio. `tutto` = anche il piano dei conti, sempre riletto.
+async function caricaPaginaCantieri(tutto) {
+  var avvisi = []
+  function avviso(cosa, nome) { if (erroriLettura[nome]) avvisi.push(cosa + ' (' + erroriLettura[nome] + ')') }
+  await loadImpostazioniConta(true)
+  avviso('impostazioni, costo orario', 'impostazioni')
+  // le commesse sempre dal database: il nome giusto è quello di Anagrafiche, non quello in memoria
+  scadeCache('cantieri')
+  await loadCantieri(true)
+  if (!cacheOk('cantieri')) throw new Error('commesse non lette da Anagrafiche' + (erroriLettura.cantieri ? ' (' + erroriLettura.cantieri + ')' : ''))
+  // 105.6 — i clienti di Anagrafiche: il nome mostrato viene dal contatto della commessa.
+  try { scadeCache('contatti'); await loadContatti(true) } catch (eK) {
+    avvisi.push('clienti di Anagrafiche (' + (eK.message || eK) + '): i nomi sono quelli delle commesse')
+  }
+  // 105.4 — il piano dei conti serve a riconoscere gli acconti (2030): senza, sarebbero contati nel fatturato. Si dice.
+  try { await ensureContiIva(!!tutto) } catch (eCI) { /* l'avviso qui sotto lo dice */ }
+  var contiPerAcconti = !!(contiCache && contiCache.length)
+  await loadFlussi(true)
+  // 62h / 84 — pagamenti, note di credito e stralci: il «da incassare» del
+  // cantiere è la cifra unica. Dalla 84 non è più facoltativo: senza note o
+  // stralci sarebbe un'altra cifra, e la pagina si ferma dicendolo.
+  await caricaPerResiduo(true)
+  // 104.7 — valute e cambi dei documenti (la vista non li ha). Se non si leggono, l'avviso lo dice sopra la tabella.
+  try { await loadValuteScadenze(true); erroreValuteCantieri = null } catch (eV) { erroreValuteCantieri = eV.message || String(eV) }
+  await loadMappaCantieri(true)
+  avviso('collegamenti dei documenti ai cantieri', 'collegamenti')
+  await loadSpeseCantiere(true)
+  avviso('spese dell\'App Cantieri', 'speseCantiere')
+  // 88 — le spese scartate non contano sul cantiere.
+  try { await loadScarti(true) } catch (eSc) {
+    console.warn('Scarti non letti (le spese scartate contano):', eSc.message || eSc)
+    avvisi.push('spese scartate (' + (eSc.message || eSc) + '): qui contano')
+  }
+  await loadRegiaCantiere(true)
+  avviso('regia dell\'App Cantieri', 'regiaCantiere')
+  await loadGiornate(true)
+  avviso('ore delle giornate dell\'App Cantieri', 'giornate')
+  // FASE 58 — contratti e rate. Se fallisce (SQL non lanciato) la scheda lo
+  // dice nel suo blocco; il resto della pagina non si ferma.
+  try { await loadContrattiCantiere(true) } catch (eC) {
+    console.warn('Contratti non letti:', eC.message || eC)
+    avvisi.push('contratti dei cantieri (' + (eC.message || eC) + ')')
+  }
+  contrattoInModifica = false
+  accontoDaCollegare = null
+  riempiTendinaCantieri()
+  // 67·2 — entrando si vede sempre il confronto fra cantieri. La scheda si
+  // apre solo cliccando una riga: riaprire l'ultimo visitato faceva credere
+  // che quello fosse tutto, e l'elenco non lo si trovava piu'.
+  // tornaElencoCantieri() azzera anche cantiereApertoId.
+  tornaElencoCantieri()
+  return { avvisi: avvisi, contiPerAcconti: contiPerAcconti }
+}
+
+// Il banner in cima dopo una lettura riuscita: le letture mancate e gli acconti non riconoscibili. Vuoto se è tutto a posto.
+function bannerDopoCaricamentoCantieri(esito) {
+  var parti = []
+  if (esito.avvisi.length) parti.push('Non letto: ' + esito.avvisi.join('; ') + '.')
+  if (!esito.contiPerAcconti) parti.push('Piano dei conti non letto: gli acconti (conto ' + CONTO_ACCONTI_CLIENTI +
+    ') non si riconoscono e qui sono contati nel fatturato. Ricarica la pagina.')
+  if (parti.length) showCantieriBanner('warn', parti.join(' '))
+  else html('cantieri-banner', '')
+}
+
 async function initCantieriPage() {
   if (!currentAziendaId) {
     showCantieriBanner('err', 'Azienda non trovata: rieffettua il login.')
     return
   }
   html('cantieri-tabella', loadingRow('Caricamento cantieri…'))
+  html('cantieri-aggiorna-esito', '')
   try {
-    await loadImpostazioniConta(true)
-    await loadCantieri()
-    // 105.4 — il piano dei conti serve a riconoscere gli acconti (2030): senza, sarebbero contati nel fatturato. Si dice.
-    try { await ensureContiIva() } catch (eCI) { /* l'avviso qui sotto lo dice */ }
-    var contiPerAcconti = !!(contiCache && contiCache.length)
-    await loadFlussi(true)
-    // 62h / 84 — pagamenti, note di credito e stralci: il «da incassare» del
-    // cantiere è la cifra unica. Dalla 84 non è più facoltativo: senza note o
-    // stralci sarebbe un'altra cifra, e la pagina si ferma dicendolo.
-    await caricaPerResiduo(true)
-    // 104.7 — valute e cambi dei documenti (la vista non li ha). Se non si leggono, l'avviso lo dice sopra la tabella.
-    try { await loadValuteScadenze(true); erroreValuteCantieri = null } catch (eV) { erroreValuteCantieri = eV.message || String(eV) }
-    await loadMappaCantieri(true)
-    await loadSpeseCantiere(true)
-    // 88 — le spese scartate non contano sul cantiere.
-    try { await loadScarti(true) } catch (eSc) { console.warn('Scarti non letti (le spese scartate contano):', eSc.message || eSc) }
-    await loadRegiaCantiere(true)
-    await loadGiornate(true)
-    // FASE 58 — contratti e rate. Se fallisce (SQL non lanciato) la scheda lo
-    // dice nel suo blocco; il resto della pagina non si ferma.
-    try { await loadContrattiCantiere(true) } catch (eC) { console.warn('Contratti non letti:', eC.message || eC) }
-    contrattoInModifica = false
-    accontoDaCollegare = null
-    riempiTendinaCantieri()
-    // 67·2 — entrando si vede sempre il confronto fra cantieri. La scheda si
-    // apre solo cliccando una riga: riaprire l'ultimo visitato faceva credere
-    // che quello fosse tutto, e l'elenco non lo si trovava piu'.
-    // tornaElencoCantieri() azzera anche cantiereApertoId.
-    tornaElencoCantieri()
-    if (!contiPerAcconti) showCantieriBanner('warn', 'Piano dei conti non letto: gli acconti (conto ' + CONTO_ACCONTI_CLIENTI +
-      ') non si riconoscono e qui sono contati nel fatturato. Ricarica la pagina.')
+    bannerDopoCaricamentoCantieri(await caricaPaginaCantieri(false))
   } catch (e) {
     html('cantieri-tabella', '')
     showCantieriBanner('err', 'Cantieri non caricati: ' + (e.message || e))
   }
+}
+
+// 105.6 — «↻ Aggiorna l'elenco» di «Costi e ricavi per cantiere». Vicino al tasto: «⏳ Aggiorno…» mentre legge, poi
+// «✅ Aggiornato alle hh:mm»; se una lettura non riesce, riquadro giallo con cosa e perché; se la pagina non si rilegge,
+// riquadro rosso con la causa (i numeri restano quelli di prima). Il tasto resta spento finché legge: un clic solo.
+var aggiornoCantieri = false
+async function aggiornaPaginaCantieri() {
+  if (aggiornoCantieri) return
+  aggiornoCantieri = true
+  var btn = el('cantieri-aggiorna-btn')
+  if (btn) btn.disabled = true
+  html('cantieri-aggiorna-esito', '<div class="aggiorna-esito" role="status"><span aria-hidden="true">⏳</span> Aggiorno…</div>')
+  var esito = null, errore = null
+  try {
+    if (!currentAziendaId) throw new Error('azienda non trovata: rieffettua il login')
+    esito = await caricaPaginaCantieri(true)
+  } catch (e) {
+    errore = (e && e.message) || String(e)
+  } finally {
+    aggiornoCantieri = false
+    if (btn) btn.disabled = false
+  }
+  if (esito) bannerDopoCaricamentoCantieri(esito)
+  else showCantieriBanner('err', 'Cantieri non aggiornati: ' + errore)
+  html('cantieri-aggiorna-esito', esitoAggiornaCantieriHtml(errore, esito ? esito.avvisi : [], new Date()))
+}
+
+function oraMinuti(d) { return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) }
+
+function esitoAggiornaCantieriHtml(errore, avvisi, quando) {
+  if (errore) {
+    return '<div class="avviso-tasto avviso-rosso" role="alert"><span aria-hidden="true">❌</span><span>Non aggiornato: ' + esc(errore) +
+      '. I numeri qui sotto sono quelli di prima. Riprova fra poco.</span></div>'
+  }
+  if (avvisi && avvisi.length) {
+    return '<div class="avviso-tasto" role="alert"><span aria-hidden="true">⚠️</span><span>Aggiornato alle ' + esc(oraMinuti(quando)) +
+      ', ma non tutto. Non letto: ' + esc(avvisi.join('; ')) + '. Riprova fra poco.</span></div>'
+  }
+  return '<div class="aggiorna-esito ok" role="status"><span aria-hidden="true">✅</span> Aggiornato alle ' + esc(oraMinuti(quando)) + '</div>'
 }
 
 function showCantieriBanner(tipo, msg) {
@@ -23752,8 +23851,90 @@ function riempiTendinaCantieri() {
   var sel = el('cant-scelta')
   if (!sel) return
   sel.innerHTML = cantieriOrdinati().map(function (c) {
-    return '<option value="' + esc(c.id) + '">' + esc(nomeCantiere(c, true)) + '</option>'
+    return '<option value="' + esc(c.id) + '">' + esc(nomeCantierePaginaTesto(c, true)) + '</option>'   // 105.6 — il cliente di Anagrafiche
   }).join('')
+  if (cantiereApertoId) sel.value = cantiereApertoId   // 105.6 — rileggendo, la tendina resta sul cantiere aperto (prima tornava al primo)
+}
+
+// ── 105.6 — IL NOME DEL CLIENTE VIENE DA ANAGRAFICHE ─────────────────────────
+// Umberto (16.12) ha corretto «Ticozzi» in Anagrafiche, ma qui restava «Ticozzy»: la pagina mostrava il NOME DELLA
+// COMMESSA (cantieri.nome), che è un campo a parte e in Anagrafiche può essere bloccato (foto già salvate con quel nome).
+// Adesso, se la commessa ha il suo cliente (cantieri.cliente_id), il nome è quello del contatto in Anagrafiche
+// (tm_contatti, riletti a ogni apertura della pagina e con «↻ Aggiorna l'elenco»). Mai una copia: né cantieri.committente
+// (scritto una volta, quando si sceglie il cliente) né il nome sulla fattura. Senza cliente collegato: il nome della commessa.
+function clienteDellaCommessa(c) {
+  if (!c || !c.cliente_id || !cacheOk('contatti')) return ''
+  var k = (contattiCache || []).filter(function (x) { return x.id === c.cliente_id })[0]
+  return k ? String(contattoNome(k) || '').trim() : ''
+}
+// Distanza fra due parole (lettere da cambiare, togliere o aggiungere).
+function distanzaParole(a, b) {
+  var prima = [], i, j
+  for (j = 0; j <= b.length; j++) prima.push(j)
+  for (i = 1; i <= a.length; i++) {
+    var riga = [i]
+    for (j = 1; j <= b.length; j++) {
+      riga.push(Math.min(prima[j] + 1, riga[j - 1] + 1, prima[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)))
+    }
+    prima = riga
+  }
+  return prima[b.length]
+}
+// Il nome della commessa è lo stesso del cliente, a meno di un errore di battitura («Ticozzy Gregory» / «Ticozzi
+// Gregory»)? Stesse parole in qualsiasi ordine, al massimo UNA parola diversa di 1–2 lettere (parole di almeno 4 lettere).
+// «Marotta Benedetta» e «Marotta Benedetta 2» NON sono uguali: sono due commesse.
+function nomiQuasiUguali(a, b) {
+  var x = normalizzaNomeCliente(a).split(' ').filter(Boolean).sort()
+  var y = normalizzaNomeCliente(b).split(' ').filter(Boolean).sort()
+  if (!x.length || x.length !== y.length) return false
+  var diverse = 0
+  for (var i = 0; i < x.length; i++) {
+    if (x[i] === y[i]) continue
+    diverse++
+    if (diverse > 1 || Math.min(x[i].length, y[i].length) < 4 || distanzaParole(x[i], y[i]) > 2) return false
+  }
+  return true
+}
+// Le parti del nome in questa pagina: `nome` (il cliente di Anagrafiche, o la commessa), `luogo`, `stato`, e
+// `commessa` = il nome della commessa solo se dice qualcosa in più del cliente (non è lo stesso nome scritto male).
+function partiNomeCantiere(c) {
+  if (!c) return { nome: '', luogo: '', stato: '', commessa: '' }
+  var nomeComm = c.nome || String(c.id).slice(0, 8)
+  var cli = clienteDellaCommessa(c)
+  return { nome: cli || nomeComm, luogo: c.luogo || '', stato: c.stato || '',
+           commessa: (cli && !nomiQuasiUguali(cli, nomeComm)) ? nomeComm : '' }
+}
+// In una riga sola (tendina, frasi): «Ticozzi Gregory — Sementina · commessa «Casa nuova» (attivo)».
+function nomeCantierePaginaTesto(c, conStato) {
+  var p = partiNomeCantiere(c)
+  if (!p.nome) return ''
+  var n = p.nome
+  if (p.luogo) n += ' — ' + p.luogo
+  if (p.commessa) n += ' · commessa «' + p.commessa + '»'
+  if (conStato && p.stato) n += ' (' + p.stato + ')'
+  return n
+}
+// Nella tabella: il nome come prima (con luogo e stato) e, sotto, piccolo, la commessa se diversa.
+function nomeCantierePaginaHtml(c) {
+  var p = partiNomeCantiere(c)
+  var n = p.nome + (p.luogo ? ' — ' + p.luogo : '') + (p.stato ? ' (' + p.stato + ')' : '')
+  return esc(n) + (p.commessa ? '<div class="cant-commessa dim">commessa «' + esc(p.commessa) + '»</div>' : '')
+}
+
+// ── 105.6 — MARGINE SENZA ORE ────────────────────────────────────────────────
+// Cantiere con fatturato e nessuna ora registrata nell'App Cantieri (Costantini, Marotta, Ciulla: Umberto ha deciso,
+// 16.12, che le ore restano mancanti): il margine non conta la manodopera ed è più alto del vero. Lo si scrive accanto,
+// con icona E parole, nella tabella e nella scheda. Solo se le ore sono state LETTE: se la lettura non riesce, non si
+// sa quali cantieri sono senza ore, e lo dice un avviso (mai «senza ore» su tutti per un errore).
+var TESTO_SENZA_ORE = 'senza ore, non affidabile'
+function oreLette() { return cacheOk('giornate') && !erroriLettura.giornate }
+function cantiereSenzaOre(k) { return !!k && oreLette() && Math.abs(k.fatturato.importo) > 0.005 && !(k.ore > 0) }
+function segnoSenzaOreHtml() { return ' <span class="senza-ore"><span aria-hidden="true">⚠️</span> ' + esc(TESTO_SENZA_ORE) + '</span>' }
+function avvisoOreNonLetteHtml() {
+  return '<div class="nota-cruscotto avviso avviso-ore" style="margin-top:12px">' +
+    '<span aria-hidden="true">⚠️</span>' +
+    '<span><strong>Ore dell\'App Cantieri non lette</strong>' + (erroriLettura.giornate ? ' (' + esc(erroriLettura.giornate) + ')' : '') +
+    ': le ore nei margini possono essere vecchie o mancare, e non si sa quali cantieri sono senza ore. Premi «↻ Aggiorna l\'elenco».</span></div>'
 }
 
 // ── 6C — il confronto fra cantieri ───────────────────────────────────────────
@@ -23789,7 +23970,7 @@ function renderElencoCantieri() {
   })
 
   righe.sort(function (a, b) {
-    if (cantieriOrdinePer === 'nome') return String(a.cantiere.nome || '').localeCompare(String(b.cantiere.nome || ''), 'it')
+    if (cantieriOrdinePer === 'nome') return partiNomeCantiere(a.cantiere).nome.localeCompare(partiNomeCantiere(b.cantiere).nome, 'it')   // 105.6 — il nome che si vede
     if (cantieriOrdinePer === 'fatturato') return b.k.fatturato.importo - a.k.fatturato.importo
     if (cantieriOrdinePer === 'margine')   return b.k.margine - a.k.margine
     // per percentuale: quelli senza fatturato in fondo, non in cima con «—»
@@ -23799,6 +23980,7 @@ function renderElencoCantieri() {
   })
 
   var tot = { fatturato: 0, costi: 0, margine: 0, acconti: 0 }
+  var senzaOre = []   // 105.6 — i nomi dei cantieri senza ore, per la nota del totale
   var body = righe.map(function (x) {
     var k = x.k
     var costi = k.fornitori.importo + k.spese.importo + k.perdite.importo + k.sconti.importo + (k.costoManodopera || 0)   // 84 · 91 (sconti: ricavo in meno, qui per far tornare fatturato − costi = margine)
@@ -23818,12 +24000,15 @@ function renderElencoCantieri() {
       : ''
     var senzaMano = k.margineCompleto ? '' :
       ' <span class="senza-mano">senza manodopera</span>'
+    // 105.6 — fatturato ma nessuna ora: icona e parole accanto al margine.
+    var noOre = cantiereSenzaOre(k)
+    if (noOre) senzaOre.push(partiNomeCantiere(x.cantiere).nome)
 
     return '<tr class="row-clickable" onclick="apriCantiere(\'' + esc(x.cantiere.id) + '\')">' +
-      '<td>' + esc(nomeCantiere(x.cantiere, true)) + '</td>' +
+      '<td>' + nomeCantierePaginaHtml(x.cantiere) + '</td>' +   // 105.6 — il cliente di Anagrafiche
       '<td class="num">' + esc(fmtNumIt(k.fatturato.importo)) + ' CHF' + notaAccontiCella(k.acconti.importo) + '</td>' +
       '<td class="num">' + esc(fmtNumIt(costi)) + ' CHF</td>' +
-      '<td class="num">' + esc(fmtNumIt(k.margine)) + ' CHF' + senzaMano + '</td>' +
+      '<td class="num">' + esc(fmtNumIt(k.margine)) + ' CHF' + senzaMano + (noOre ? segnoSenzaOreHtml() : '') + '</td>' +
       '<td class="num">' + percTxt + segnale + '</td>' +
     '</tr>'
   }).join('')
@@ -23874,7 +24059,9 @@ function renderElencoCantieri() {
       '<td><strong>Totale generale</strong></td>' +
       '<td class="num"><strong>' + esc(fmtNumIt(tot.fatturato)) + ' CHF</strong></td>' +
       '<td class="num"><strong>' + esc(fmtNumIt(tot.costi)) + ' CHF</strong></td>' +
-      '<td class="num"><strong>' + esc(fmtNumIt(tot.margine)) + ' CHF</strong></td>' +
+      '<td class="num"><strong>' + esc(fmtNumIt(tot.margine)) + ' CHF</strong>' +
+        (senzaOre.length ? '<div class="senza-ore-totale"><span aria-hidden="true">⚠️</span> con ' + senzaOre.length + (senzaOre.length === 1 ? ' cantiere' : ' cantieri') + ' senza ore</div>' : '') +   // 105.6
+      '</td>' +
       '<td class="num"><strong>' + (percTot == null ? '—' : esc(fmtNumIt(percTot)) + ' %') + '</strong></td>' +
     '</tr>' +
     // 105.4 — gli acconti per lavori non ancora finiti: a parte, sotto il totale. Non sono fatturato né margine.
@@ -23886,6 +24073,15 @@ function renderElencoCantieri() {
         '</tr>'
       : '') +
     '</tbody></table></div>' +
+    // 105.6 — la nota del totale: il totale resta calcolato come prima, ma dentro ci sono margini senza ore.
+    (senzaOre.length
+      ? '<div class="nota-cruscotto avviso avviso-senza-ore" style="margin-top:12px">' +
+        '<span aria-hidden="true">⚠️</span>' +
+        '<span><strong>Nel totale ' + (senzaOre.length === 1 ? 'c\'è 1 cantiere' : 'ci sono ' + senzaOre.length + ' cantieri') + ' senza ore</strong> (' + esc(senzaOre.join(', ')) + '): ' +
+        'nell\'App Cantieri non ci sono ore registrate, quindi il loro margine non conta la manodopera. ' +
+        'Il margine totale è più alto del vero.</span></div>'
+      : '') +
+    (oreLette() ? '' : avvisoOreNonLetteHtml()) +
     (costoOrario() == null
       ? '<div class="nota-cruscotto avviso" style="margin-top:12px">' +
         '<span aria-hidden="true">⚠️</span>' +
@@ -23929,7 +24125,7 @@ function renderSchedaCantiere() {
     html('cant-dettaglio', contratto +
       '<div class="card"><div class="cru-vuoto">' +
       '<strong>Nessun movimento registrato per questo cantiere.</strong><br>' +
-      'Non ci sono fatture, spese né ore collegate a ' + esc(nomeCantiere(cant, false)) + '. ' +
+      'Non ci sono fatture, spese né ore collegate a ' + esc(nomeCantierePaginaTesto(cant, false)) + '. ' +   // 105.6
       'Una fattura entra qui quando le assegni questo cantiere in «Da classificare».' +
       '</div></div>')
     return
@@ -24023,6 +24219,7 @@ function renderSchedaCantiere() {
   // ── MANODOPERA
   var manodopera = '<div class="card cant-blocco"><div class="card-title">👷 Manodopera</div>' +
     rigaClic('ore', 'Ore registrate', k.ore, k.giornate.length).replace(' CHF', ' ore') +
+    (oreLette() ? '' : avvisoOreNonLetteHtml()) +   // 105.6 — «0 ore» non è vero se le ore non si sono lette
     (k.costoOrario != null
       ? riga('Costo orario', k.costoOrario, null) .replace('</span><span class="cant-n">', ' /h</span><span class="cant-n">') +
         riga('Costo manodopera', k.costoManodopera, null)
@@ -24046,6 +24243,7 @@ function renderSchedaCantiere() {
     '<div class="cant-margine">' +
       '<span class="cant-margine-et">' + esc(etichettaMargine) + '</span>' +
       '<span class="cant-margine-imp">' + esc(fmtNumIt(k.margine)) + ' CHF</span>' +
+      (cantiereSenzaOre(k) ? '<span class="cant-margine-senza-ore">' + segnoSenzaOreHtml() + '</span>' : '') +   // 105.6
       '<span class="cant-margine-perc">' +
         (k.marginePerc == null
           ? '<span class="dim">percentuale non calcolabile: nessun fatturato</span>'
@@ -24054,6 +24252,13 @@ function renderSchedaCantiere() {
     '</div>' +
     '<div class="cant-formula">Fatturato − fatture fornitori − spese di cantiere' +
       (k.margineCompleto ? ' − costo manodopera' : '') + '</div>' +
+    // 105.6 — fatturato ma nessuna ora nell'App Cantieri: il margine è più alto del vero.
+    (cantiereSenzaOre(k)
+      ? '<div class="nota-cruscotto avviso avviso-senza-ore" style="margin:10px 0 0">' +
+        '<span aria-hidden="true">⚠️</span>' +
+        '<span><strong>Senza ore, non affidabile.</strong> Nell\'App Cantieri non ci sono ore registrate per questo cantiere: ' +
+        'il costo della manodopera manca, quindi il margine vero è più basso.</span></div>'
+      : '') +
     (!k.margineCompleto
       ? '<div class="nota-cruscotto avviso" style="margin:10px 0 0">' +
         '<span aria-hidden="true">⚠️</span>' +
@@ -31471,7 +31676,7 @@ window.addEventListener('beforeunload', function (ev) {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '105.5'
+var VERSIONE = '105.6'
 
 function controllaVersionePagina() {
   try {

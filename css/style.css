@@ -4017,3 +4017,27 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 .rate-riassunto { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 15px; line-height: 1.45; }
 .rate-riassunto > span { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 .rate-riassunto button { min-height: 44px; }
+
+/* 105.6 — «↻ Aggiorna l'elenco» in «Costi e ricavi per cantiere»: «⏳ Aggiorno…» / «✅ Aggiornato alle hh:mm» subito sotto il tasto. */
+#cantieri-aggiorna-esito:empty { display: none; }
+#cantieri-aggiorna-esito { margin: 0 0 12px; }
+.aggiorna-esito { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; padding: 6px 12px; border-radius: 8px;
+  background: var(--bg); border: 1px solid var(--border); color: var(--text); }
+.aggiorna-esito.ok { background: var(--ok-bg); border-color: var(--ok); }
+/* 105.6 — margine senza ore: icona E parole, mai il solo colore. Testo scuro sul giallo (si legge anche con gli occhiali). */
+.senza-ore {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn);
+  color: var(--text);
+  white-space: nowrap;
+}
+.senza-ore-totale { font-size: 12px; font-weight: 700; color: var(--text); margin-top: 2px; white-space: nowrap; }
+.cant-commessa { font-size: 12px; margin-top: 2px; }
+.cant-margine-senza-ore .senza-ore { font-size: 14px; }
+/* 105.6 — al telefono il segno va sotto la cifra: la colonna del margine resta stretta. */
+@media (max-width: 600px) { td.num .senza-ore { display: block; width: max-content; margin: 3px 0 0 auto; } }
