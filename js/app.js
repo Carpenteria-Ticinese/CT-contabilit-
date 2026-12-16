@@ -23789,8 +23789,13 @@ var valoriDaRimettere = null    // { cantiere, voci } ancora da rimettere (la te
 var schedaDisegnataPer = null   // il cantiere di cui è disegnata la scheda (aperta da capo = niente valori di prima)
 // La chiave di un campo, uguale prima e dopo il ridisegno: l'id; le rate già scritte non hanno id: il loro onchange
 // («modificaAcconto('id rata', 'importo', …)») dice rata e colonna.
+// 105.6 (quarto giro, R3) — la tendina di «🔗 Collega» ha lo stesso id sotto ogni rata: la chiave porta anche la rata (data-rata),
+// così una scelta non confermata sotto la rata 1 non finisce sotto la rata 2.
 function chiaveCampoScheda(f) {
-  if (f && f.id) return '#' + f.id
+  if (f && f.id) {
+    var rata = typeof f.getAttribute === 'function' ? f.getAttribute('data-rata') : null
+    return '#' + f.id + (rata ? '@' + rata : '')
+  }
   var oc = f && typeof f.getAttribute === 'function' ? f.getAttribute('onchange') : null
   return oc ? 'onchange:' + oc : null
 }
@@ -23802,24 +23807,45 @@ function valoriNonSalvatiScheda(cantiereId) {
   var voci = []
   campiNonSalvati().forEach(function (f) {
     var k = chiaveCampoScheda(f)
-    if (!k || (salvato && salvato(k))) return
+    if (!k || (salvato && salvato(k, f))) return
     var tipo = String(f.type || '').toLowerCase()
-    voci.push(tipo === 'checkbox' || tipo === 'radio' ? { chiave: k, spunta: !!f.checked } : { chiave: k, valore: String(f.value == null ? '' : f.value) })
+    var v = tipo === 'checkbox' || tipo === 'radio' ? { chiave: k, spunta: !!f.checked } : { chiave: k, valore: String(f.value == null ? '' : f.value) }
+    // il testo della rata nuova: si ricorda anche il testo proposto di allora (era ancora quello? → dopo si ripropone per il tipo rimesso)
+    if (f.id === 'acc-r-desc' && typeof f.getAttribute === 'function') v.proposta = f.getAttribute('data-proposta')
+    voci.push(v)
   })
-  if (voci.length) valoriDaRimettere = { cantiere: cantiereId, voci: voci }
-  return valoriDaRimettere
+  var fuoco = campoAttivoScheda()   // 105.6 (quarto giro, R1) — dove si sta scrivendo, anche se non è ancora cambiato niente
+  if (!voci.length && !fuoco) return null
+  var tenuti = { cantiere: cantiereId, voci: voci, fuoco: fuoco }
+  if (voci.length) valoriDaRimettere = tenuti
+  return tenuti
+}
+// 105.6 (quarto giro, R1) — il campo della scheda dove c'è il cursore: la sua chiave e la posizione/selezione del cursore.
+// null = il cursore non è in un campo della scheda. Numeri, date e tendine non hanno cursore: solo la chiave.
+function campoAttivoScheda() {
+  var att = typeof document !== 'undefined' ? document.activeElement : null
+  var box = el('cant-dettaglio')
+  if (!att || !box || typeof box.contains !== 'function' || !box.contains(att)) return null
+  if (!/^(input|textarea|select)$/i.test(String(att.tagName || ''))) return null
+  var k = chiaveCampoScheda(att)
+  if (!k) return null
+  var fuoco = { chiave: k, inizio: null, fine: null, verso: null }
+  try { fuoco.inizio = att.selectionStart; fuoco.fine = att.selectionEnd; fuoco.verso = att.selectionDirection } catch (_) { /* senza cursore */ }
+  return fuoco
 }
 function rimettiValoriScheda(tenuti) {
   schedaDisegnataPer = cantiereApertoId
-  if (!tenuti || !tenuti.voci || !tenuti.voci.length || tenuti.cantiere !== cantiereApertoId) return
+  spegniTastiInCorso()   // 105.6 (quarto giro, R2) — un tasto ridisegnato mentre il suo salvataggio è in corso resta spento
+  if (!tenuti || tenuti.cantiere !== cantiereApertoId) return
   var box = el('cant-dettaglio')
   if (!box || typeof box.querySelectorAll !== 'function') return
   var perChiave = {}
-  tenuti.voci.forEach(function (v) { perChiave[v.chiave] = v })
-  var campi = box.querySelectorAll('input, textarea, select'), rataNuova = false
+  ;(tenuti.voci || []).forEach(function (v) { perChiave[v.chiave] = v })
+  var campi = box.querySelectorAll('input, textarea, select'), rataNuova = false, descRata = null
   for (var i = 0; i < campi.length; i++) {
     var f = campi[i], k = chiaveCampoScheda(f), v = k && perChiave[k]
     if (!v) continue
+    if (k === '#acc-r-desc') descRata = v
     if ('spunta' in v) f.checked = v.spunta
     else if (String(f.tagName || '').toLowerCase() === 'select') {
       // solo se la scelta c'è ancora fra le opzioni
@@ -23829,13 +23855,101 @@ function rimettiValoriScheda(tenuti) {
     delete perChiave[k]
     if (k.indexOf('#acc-r-') === 0) rataNuova = true
   }
-  tenuti.voci = tenuti.voci.filter(function (v) { return perChiave[v.chiave] })   // quelle non ancora rimesse
+  tenuti.voci = (tenuti.voci || []).filter(function (v) { return perChiave[v.chiave] })   // quelle non ancora rimesse
   if (!tenuti.voci.length && valoriDaRimettere === tenuti) valoriDaRimettere = null
   // le frasi accanto alla rata nuova (scadenza, sconto) dicono i valori rimessi, non quelli proposti
   if (rataNuova) {
+    riproponiTestoRataNuova(descRata)
     if (typeof onGiorniNuovaRata === 'function') onGiorniNuovaRata()
     if (typeof onScontoNuovaRata === 'function') onScontoNuovaRata()
   }
+  // R1 — il cursore torna dov'era, una volta sola (la tendina delle offerte, che arriva dopo, non lo sposta più)
+  var fuoco = tenuti.fuoco
+  tenuti.fuoco = null
+  if (fuoco) rimettiFuocoScheda(campi, fuoco)
+}
+// 105.6 (quarto giro, R1) — il fuoco torna nel campo dove si scriveva, con il cursore (o la selezione) nello stesso punto.
+// Il valore è già quello conservato: tutto quello battuto fino al ridisegno. Il campo non c'è più (riga tolta) = niente fuoco, niente errore.
+function rimettiFuocoScheda(campi, fuoco) {
+  for (var i = 0; i < campi.length; i++) {
+    var f = campi[i]
+    if (chiaveCampoScheda(f) !== fuoco.chiave) continue
+    if (typeof f.focus !== 'function') return
+    // La pagina non si sposta. Se la casella è fuori vista (si è scorso via) il cursore non si rimette: Safari/WebKit, con
+    // setSelectionRange, scorrerebbe la pagina fino alla casella (e un avviso in cima alla scheda uscirebbe di vista).
+    var vista = typeof window !== 'undefined' && typeof f.getBoundingClientRect === 'function' ? f.getBoundingClientRect() : null
+    var inVista = !vista || (vista.bottom > 0 && vista.top < window.innerHeight)
+    var y = typeof window !== 'undefined' ? window.scrollY : null
+    try { f.focus({ preventScroll: true }) } catch (_) { return }
+    if (inVista && fuoco.inizio != null && typeof f.setSelectionRange === 'function') {
+      var n = String(f.value == null ? '' : f.value).length
+      try { f.setSelectionRange(Math.min(fuoco.inizio, n), Math.min(fuoco.fine != null ? fuoco.fine : fuoco.inizio, n), fuoco.verso || 'none') } catch (_) { /* senza cursore */ }
+    }
+    if (y != null && window.scrollY !== y && typeof window.scrollTo === 'function') window.scrollTo(window.scrollX, y)
+    // Un campo che si salva uscendo (rate già scritte, sconto): il valore rimesso dallo script il browser non lo conta come
+    // «cambiato», e uscendo non salverebbe. Se all'uscita è ancora diverso dal salvato e il browser non l'ha detto, lo si dice qui.
+    if (typeof f.getAttribute === 'function' && f.getAttribute('onchange') && typeof f.addEventListener === 'function' &&
+        String(f.tagName || '').toLowerCase() !== 'select' && String(f.value) !== String(f.defaultValue)) {
+      var detto = false
+      f.addEventListener('change', function () { detto = true }, { once: true })
+      f.addEventListener('blur', function () {
+        if (!detto && String(f.value) !== String(f.defaultValue)) f.dispatchEvent(new Event('change'))
+      }, { once: true })
+    }
+    return
+  }
+}
+// 105.6 (quarto giro, minore) — la rata nuova ridisegnata (es. «✕» su un'altra rata: cambia il numero, il tipo torna quello di base)
+// con il tipo rimesso: se il testo era ancora quello proposto, si ripropone per quel tipo e il numero di adesso; data-proposta dice
+// sempre il testo proposto per il tipo che si vede. Un testo scritto a mano resta com'è.
+function riproponiTestoRataNuova(desc) {
+  var inp = el('acc-r-desc'), tipo = el('acc-r-tipo')
+  if (!inp || !tipo || typeof inp.getAttribute !== 'function') return
+  var c = trovaContrattoPerId(inp.getAttribute('data-contratto'))
+  if (!c) return
+  var p = testoRataProposto(c, tipo.value, Number(inp.getAttribute('data-n')))
+  var eraProposto = desc ? (desc.proposta != null && desc.valore === desc.proposta) : inp.value === inp.getAttribute('data-proposta')
+  if (eraProposto) inp.value = p.testo
+  inp.setAttribute('data-proposta', p.testo)
+  html('acc-r-avviso', p.avviso ? '⚠️ ' + esc(p.avviso) : '')
+}
+
+// ── 105.6 (quarto giro, R2) — un tasto che salva non salva due volte ──────────────────────────────────────────────────────
+// Con il database lento, un doppio clic su «➕ Aggiungi» scriveva due varianti uguali (totale del contratto sbagliato).
+// Mentre salva, il tasto è spento e dice «⏳ Salvo…»; un secondo clic non fa niente; torna normale alla fine, bene o male.
+// I tasti hanno data-salva="<chiave>"; se la scheda si ridisegna mentre salva, il tasto nuovo si rispegne (rimettiValoriScheda).
+var salvataggiInCorso = {}   // chiave → 'si'; 'ancora' = è arrivata un'altra richiesta mentre salvava (lo sconto la rifà dopo)
+var valoriInAttesa = {}      // rate già scritte: l'ultimo valore arrivato mentre lo stesso campo salvava (si salva dopo)
+function iniziaSalvataggio(chiave) {
+  if (salvataggiInCorso[chiave]) { salvataggiInCorso[chiave] = 'ancora'; return false }
+  salvataggiInCorso[chiave] = 'si'
+  spegniTastiInCorso()
+  return true
+}
+// Torna true se mentre salvava è arrivata un'altra richiesta.
+function fineSalvataggio(chiave) {
+  var ancora = salvataggiInCorso[chiave] === 'ancora'
+  delete salvataggiInCorso[chiave]
+  tastiSalvataggio(chiave).forEach(function (b) {
+    b.disabled = false
+    b.removeAttribute('aria-busy')
+    if (b.hasAttribute('data-testo')) { b.textContent = b.getAttribute('data-testo'); b.removeAttribute('data-testo') }
+  })
+  return ancora
+}
+function tastiSalvataggio(chiave) {
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return []
+  return Array.prototype.filter.call(document.querySelectorAll('[data-salva]'), function (b) { return b.getAttribute('data-salva') === chiave })
+}
+function spegniTastiInCorso() {
+  Object.keys(salvataggiInCorso).forEach(function (k) {
+    tastiSalvataggio(k).forEach(function (b) {
+      if (!b.hasAttribute('data-testo')) b.setAttribute('data-testo', b.textContent)
+      b.disabled = true
+      b.setAttribute('aria-busy', 'true')
+      b.textContent = '⏳ Salvo…'
+    })
+  })
 }
 function segnalaClientiCommesse(schedaAperta) {
   var es = el('cantieri-aggiorna-esito')
@@ -33195,7 +33309,7 @@ function rigaNuovaRataHtml(c, prossimo) {
     '<td>' +
       // Il testo su una riga sua, intero; sotto tipo e termine, come nelle rate già scritte.
       '<input type="text" id="acc-r-desc" class="cell-input" maxlength="200" value="' + esc(p.testo) + '"' +
-        ' data-proposta="' + esc(p.testo) + '" placeholder="Testo della fattura (proposto dal tipo)">' +
+        ' data-proposta="' + esc(p.testo) + '" data-contratto="' + esc(c.id) + '" data-n="' + prossimo + '" placeholder="Testo della fattura (proposto dal tipo)">' +
       '<div class="rata-termine">' +
         '<select id="acc-r-tipo" class="cell-input rata-tipo" aria-label="Tipo di rata" onchange="onTipoNuovaRata(\'' + esc(c.id) + '\', ' + prossimo + ')">' +
           opzioniTipoRata(tipo) + '</select>' +
@@ -33207,7 +33321,7 @@ function rigaNuovaRataHtml(c, prossimo) {
     '</td>' +
     '<td><input type="text" inputmode="decimal" id="acc-r-imp" class="cell-input num" step="0.01" min="0" placeholder="0.00" onfocus="this.select()" oninput="onScontoNuovaRata()"></td>' +
     '<td></td>' +
-    '<td class="cell-azioni"><button type="button" class="icon-btn classify" onclick="aggiungiAcconto(\'' + esc(c.id) + '\')">➕ Aggiungi</button></td>' +
+    '<td class="cell-azioni"><button type="button" class="icon-btn classify" data-salva="rata-' + esc(c.id) + '" onclick="aggiungiAcconto(\'' + esc(c.id) + '\')">➕ Aggiungi</button></td>' +
   '</tr>'
 }
 function onTipoNuovaRata(contrattoId, n) {
@@ -34394,23 +34508,35 @@ function onScontoNuovaRata() {
                                 : esc(anteprimaScontoRata(getVal('acc-r-imp'), r.campi)))
 }
 async function salvaScontoRata(id) {
-  var pre = 'acc-sc-' + id
-  var r = leggiScontoRata(getVal(pre + '-g'), getVal(pre + '-v'), getVal(pre + '-t'))
-  if (r.errore) {
-    // A metà (scritti i giorni, non ancora il valore): si aspetta, senza errori.
-    html(pre + '-msg', r.incompleto ? 'completa giorni e sconto' : '⚠️ ' + esc(r.errore))
-    return
-  }
-  campiAppenaSalvati = function (k) { return k.indexOf('#' + pre + '-') === 0 }   // 105.6 — salvato o com'era: si ridisegna in tutti e due i casi
+  // 105.6 (quarto giro, R2) — mentre salva il tasto è spento; un secondo clic non fa niente. (typeof: le prove vecchie
+  // estraggono questa funzione da sola.)
+  var chiaveTasto = 'sconto-' + id
+  if (typeof iniziaSalvataggio === 'function' && !iniziaSalvataggio(chiaveTasto)) return
   try {
-    const { error } = await sb.from('tm_conta_cantiere_acconti').update(r.campi).eq('id', id).select('id')
-    if (error) throw error
-    await ricaricaContrattoERidisegna()
-    showCantieriBanner('ok', r.campi.sconto_cassa_giorni ? 'Sconto di cassa della rata salvato alle ' + oraAdesso() + '.'
-                                                         : 'Sconto di cassa della rata tolto.')
-  } catch (e) {
-    showCantieriBanner('err', 'Sconto NON salvato: ' + (eErroreSql91(e) ? MSG_SQL91 : (e.message || e)))
-    renderSchedaCantiere()
+    var pre = 'acc-sc-' + id
+    var r = leggiScontoRata(getVal(pre + '-g'), getVal(pre + '-v'), getVal(pre + '-t'))
+    if (r.errore) {
+      // A metà (scritti i giorni, non ancora il valore): si aspetta, senza errori.
+      html(pre + '-msg', r.incompleto ? 'completa giorni e sconto' : '⚠️ ' + esc(r.errore))
+      return
+    }
+    // 105.6 — salvato o com'era: si ridisegna in tutti e due i casi. Quarto giro: escluso solo se mostra ancora il valore mandato
+    // al database; uno cambiato mentre salvava resta (e si salva subito dopo, vedi «ancora»).
+    var mandati = {}
+    ;['g', 'v', 't'].forEach(function (x) { mandati['#' + pre + '-' + x] = String(getVal(pre + '-' + x)) })
+    campiAppenaSalvati = function (k, f) { return k.indexOf('#' + pre + '-') === 0 && (!f || String(f.value == null ? '' : f.value).trim() === mandati[k]) }
+    try {
+      const { error } = await sb.from('tm_conta_cantiere_acconti').update(r.campi).eq('id', id).select('id')
+      if (error) throw error
+      await ricaricaContrattoERidisegna()
+      showCantieriBanner('ok', r.campi.sconto_cassa_giorni ? 'Sconto di cassa della rata salvato alle ' + oraAdesso() + '.'
+                                                           : 'Sconto di cassa della rata tolto.')
+    } catch (e) {
+      showCantieriBanner('err', 'Sconto NON salvato: ' + (eErroreSql91(e) ? MSG_SQL91 : (e.message || e)))
+      renderSchedaCantiere()
+    }
+  } finally {
+    if (typeof fineSalvataggio === 'function' && fineSalvataggio(chiaveTasto)) await salvaScontoRata(id)   // arrivato un altro cambio: si salva ora
   }
 }
 
@@ -34973,7 +35099,7 @@ function formContrattoHtml(c, cantiereId) {
         '<input type="text" id="acc-c-rif" class="form-input" maxlength="80" value="' + esc((c && c.rif_offerta) || '') + '"></div>' +
     '</div>' +
     '<div class="form-actions" style="margin-top:12px">' +
-      '<button type="button" class="btn-primary" onclick="salvaContrattoCantiere(\'' + esc(cantiereId) + '\')">💾 Salva contratto</button>' +
+      '<button type="button" class="btn-primary" data-salva="contratto-' + esc(cantiereId) + '" onclick="salvaContrattoCantiere(\'' + esc(cantiereId) + '\')">💾 Salva contratto</button>' +
       (nuovo ? '' : '<button type="button" class="btn-secondary" onclick="chiudiModificaContratto()">Annulla</button>') +
     '</div>' +
     (nuovo ? '' : '<div class="cant-sub" style="margin-top:8px">Cambiare l\'importo firmato NON tocca le rate: se serve, le correggi tu sotto. ' +
@@ -35002,7 +35128,7 @@ function variantiHtml(c) {
         '<td><input type="date" id="acc-v-data" class="cell-input" value="' + esc(oggiISO()) + '"></td>' +
         '<td><input type="text" id="acc-v-desc" class="cell-input" maxlength="200" placeholder="Descrizione della variante"></td>' +
         '<td><input type="text" inputmode="decimal" id="acc-v-imp" class="cell-input num" step="0.01" placeholder="+ / −" onfocus="this.select()"></td>' +
-        '<td class="cell-azioni"><button type="button" class="icon-btn classify" onclick="aggiungiVariante(\'' + esc(c.id) + '\')">➕ Aggiungi</button></td>' +
+        '<td class="cell-azioni"><button type="button" class="icon-btn classify" data-salva="variante-' + esc(c.id) + '" onclick="aggiungiVariante(\'' + esc(c.id) + '\')">➕ Aggiungi</button></td>' +
       '</tr></tbody></table></div>' +
     '<div class="cant-sub">Importo negativo = riduzione. Una variante cambia il totale aggiornato, non le rate. ' +
       // 62d — detto dove si scrive, non in una nota in fondo alla pagina.
@@ -35230,8 +35356,8 @@ function rigaCollegaHtml(c, a) {
       ' <button type="button" class="link-btn" onclick="chiudiCollegaFattura()">Chiudi</button></div>'
   } else {
     corpo = '<div class="form-row" style="align-items:center; gap:8px">' +
-        '<select id="acc-collega-sel" class="form-input" style="flex:1">' + opzioni + '</select>' +
-        '<button type="button" class="btn-primary" onclick="collegaFatturaEmessa(\'' + esc(a.id) + '\')">🔗 Collega</button>' +
+        '<select id="acc-collega-sel" data-rata="' + esc(a.id) + '" class="form-input" style="flex:1">' + opzioni + '</select>' +
+        '<button type="button" class="btn-primary" data-salva="collega-' + esc(a.id) + '" onclick="collegaFatturaEmessa(\'' + esc(a.id) + '\')">🔗 Collega</button>' +
         '<button type="button" class="btn-secondary" onclick="chiudiCollegaFattura()">Annulla</button>' +
       '</div>' +
       '<div class="cant-sub" style="padding-top:6px">Solo fatture emesse non ancora collegate a una rata. ' +
@@ -36076,45 +36202,53 @@ function apriModificaContratto()   { contrattoInModifica = true;  renderSchedaCa
 function chiudiModificaContratto() { contrattoInModifica = false; renderSchedaCantiere() }
 
 async function salvaContrattoCantiere(cantiereId) {
-  var importo = safeNum(getVal('acc-c-importo'))
-  if (importo == null || importo < 0) { showCantieriBanner('err', 'Scrivi l\'importo del contratto (IVA esclusa).'); return }
-  if (!currentAziendaId) { showCantieriBanner('err', 'Sessione non attiva: rientra e riprova.'); return }
-  var c = contrattoDi(cantiereId)
-  // 62d — il totale di listino. Vuoto = nessuno sconto dichiarato: si scrive
-  // NULL, non zero (zero vorrebbe dire «listino zero» e farebbe una divisione
-  // impossibile). Il coefficiente non si salva: lo calcola il programma.
-  var listino = safeNum(getVal('acc-c-listino'))
-  // 67·6 — le due percentuali si salvano come le hai scritte. Il firmato resta
-  // la cifra che comanda: se non tornano, la differenza si mostra e non si
-  // corregge niente.
-  var rib = safeNum(getVal('acc-c-ribasso'))
-  var sco = safeNum(getVal('acc-c-sconto'))
-  // 104 — vuoto: offerta vecchia o nessuna. Solo franchi interi.
-  var arrotOff = safeNum(getVal('acc-c-arrot'))
-  if (arrotOff != null && (arrotOff <= 0 || arrotOff !== Math.trunc(arrotOff))) {
-    showCantieriBanner('err', 'Il totale dell\'offerta arrotondato è per difetto al franco intero: scrivi una cifra senza centesimi, o lascialo vuoto.'); return
-  }
-  var campi = { totale_offerta_arrotondato: arrotOff, importo_contratto: importo, data_contratto: getVal('acc-c-data') || null,
-                rif_offerta: getVal('acc-c-rif') || null,
-                totale_listino: (listino != null && listino > 0) ? listino : null,
-                ribasso_pct: (rib != null && rib > 0 && rib <= 100) ? rib : null,
-                sconto_pct:  (sco != null && sco > 0 && sco <= 100) ? sco : null }
+  // 105.6 (quarto giro, R2) — mentre salva il tasto è spento; un secondo clic non fa niente. (typeof: le prove vecchie
+  // estraggono questa funzione da sola.)
+  var chiaveTasto = 'contratto-' + cantiereId
+  if (typeof iniziaSalvataggio === 'function' && !iniziaSalvataggio(chiaveTasto)) return
   try {
-    if (c) {
-      const { error } = await sb.from('tm_conta_cantiere_contratto').update(campi).eq('id', c.id).select('id')
-      if (error) throw error
-    } else {
-      campi.azienda_id = currentAziendaId
-      campi.cantiere_id = cantiereId
-      const { error } = await sb.from('tm_conta_cantiere_contratto').insert(campi).select('id')
-      if (error) throw error
+    var importo = safeNum(getVal('acc-c-importo'))
+    if (importo == null || importo < 0) { showCantieriBanner('err', 'Scrivi l\'importo del contratto (IVA esclusa).'); return }
+    if (!currentAziendaId) { showCantieriBanner('err', 'Sessione non attiva: rientra e riprova.'); return }
+    var c = contrattoDi(cantiereId)
+    // 62d — il totale di listino. Vuoto = nessuno sconto dichiarato: si scrive
+    // NULL, non zero (zero vorrebbe dire «listino zero» e farebbe una divisione
+    // impossibile). Il coefficiente non si salva: lo calcola il programma.
+    var listino = safeNum(getVal('acc-c-listino'))
+    // 67·6 — le due percentuali si salvano come le hai scritte. Il firmato resta
+    // la cifra che comanda: se non tornano, la differenza si mostra e non si
+    // corregge niente.
+    var rib = safeNum(getVal('acc-c-ribasso'))
+    var sco = safeNum(getVal('acc-c-sconto'))
+    // 104 — vuoto: offerta vecchia o nessuna. Solo franchi interi.
+    var arrotOff = safeNum(getVal('acc-c-arrot'))
+    if (arrotOff != null && (arrotOff <= 0 || arrotOff !== Math.trunc(arrotOff))) {
+      showCantieriBanner('err', 'Il totale dell\'offerta arrotondato è per difetto al franco intero: scrivi una cifra senza centesimi, o lascialo vuoto.'); return
     }
-    contrattoInModifica = false
-    campiAppenaSalvati = function (k) { return k.indexOf('#acc-c-') === 0 }   // 105.6
-    await ricaricaContrattoERidisegna()
-    showCantieriBanner('ok', 'Contratto salvato alle ' + oraAdesso() + '.')
-  } catch (e) {
-    showCantieriBanner('err', 'Contratto NON salvato: ' + (e.message || e))
+    var campi = { totale_offerta_arrotondato: arrotOff, importo_contratto: importo, data_contratto: getVal('acc-c-data') || null,
+                  rif_offerta: getVal('acc-c-rif') || null,
+                  totale_listino: (listino != null && listino > 0) ? listino : null,
+                  ribasso_pct: (rib != null && rib > 0 && rib <= 100) ? rib : null,
+                  sconto_pct:  (sco != null && sco > 0 && sco <= 100) ? sco : null }
+    try {
+      if (c) {
+        const { error } = await sb.from('tm_conta_cantiere_contratto').update(campi).eq('id', c.id).select('id')
+        if (error) throw error
+      } else {
+        campi.azienda_id = currentAziendaId
+        campi.cantiere_id = cantiereId
+        const { error } = await sb.from('tm_conta_cantiere_contratto').insert(campi).select('id')
+        if (error) throw error
+      }
+      contrattoInModifica = false
+      campiAppenaSalvati = function (k) { return k.indexOf('#acc-c-') === 0 }   // 105.6
+      await ricaricaContrattoERidisegna()
+      showCantieriBanner('ok', 'Contratto salvato alle ' + oraAdesso() + '.')
+    } catch (e) {
+      showCantieriBanner('err', 'Contratto NON salvato: ' + (e.message || e))
+    }
+  } finally {
+    if (typeof fineSalvataggio === 'function') fineSalvataggio(chiaveTasto)
   }
 }
 
@@ -36239,19 +36373,27 @@ async function confermaTotaleOfferta(cantiereId, totale) {
 }
 
 async function aggiungiVariante(contrattoId) {
-  var data = getVal('acc-v-data'), desc = getVal('acc-v-desc'), imp = safeNum(getVal('acc-v-imp'))
-  if (!data) { showCantieriBanner('err', 'La variante ha bisogno di una data.'); return }
-  if (!desc) { showCantieriBanner('err', 'Scrivi cos\'è la variante.'); return }
-  if (imp == null || Math.abs(imp) < 0.005) { showCantieriBanner('err', 'Scrivi l\'importo della variante: positivo se aggiunge, negativo se riduce.'); return }
+  // 105.6 (quarto giro, R2) — mentre salva il tasto è spento; un secondo clic non fa niente. (typeof: le prove vecchie
+  // estraggono questa funzione da sola.)
+  var chiaveTasto = 'variante-' + contrattoId
+  if (typeof iniziaSalvataggio === 'function' && !iniziaSalvataggio(chiaveTasto)) return
   try {
-    const { error } = await sb.from('tm_conta_cantiere_varianti')
-      .insert({ contratto_id: contrattoId, data: data, descrizione: desc, importo: imp }).select('id')
-    if (error) throw error
-    campiAppenaSalvati = function (k) { return k.indexOf('#acc-v-') === 0 }   // 105.6 — la riga della variante torna vuota
-    await ricaricaContrattoERidisegna()
-    showCantieriBanner('ok', 'Variante aggiunta. Il totale aggiornato è cambiato: controlla le rate ancora da fatturare.')
-  } catch (e) {
-    showCantieriBanner('err', 'Variante NON salvata: ' + (e.message || e))
+    var data = getVal('acc-v-data'), desc = getVal('acc-v-desc'), imp = safeNum(getVal('acc-v-imp'))
+    if (!data) { showCantieriBanner('err', 'La variante ha bisogno di una data.'); return }
+    if (!desc) { showCantieriBanner('err', 'Scrivi cos\'è la variante.'); return }
+    if (imp == null || Math.abs(imp) < 0.005) { showCantieriBanner('err', 'Scrivi l\'importo della variante: positivo se aggiunge, negativo se riduce.'); return }
+    try {
+      const { error } = await sb.from('tm_conta_cantiere_varianti')
+        .insert({ contratto_id: contrattoId, data: data, descrizione: desc, importo: imp }).select('id')
+      if (error) throw error
+      campiAppenaSalvati = function (k) { return k.indexOf('#acc-v-') === 0 }   // 105.6 — la riga della variante torna vuota
+      await ricaricaContrattoERidisegna()
+      showCantieriBanner('ok', 'Variante aggiunta. Il totale aggiornato è cambiato: controlla le rate ancora da fatturare.')
+    } catch (e) {
+      showCantieriBanner('err', 'Variante NON salvata: ' + (e.message || e))
+    }
+  } finally {
+    if (typeof fineSalvataggio === 'function') fineSalvataggio(chiaveTasto)
   }
 }
 
@@ -36268,31 +36410,39 @@ async function eliminaVariante(id) {
 }
 
 async function aggiungiAcconto(contrattoId) {
-  var desc = String(getVal('acc-r-desc') || '').trim(), imp = safeNum(getVal('acc-r-imp'))
-  // 90 — il tipo e il termine della rata.
-  var tipo = TIPI_RATA[getVal('acc-r-tipo')] ? getVal('acc-r-tipo') : 'acconto'
-  var giorni = validaGiorniRata(getVal('acc-r-giorni'))
-  if (!desc) { showCantieriBanner('err', 'Scrivi il testo della rata (quello che andrà in fattura).'); return }
-  if (imp == null || imp <= 0) { showCantieriBanner('err', 'Scrivi l\'importo della rata, IVA esclusa, maggiore di zero.'); return }
-  if (giorni == null) { showCantieriBanner('err', 'Il termine dev\'essere un numero intero di giorni fra 0 e 365.'); return }
-  // 91 — lo sconto di cassa: tutto vuoto, o giorni E valore.
-  var sc = leggiScontoRata(getVal('acc-r-sc-g'), getVal('acc-r-sc-v'), getVal('acc-r-sc-t'))
-  if (sc.errore) { showCantieriBanner('err', sc.errore); return }
-  var t = trovaContrattoPerId(contrattoId)
-  var ordine = (t ? t.acconti : []).reduce(function (m, a) { return Math.max(m, a.ordine || 0) }, 0) + 1
+  // 105.6 (quarto giro, R2) — mentre salva il tasto è spento; un secondo clic non fa niente. (typeof: le prove vecchie
+  // estraggono questa funzione da sola.)
+  var chiaveTasto = 'rata-' + contrattoId
+  if (typeof iniziaSalvataggio === 'function' && !iniziaSalvataggio(chiaveTasto)) return
   try {
-    var nuova = { contratto_id: contrattoId, ordine: ordine, descrizione: desc, importo: imp, tipo: tipo, termine_giorni: giorni }
-    // 91 — le colonne dello sconto solo se c'è: senza l'SQL della 91 una rata senza sconto si scrive lo stesso.
-    if (sc.campi.sconto_cassa_giorni) Object.assign(nuova, sc.campi)
-    const { error } = await sb.from('tm_conta_cantiere_acconti').insert(nuova).select('id')
-    if (error) throw error
-    await ricordaTermineRata(tipo, giorni)   // 90 — la volta dopo si propone questo
-    campiAppenaSalvati = function (k) { return k.indexOf('#acc-r-') === 0 }   // 105.6 — la riga della rata nuova torna vuota
-    await ricaricaContrattoERidisegna()
-    showCantieriBanner('ok', 'Rata n. ' + ordine + ' scritta (' + TIPI_RATA[tipo] + ', ' + giorni + ' giorni).')
-  } catch (e) {
-    showCantieriBanner('err', 'Rata NON salvata: ' + (eErroreSql91(e) && /sconto_cassa/.test(String(e.message || e)) ? MSG_SQL91
-                                                     : eErroreSql90(e) ? MSG_SQL90 : (e.message || e)))
+    var desc = String(getVal('acc-r-desc') || '').trim(), imp = safeNum(getVal('acc-r-imp'))
+    // 90 — il tipo e il termine della rata.
+    var tipo = TIPI_RATA[getVal('acc-r-tipo')] ? getVal('acc-r-tipo') : 'acconto'
+    var giorni = validaGiorniRata(getVal('acc-r-giorni'))
+    if (!desc) { showCantieriBanner('err', 'Scrivi il testo della rata (quello che andrà in fattura).'); return }
+    if (imp == null || imp <= 0) { showCantieriBanner('err', 'Scrivi l\'importo della rata, IVA esclusa, maggiore di zero.'); return }
+    if (giorni == null) { showCantieriBanner('err', 'Il termine dev\'essere un numero intero di giorni fra 0 e 365.'); return }
+    // 91 — lo sconto di cassa: tutto vuoto, o giorni E valore.
+    var sc = leggiScontoRata(getVal('acc-r-sc-g'), getVal('acc-r-sc-v'), getVal('acc-r-sc-t'))
+    if (sc.errore) { showCantieriBanner('err', sc.errore); return }
+    var t = trovaContrattoPerId(contrattoId)
+    var ordine = (t ? t.acconti : []).reduce(function (m, a) { return Math.max(m, a.ordine || 0) }, 0) + 1
+    try {
+      var nuova = { contratto_id: contrattoId, ordine: ordine, descrizione: desc, importo: imp, tipo: tipo, termine_giorni: giorni }
+      // 91 — le colonne dello sconto solo se c'è: senza l'SQL della 91 una rata senza sconto si scrive lo stesso.
+      if (sc.campi.sconto_cassa_giorni) Object.assign(nuova, sc.campi)
+      const { error } = await sb.from('tm_conta_cantiere_acconti').insert(nuova).select('id')
+      if (error) throw error
+      await ricordaTermineRata(tipo, giorni)   // 90 — la volta dopo si propone questo
+      campiAppenaSalvati = function (k) { return k.indexOf('#acc-r-') === 0 }   // 105.6 — la riga della rata nuova torna vuota
+      await ricaricaContrattoERidisegna()
+      showCantieriBanner('ok', 'Rata n. ' + ordine + ' scritta (' + TIPI_RATA[tipo] + ', ' + giorni + ' giorni).')
+    } catch (e) {
+      showCantieriBanner('err', 'Rata NON salvata: ' + (eErroreSql91(e) && /sconto_cassa/.test(String(e.message || e)) ? MSG_SQL91
+                                                       : eErroreSql90(e) ? MSG_SQL90 : (e.message || e)))
+    }
+  } finally {
+    if (typeof fineSalvataggio === 'function') fineSalvataggio(chiaveTasto)
   }
 }
 
@@ -36306,46 +36456,60 @@ function trovaContrattoPerId(contrattoId) {
 }
 
 async function modificaAcconto(id, campo, valore) {
-  var campi = {}
-  // 105.6 — dopo il ridisegno questo campo mostra il valore del database (salvato, o com'era se non va bene); gli altri scritti restano
-  var questo = "modificaAcconto('" + id + "', '" + campo + "'"
-  campiAppenaSalvati = function (k) { return k.indexOf(questo) !== -1 }
-  var tr = trovaAcconto(id)   // 90
-  if (campo === 'importo') {
-    var imp = safeNum(valore)
-    if (imp == null || imp <= 0) { showCantieriBanner('err', 'L\'importo della rata deve essere maggiore di zero.'); renderSchedaCantiere(); return }
-    campi.importo = imp
-  } else if (campo === 'tipo') {
-    // 90 — cambia il tipo: se il testo era ancora quello proposto, si rifà; il
-    // termine si rifà se non era stato scritto.
-    if (!TIPI_RATA[valore]) { renderSchedaCantiere(); return }
-    campi.tipo = valore
-    if (tr) {
-      var vecchio = testoRataProposto(tr.c, tipoDiRata(tr.a), tr.a.ordine).testo
-      var nuovo = testoRataProposto(tr.c, valore, tr.a.ordine).testo
-      if (nuovo && (!tr.a.descrizione || tr.a.descrizione === vecchio)) campi.descrizione = nuovo
-      if (tr.a.termine_giorni == null) campi.termine_giorni = termineRataProposto(valore)
-    }
-  } else if (campo === 'termine_giorni') {
-    var g = validaGiorniRata(valore)
-    if (g == null) { showCantieriBanner('err', 'Il termine dev\'essere un numero intero di giorni fra 0 e 365.'); renderSchedaCantiere(); return }
-    campi.termine_giorni = g
-  } else {
-    var d = String(valore || '').trim()
-    if (!d) { showCantieriBanner('err', 'La descrizione della rata non può essere vuota.'); renderSchedaCantiere(); return }
-    campi.descrizione = d
-  }
+  // 105.6 (quarto giro) — lo stesso campo della stessa rata non salva due volte insieme (Chromium manda «change» anche quando il
+  // ridisegno toglie il campo dove si scrive): il secondo valore aspetta e si salva dopo, l'ultimo. (typeof: le prove vecchie
+  // estraggono questa funzione da sola.)
+  var chiaveTasto = 'modifica-' + id + '-' + campo
+  if (typeof iniziaSalvataggio === 'function' && !iniziaSalvataggio(chiaveTasto)) { valoriInAttesa[chiaveTasto] = valore; return }
   try {
-    const { error } = await sb.from('tm_conta_cantiere_acconti').update(campi).eq('id', id).select('id')
-    if (error) throw error
-    // 90 — il termine usato si ricorda per quel tipo di rata.
-    if (campi.termine_giorni != null && tr) await ricordaTermineRata(campi.tipo || tipoDiRata(tr.a), campi.termine_giorni)
-    await ricaricaContrattoERidisegna()
-    showCantieriBanner('ok', 'Rata aggiornata alle ' + oraAdesso() + '.')
-  } catch (e) {
-    // Il trigger del DB parla chiaro (rata fatturata): si riporta com'e'.
-    showCantieriBanner('err', 'Rata NON aggiornata: ' + (eErroreSql90(e) ? MSG_SQL90 : (e.message || e)))
-    renderSchedaCantiere()
+    var campi = {}
+    // 105.6 — dopo il ridisegno questo campo mostra il valore del database (salvato, o com'era se non va bene); gli altri scritti restano
+    var questo = "modificaAcconto('" + id + "', '" + campo + "'"
+    // quarto giro — escluso solo se mostra ancora il valore mandato al database: quello battuto dopo (anche mentre salvava) resta
+    campiAppenaSalvati = function (k, f) { return k.indexOf(questo) !== -1 && (!f || String(f.value == null ? '' : f.value) === String(valore == null ? '' : valore)) }
+    var tr = trovaAcconto(id)   // 90
+    if (campo === 'importo') {
+      var imp = safeNum(valore)
+      if (imp == null || imp <= 0) { showCantieriBanner('err', 'L\'importo della rata deve essere maggiore di zero.'); renderSchedaCantiere(); return }
+      campi.importo = imp
+    } else if (campo === 'tipo') {
+      // 90 — cambia il tipo: se il testo era ancora quello proposto, si rifà; il
+      // termine si rifà se non era stato scritto.
+      if (!TIPI_RATA[valore]) { renderSchedaCantiere(); return }
+      campi.tipo = valore
+      if (tr) {
+        var vecchio = testoRataProposto(tr.c, tipoDiRata(tr.a), tr.a.ordine).testo
+        var nuovo = testoRataProposto(tr.c, valore, tr.a.ordine).testo
+        if (nuovo && (!tr.a.descrizione || tr.a.descrizione === vecchio)) campi.descrizione = nuovo
+        if (tr.a.termine_giorni == null) campi.termine_giorni = termineRataProposto(valore)
+      }
+    } else if (campo === 'termine_giorni') {
+      var g = validaGiorniRata(valore)
+      if (g == null) { showCantieriBanner('err', 'Il termine dev\'essere un numero intero di giorni fra 0 e 365.'); renderSchedaCantiere(); return }
+      campi.termine_giorni = g
+    } else {
+      var d = String(valore || '').trim()
+      if (!d) { showCantieriBanner('err', 'La descrizione della rata non può essere vuota.'); renderSchedaCantiere(); return }
+      campi.descrizione = d
+    }
+    try {
+      const { error } = await sb.from('tm_conta_cantiere_acconti').update(campi).eq('id', id).select('id')
+      if (error) throw error
+      // 90 — il termine usato si ricorda per quel tipo di rata.
+      if (campi.termine_giorni != null && tr) await ricordaTermineRata(campi.tipo || tipoDiRata(tr.a), campi.termine_giorni)
+      await ricaricaContrattoERidisegna()
+      showCantieriBanner('ok', 'Rata aggiornata alle ' + oraAdesso() + '.')
+    } catch (e) {
+      // Il trigger del DB parla chiaro (rata fatturata): si riporta com'e'.
+      showCantieriBanner('err', 'Rata NON aggiornata: ' + (eErroreSql90(e) ? MSG_SQL90 : (e.message || e)))
+      renderSchedaCantiere()
+    }
+  } finally {
+    if (typeof fineSalvataggio === 'function' && fineSalvataggio(chiaveTasto)) {   // arrivato un altro valore mentre salvava: si salva ora
+      var ultimo = valoriInAttesa[chiaveTasto]
+      delete valoriInAttesa[chiaveTasto]
+      await modificaAcconto(id, campo, ultimo)
+    }
   }
 }
 
@@ -36404,90 +36568,98 @@ function chiudiCollegaFattura() {
 }
 
 async function collegaFatturaEmessa(accontoId) {
-  var t = trovaAcconto(accontoId)
-  var fid = getVal('acc-collega-sel')
-  var f = (fattureCollegabili || []).filter(function (x) { return x.id === fid })[0]
-  if (!t || !f) { showCantieriBanner('err', 'Scegli una fattura dall\'elenco.'); return }
-  var imponibile = safeNum(f.totale_imponibile) || 0
-  var rataImp = safeNum(t.a.importo) || 0
-
-  // 62g — il cliente della fattura non e' il committente del cantiere: i due
-  // nomi scritti uno sotto l'altro, perche' e' l'unica cosa che ferma un clic
-  // partito per sbaglio. Se il committente non si sa (lettura di ripiego dei
-  // cantieri), non si afferma che sono diversi: lo dice gia' la sezione della
-  // tendina da cui la fattura e' stata scelta.
-  var committente = committenteCantiere(t.c.cantiere_id)
-  if (!stessoCliente(f.cliente_nome, committente)) {
-    if (!window.confirm(
-        'Attenzione: i due nomi non coincidono.\n\n' +
-        'Cliente della fattura n. ' + (f.numero || '') + ':\n    ' + (f.cliente_nome || '—') + '\n\n' +
-        'Committente del cantiere:\n    ' + (committente || '—') + '\n\n' +
-        'Collegando, questa fattura entra nel contratto di questo cantiere e la rata si CONGELA: ' +
-        'non si stacca più. Continuare?')) return
-  }
-  // 67·3 — il cantiere gia' scritto sulla fattura non si sovrascrive in
-  // silenzio: si chiede, con i due nomi davanti, e si lascia scegliere. Se
-  // resta quello vecchio, le entrate di questo cantiere non conteranno la
-  // fattura — e lo si dice qui, non dopo.
-  var spostaCantiere = false
-  if (f.cantiere_id && f.cantiere_id !== t.c.cantiere_id) {
-    if (!window.confirm('La fattura n. ' + (f.numero || '') + ' ha già un altro cantiere.\n\n' +
-      'Cantiere sulla fattura:\n    ' + nomeCantiereDaId(f.cantiere_id) + '\n\n' +
-      'Cantiere di questa rata:\n    ' + nomeCantiereDaId(t.c.cantiere_id) + '\n\n' +
-      'Collegarla comunque a questa rata?')) return
-    spostaCantiere = window.confirm('Vuoi anche SPOSTARE la fattura su «' + nomeCantiereDaId(t.c.cantiere_id) + '»?\n\n' +
-      'Sì  → la fattura entra nelle entrate di questo cantiere ed esce da quelle di «' + nomeCantiereDaId(f.cantiere_id) + '».\n' +
-      'No  → il cantiere sulla fattura resta quello di prima, e questa rata risulterà fatturata ' +
-      'ma la fattura non comparirà fra le entrate di questo cantiere.')
-  }
-  if (Math.abs(imponibile - rataImp) > 0.005) {
-    if (!window.confirm('La rata dice ' + fmtNumIt(rataImp) + ' CHF, la fattura n. ' + (f.numero || '') +
-      ' ha imponibile ' + fmtNumIt(imponibile) + ' CHF (IVA esclusa).\n\nCollegando, la rata prende ' +
-      fmtNumIt(imponibile) + ' CHF e viene congelata. Continuare?')) return
-  }
+  // 105.6 (quarto giro, R2) — mentre salva il tasto è spento; un secondo clic non fa niente. (typeof: le prove vecchie
+  // estraggono questa funzione da sola.)
+  var chiaveTasto = 'collega-' + accontoId
+  if (typeof iniziaSalvataggio === 'function' && !iniziaSalvataggio(chiaveTasto)) return
   try {
-    // Un solo UPDATE: il trigger vede la rata ancora da_fatturare e lascia
-    // passare importo e stato insieme. Da qui in poi e' congelata.
-    const { data, error } = await sb.from('tm_conta_cantiere_acconti')
-      .update({ fattura_id: f.id, stato: 'fatturata', importo: imponibile })
-      .eq('id', accontoId).eq('stato', 'da_fatturare').select('id')
-    if (error) throw error
-    if (!data || !data.length) throw new Error('la rata non è più da fatturare')
-  } catch (e) {
-    showCantieriBanner('err', 'Fattura NON collegata: ' + (e.message || e))
-    return
-  }
-  var nota = ''
-  // 67·3 — il cantiere si scrive SEMPRE quando manca, e quando c'e' un altro
-  // solo se e' stato detto di sì. Senza, la rata risulta fatturata ma la
-  // fattura non entra nelle entrate del cantiere: due letture della stessa
-  // pagina che dicono cifre diverse.
-  if (!f.cantiere_id || spostaCantiere) {
-    try {
-      // SOLO cantiere_id: non e' fra i campi congelati (FASE 27).
-      const { error: eC } = await sb.from('tm_conta_fatture')
-        .update({ cantiere_id: t.c.cantiere_id }).eq('id', f.id).eq('azienda_id', currentAziendaId).select('id')
-      if (eC) throw eC
-      nota = spostaCantiere
-        ? ' La fattura è stata spostata su questo cantiere.'
-        : ' Sulla fattura è stato scritto il cantiere.'
-      docCantiereMap = null
-      try { await loadMappaCantieri(true) } catch (_) { /* la scheda si aggiorna al prossimo giro */ }
-      try { await loadFlussi(true) } catch (_) { /* le entrate si rifanno al prossimo giro */ }
-    } catch (e2) {
-      nota = ' Rata collegata, ma il cantiere sulla fattura NON è stato scritto: ' + (e2.message || e2) +
-             ' — la fattura non entrerà fra le entrate del cantiere finché non lo assegni.'
+    var t = trovaAcconto(accontoId)
+    var fid = getVal('acc-collega-sel')
+    var f = (fattureCollegabili || []).filter(function (x) { return x.id === fid })[0]
+    if (!t || !f) { showCantieriBanner('err', 'Scegli una fattura dall\'elenco.'); return }
+    var imponibile = safeNum(f.totale_imponibile) || 0
+    var rataImp = safeNum(t.a.importo) || 0
+
+    // 62g — il cliente della fattura non e' il committente del cantiere: i due
+    // nomi scritti uno sotto l'altro, perche' e' l'unica cosa che ferma un clic
+    // partito per sbaglio. Se il committente non si sa (lettura di ripiego dei
+    // cantieri), non si afferma che sono diversi: lo dice gia' la sezione della
+    // tendina da cui la fattura e' stata scelta.
+    var committente = committenteCantiere(t.c.cantiere_id)
+    if (!stessoCliente(f.cliente_nome, committente)) {
+      if (!window.confirm(
+          'Attenzione: i due nomi non coincidono.\n\n' +
+          'Cliente della fattura n. ' + (f.numero || '') + ':\n    ' + (f.cliente_nome || '—') + '\n\n' +
+          'Committente del cantiere:\n    ' + (committente || '—') + '\n\n' +
+          'Collegando, questa fattura entra nel contratto di questo cantiere e la rata si CONGELA: ' +
+          'non si stacca più. Continuare?')) return
     }
-  } else if (f.cantiere_id !== t.c.cantiere_id) {
-    nota = ' Il cantiere sulla fattura è rimasto «' + nomeCantiereDaId(f.cantiere_id) +
-           '»: questa fattura NON entra fra le entrate di questo cantiere.'
+    // 67·3 — il cantiere gia' scritto sulla fattura non si sovrascrive in
+    // silenzio: si chiede, con i due nomi davanti, e si lascia scegliere. Se
+    // resta quello vecchio, le entrate di questo cantiere non conteranno la
+    // fattura — e lo si dice qui, non dopo.
+    var spostaCantiere = false
+    if (f.cantiere_id && f.cantiere_id !== t.c.cantiere_id) {
+      if (!window.confirm('La fattura n. ' + (f.numero || '') + ' ha già un altro cantiere.\n\n' +
+        'Cantiere sulla fattura:\n    ' + nomeCantiereDaId(f.cantiere_id) + '\n\n' +
+        'Cantiere di questa rata:\n    ' + nomeCantiereDaId(t.c.cantiere_id) + '\n\n' +
+        'Collegarla comunque a questa rata?')) return
+      spostaCantiere = window.confirm('Vuoi anche SPOSTARE la fattura su «' + nomeCantiereDaId(t.c.cantiere_id) + '»?\n\n' +
+        'Sì  → la fattura entra nelle entrate di questo cantiere ed esce da quelle di «' + nomeCantiereDaId(f.cantiere_id) + '».\n' +
+        'No  → il cantiere sulla fattura resta quello di prima, e questa rata risulterà fatturata ' +
+        'ma la fattura non comparirà fra le entrate di questo cantiere.')
+    }
+    if (Math.abs(imponibile - rataImp) > 0.005) {
+      if (!window.confirm('La rata dice ' + fmtNumIt(rataImp) + ' CHF, la fattura n. ' + (f.numero || '') +
+        ' ha imponibile ' + fmtNumIt(imponibile) + ' CHF (IVA esclusa).\n\nCollegando, la rata prende ' +
+        fmtNumIt(imponibile) + ' CHF e viene congelata. Continuare?')) return
+    }
+    try {
+      // Un solo UPDATE: il trigger vede la rata ancora da_fatturare e lascia
+      // passare importo e stato insieme. Da qui in poi e' congelata.
+      const { data, error } = await sb.from('tm_conta_cantiere_acconti')
+        .update({ fattura_id: f.id, stato: 'fatturata', importo: imponibile })
+        .eq('id', accontoId).eq('stato', 'da_fatturare').select('id')
+      if (error) throw error
+      if (!data || !data.length) throw new Error('la rata non è più da fatturare')
+    } catch (e) {
+      showCantieriBanner('err', 'Fattura NON collegata: ' + (e.message || e))
+      return
+    }
+    var nota = ''
+    // 67·3 — il cantiere si scrive SEMPRE quando manca, e quando c'e' un altro
+    // solo se e' stato detto di sì. Senza, la rata risulta fatturata ma la
+    // fattura non entra nelle entrate del cantiere: due letture della stessa
+    // pagina che dicono cifre diverse.
+    if (!f.cantiere_id || spostaCantiere) {
+      try {
+        // SOLO cantiere_id: non e' fra i campi congelati (FASE 27).
+        const { error: eC } = await sb.from('tm_conta_fatture')
+          .update({ cantiere_id: t.c.cantiere_id }).eq('id', f.id).eq('azienda_id', currentAziendaId).select('id')
+        if (eC) throw eC
+        nota = spostaCantiere
+          ? ' La fattura è stata spostata su questo cantiere.'
+          : ' Sulla fattura è stato scritto il cantiere.'
+        docCantiereMap = null
+        try { await loadMappaCantieri(true) } catch (_) { /* la scheda si aggiorna al prossimo giro */ }
+        try { await loadFlussi(true) } catch (_) { /* le entrate si rifanno al prossimo giro */ }
+      } catch (e2) {
+        nota = ' Rata collegata, ma il cantiere sulla fattura NON è stato scritto: ' + (e2.message || e2) +
+               ' — la fattura non entrerà fra le entrate del cantiere finché non lo assegni.'
+      }
+    } else if (f.cantiere_id !== t.c.cantiere_id) {
+      nota = ' Il cantiere sulla fattura è rimasto «' + nomeCantiereDaId(f.cantiere_id) +
+             '»: questa fattura NON entra fra le entrate di questo cantiere.'
+    }
+    accontoDaCollegare = null
+    fattureCollegabili = null
+    mostraAltreFatture = false
+    await ricaricaContrattoERidisegna()
+    showCantieriBanner(nota.indexOf('NON') !== -1 ? 'warn' : 'ok',
+      'Rata n. ' + t.a.ordine + ' collegata alla fattura n. ' + (f.numero || '') + ' (' + fmtNumIt(imponibile) + ' CHF IVA esclusa).' + nota)
+  } finally {
+    if (typeof fineSalvataggio === 'function') fineSalvataggio(chiaveTasto)
   }
-  accontoDaCollegare = null
-  fattureCollegabili = null
-  mostraAltreFatture = false
-  await ricaricaContrattoERidisegna()
-  showCantieriBanner(nota.indexOf('NON') !== -1 ? 'warn' : 'ok',
-    'Rata n. ' + t.a.ordine + ' collegata alla fattura n. ' + (f.numero || '') + ' (' + fmtNumIt(imponibile) + ' CHF IVA esclusa).' + nota)
 }
 
 // ── Dal cantiere alla fattura ────────────────────────────────────────────────
