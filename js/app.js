@@ -2802,6 +2802,7 @@ async function loadCantieri(force) {
   // non e' una lettura riuscita.
   await richiediAccesso('loadCantieri')   // 52·B1: mai un elenco vuoto per silenzio
   togliErroreLettura('cantieri')   // 105.6
+  togliErroreLettura('clientiCommesse')   // 105.6 (riserva 3) — commesse lette senza il loro cliente
   try {
     // FASE 6A — servono anche luogo e stato: il luogo distingue due cantieri
     // con lo stesso nome, lo stato decide l'ordine della tendina.
@@ -2821,12 +2822,14 @@ async function loadCantieri(force) {
     }
     const { data, error } = resCant
     if (error) throw error
+    // 105.6 (riserva 3) — senza la colonna cliente_id i nomi restano quelli delle commesse: si dice.
+    if (extraCant.indexOf('cliente_id') === -1) segnaErroreLettura('clientiCommesse', 'colonna cliente_id non letta')
     cantieriCache = (data || []).map(function (c) {
       return { id: c.id, nome: c.nome, luogo: c.luogo || null,
                stato: c.stato || null, committente: c.committente || null,
                codice_interno: c.codice_interno || null,   // 104 — gli interni si trovano da qui, mai dal nome
                numero_commessa: c.numero_commessa || null,   // 105.4
-               cliente_id: c.cliente_id || null }               // 105.4 — il contatto della commessa (Anagrafiche)
+               cliente_id: (extraCant.indexOf('cliente_id') !== -1 && c.cliente_id) || null }   // 105.4 — il contatto della commessa (Anagrafiche); 105.6: solo se letto
     })
     segnaCacheOk('cantieri')
     return
@@ -2835,6 +2838,7 @@ async function loadCantieri(force) {
     const { data, error } = await sb.from('cantieri').select('id, nome').limit(500)
     if (error) throw error
     cantieriCache = (data || []).map(function (c) { return { id: c.id, nome: c.nome } })
+    segnaErroreLettura('clientiCommesse', e0)   // 105.6 (riserva 3) — lettura di riserva: solo id e nome
     segnaCacheOk('cantieri')
     return
   } catch (e1) {
@@ -2842,6 +2846,7 @@ async function loadCantieri(force) {
       const { data, error } = await sb.from('cantieri').select('id').limit(500)
       if (error) throw error
       cantieriCache = (data || []).map(function (c) { return { id: c.id, nome: null } })
+      segnaErroreLettura('clientiCommesse', e1)   // 105.6 (riserva 3)
       segnaCacheOk('cantieri')
       return
     } catch (e2) {
@@ -23691,10 +23696,19 @@ async function aggiornaDaAnagrafiche(manuale) {
   try {
     if (currentPage === 'rubrica' && el('rubrica-lista-view') && el('rubrica-lista-view').style.display !== 'none') renderContattiList()
     if (currentPage === 'cantieri') {
+      // 105.6 (riserva 3) — anche tornando da Anagrafiche: commesse lette senza il cliente → si dice vicino al tasto
+      if (erroriLettura.clientiCommesse) html('cantieri-aggiorna-esito', '<div class="avviso-tasto" role="alert"><span aria-hidden="true">⚠️</span><span>' +
+        'Clienti delle commesse non letti (' + esc(erroriLettura.clientiCommesse) + '): si vedono i nomi delle commesse. Premi «↻ Aggiorna l\'elenco».</span></div>')
       riempiTendinaCantieri()
       if (el('cantieri-elenco-view') && el('cantieri-elenco-view').style.display !== 'none') renderElencoCantieri()
       // 105.6 — tornando da «Apri in Anagrafiche» la scheda aperta si ridisegna (nome del cliente nuovo).
-      else if (cantiereApertoId && el('cantieri-scheda-view') && el('cantieri-scheda-view').style.display !== 'none') renderSchedaCantiere()
+      else if (cantiereApertoId && el('cantieri-scheda-view') && el('cantieri-scheda-view').style.display !== 'none') {
+        // 105.6 (riserva 2) — se nella scheda c'è qualcosa scritto e non salvato (contratto, varianti, rate), NON si ridisegna:
+        // si perderebbe. Avviso giallo in cima alla scheda, sopra il riquadro del contratto.
+        var scritto = schedaConDatiNonSalvati()
+        if (scritto) avvisaAnagraficheCambiate(scritto)
+        else renderSchedaCantiere()
+      }
     }
     // 104.4 — sempre, anche se la tendina era vuota (prima restava vuota: «Aggiorna l'elenco» non faceva niente).
     ;['cls-cantiere', 'cls-cantiere-comune'].forEach(function (id) {
@@ -23703,6 +23717,45 @@ async function aggiornaDaAnagrafiche(manuale) {
     if (el('cls-cantiere-vuoto')) html('cls-cantiere-vuoto', notaCantieriVuoti())
     if (el('arch-cantiere')) riempiCantieriArchivio()
   } catch (e2) { console.warn('Elenchi non ridisegnati:', e2.message || e2) }
+}
+
+// 105.6 (riserva 2) — c'è un campo scritto e non salvato nella scheda del cantiere? Si confronta ogni campo con il valore
+// con cui è stato disegnato (defaultValue / defaultChecked / defaultSelected): diverso = scritto dopo e non salvato.
+// Torna il primo campo così (per mettere l'avviso nel suo riquadro), o null.
+function schedaConDatiNonSalvati() {
+  var box = el('cant-dettaglio')
+  if (!box || typeof box.querySelectorAll !== 'function') return null
+  var campi = box.querySelectorAll('input, textarea, select')
+  for (var i = 0; i < campi.length; i++) {
+    var f = campi[i], tipo = String(f.type || '').toLowerCase()
+    if (tipo === 'button' || tipo === 'submit' || tipo === 'hidden' || f.disabled) continue
+    if (tipo === 'checkbox' || tipo === 'radio') { if (!!f.checked !== !!f.defaultChecked) return f; continue }
+    if (String(f.tagName || '').toLowerCase() === 'select') {
+      var ops = f.options || []
+      for (var j = 0; j < ops.length; j++) if (!!ops[j].selected !== !!ops[j].defaultSelected) return f
+      continue
+    }
+    if (String(f.value == null ? '' : f.value) !== String(f.defaultValue == null ? '' : f.defaultValue)) return f
+  }
+  return null
+}
+var TESTO_ANAGRAFICHE_CAMBIATE = 'Dati di Anagrafiche cambiati. La scheda non si è ridisegnata, per non perdere quello che hai scritto: ' +
+  'salva, poi torna al confronto e premi «↻ Aggiorna l\'elenco».'
+function avvisaAnagraficheCambiate(campo) {
+  var box = el('cant-dettaglio')
+  if (!box) return
+  var vecchio = el('cant-avviso-anagrafiche')
+  if (vecchio && vecchio.parentNode) vecchio.parentNode.removeChild(vecchio)
+  var avviso = '<div id="cant-avviso-anagrafiche" class="avviso-tasto" role="alert" style="margin:0 0 12px;scroll-margin-top:90px">' +   // sotto la barra in alto, mai coperto
+    '<span aria-hidden="true">⚠️</span><span>' + esc(TESTO_ANAGRAFICHE_CAMBIATE) + '</span></div>'
+  // nel riquadro del campo scritto (di solito «Contratto e acconti»), subito sotto il suo titolo; se no in cima alla scheda
+  var card = campo && typeof campo.closest === 'function' ? campo.closest('.card') : null
+  var titolo = card && card.querySelector('.card-title')
+  if (titolo) titolo.insertAdjacentHTML('afterend', avviso)
+  else if (card) card.insertAdjacentHTML('afterbegin', avviso)
+  else box.insertAdjacentHTML('afterbegin', avviso)
+  var a = el('cant-avviso-anagrafiche')
+  if (a && typeof a.scrollIntoView === 'function') { try { a.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
 }
 
 // Tornando su questa scheda dopo Anagrafiche, gli elenchi si rileggono da soli.
@@ -23730,6 +23783,8 @@ async function caricaPaginaCantieri(tutto) {
   scadeCache('cantieri')
   await loadCantieri(true)
   if (!cacheOk('cantieri')) throw new Error('commesse non lette da Anagrafiche' + (erroriLettura.cantieri ? ' (' + erroriLettura.cantieri + ')' : ''))
+  // 105.6 (riserva 3) — commesse lette con la lettura di riserva (senza il cliente): nomi delle commesse, e si dice.
+  if (erroriLettura.clientiCommesse) avvisi.push('clienti delle commesse (' + erroriLettura.clientiCommesse + '): si vedono i nomi delle commesse')
   // 105.6 — i clienti di Anagrafiche: il nome mostrato viene dal contatto della commessa.
   try { scadeCache('contatti'); await loadContatti(true) } catch (eK) {
     avvisi.push('clienti di Anagrafiche (' + (eK.message || eK) + '): i nomi sono quelli delle commesse')
@@ -23897,12 +23952,23 @@ function nomiQuasiUguali(a, b) {
 }
 // Le parti del nome in questa pagina: `nome` (il cliente di Anagrafiche, o la commessa), `luogo`, `stato`, e
 // `commessa` = il nome della commessa solo se dice qualcosa in più del cliente (non è lo stesso nome scritto male).
+// 105.6 (riserva 4) — se tutte le parole del cliente stanno nel nome della commessa, che ne ha di più (cliente «Benedetta»,
+// commessa «Marotta Benedetta»; cliente «Marotta Benedetta», commessa «Marotta Benedetta 2»), si mostra la commessa:
+// dice la stessa persona e in più distingue le commesse. Nessuna riga piccola.
+function paroleDentro(poche, tante) {
+  var a = normalizzaNomeCliente(poche).split(' ').filter(Boolean), b = normalizzaNomeCliente(tante).split(' ').filter(Boolean)
+  if (!a.length || a.length >= b.length) return false
+  return a.every(function (w) { var i = b.indexOf(w); if (i === -1) return false; b.splice(i, 1); return true })
+}
 function partiNomeCantiere(c) {
   if (!c) return { nome: '', luogo: '', stato: '', commessa: '' }
   var nomeComm = c.nome || String(c.id).slice(0, 8)
   var cli = clienteDellaCommessa(c)
-  return { nome: cli || nomeComm, luogo: c.luogo || '', stato: c.stato || '',
-           commessa: (cli && !nomiQuasiUguali(cli, nomeComm)) ? nomeComm : '' }
+  var base = { luogo: c.luogo || '', stato: c.stato || '' }
+  if (!cli) return Object.assign(base, { nome: nomeComm, commessa: '' })
+  if (nomiQuasiUguali(cli, nomeComm)) return Object.assign(base, { nome: cli, commessa: '' })        // stesse parole (anche in altro ordine) o errore di battitura
+  if (paroleDentro(cli, nomeComm)) return Object.assign(base, { nome: nomeComm, commessa: '' })      // il cliente sta tutto nella commessa
+  return Object.assign(base, { nome: cli, commessa: nomeComm })
 }
 // In una riga sola (tendina, frasi): «Ticozzi Gregory — Sementina · commessa «Casa nuova» (attivo)».
 function nomeCantierePaginaTesto(c, conStato) {
@@ -23929,7 +23995,9 @@ function nomeCantierePaginaHtml(c) {
 var TESTO_SENZA_ORE = 'senza ore, non affidabile'
 function oreLette() { return cacheOk('giornate') && !erroriLettura.giornate }
 function cantiereSenzaOre(k) { return !!k && oreLette() && Math.abs(k.fatturato.importo) > 0.005 && !(k.ore > 0) }
-function segnoSenzaOreHtml() { return ' <span class="senza-ore"><span aria-hidden="true">⚠️</span> ' + esc(TESTO_SENZA_ORE) + '</span>' }
+function segnoSenzaOreHtml(dove) {   // 105.6 (riserva 1): dove = 'largo' (accanto al margine, schermo largo) | 'stretto' (sotto il nome, solo telefono)
+  return ' <span class="senza-ore' + (dove ? ' senza-ore-' + dove : '') + '"><span aria-hidden="true">⚠️</span> ' + esc(TESTO_SENZA_ORE) + '</span>'
+}
 function avvisoOreNonLetteHtml() {
   return '<div class="nota-cruscotto avviso avviso-ore" style="margin-top:12px">' +
     '<span aria-hidden="true">⚠️</span>' +
@@ -24005,10 +24073,10 @@ function renderElencoCantieri() {
     if (noOre) senzaOre.push(partiNomeCantiere(x.cantiere).nome)
 
     return '<tr class="row-clickable" onclick="apriCantiere(\'' + esc(x.cantiere.id) + '\')">' +
-      '<td>' + nomeCantierePaginaHtml(x.cantiere) + '</td>' +   // 105.6 — il cliente di Anagrafiche
+      '<td>' + nomeCantierePaginaHtml(x.cantiere) + (noOre ? segnoSenzaOreHtml('stretto') : '') + '</td>' +   // 105.6 — il cliente di Anagrafiche; al telefono il segno qui
       '<td class="num">' + esc(fmtNumIt(k.fatturato.importo)) + ' CHF' + notaAccontiCella(k.acconti.importo) + '</td>' +
       '<td class="num">' + esc(fmtNumIt(costi)) + ' CHF</td>' +
-      '<td class="num">' + esc(fmtNumIt(k.margine)) + ' CHF' + senzaMano + (noOre ? segnoSenzaOreHtml() : '') + '</td>' +
+      '<td class="num">' + esc(fmtNumIt(k.margine)) + ' CHF' + senzaMano + (noOre ? segnoSenzaOreHtml('largo') : '') + '</td>' +
       '<td class="num">' + percTxt + segnale + '</td>' +
     '</tr>'
   }).join('')
@@ -24056,11 +24124,13 @@ function renderElencoCantieri() {
       '<td class="num"><span class="dim">—</span></td>' +
     '</tr>' +
     '<tr class="riga-totale">' +
-      '<td><strong>Totale generale</strong></td>' +
+      '<td><strong>Totale generale</strong>' +
+        (senzaOre.length ? '<div class="senza-ore-totale senza-ore-stretto"><span aria-hidden="true">⚠️</span> con ' + senzaOre.length + (senzaOre.length === 1 ? ' cantiere' : ' cantieri') + ' senza ore</div>' : '') +   // 105.6 (riserva 1)
+      '</td>' +
       '<td class="num"><strong>' + esc(fmtNumIt(tot.fatturato)) + ' CHF</strong></td>' +
       '<td class="num"><strong>' + esc(fmtNumIt(tot.costi)) + ' CHF</strong></td>' +
       '<td class="num"><strong>' + esc(fmtNumIt(tot.margine)) + ' CHF</strong>' +
-        (senzaOre.length ? '<div class="senza-ore-totale"><span aria-hidden="true">⚠️</span> con ' + senzaOre.length + (senzaOre.length === 1 ? ' cantiere' : ' cantieri') + ' senza ore</div>' : '') +   // 105.6
+        (senzaOre.length ? '<div class="senza-ore-totale senza-ore-largo"><span aria-hidden="true">⚠️</span> con ' + senzaOre.length + (senzaOre.length === 1 ? ' cantiere' : ' cantieri') + ' senza ore</div>' : '') +   // 105.6
       '</td>' +
       '<td class="num"><strong>' + (percTot == null ? '—' : esc(fmtNumIt(percTot)) + ' %') + '</strong></td>' +
     '</tr>' +
@@ -24078,7 +24148,7 @@ function renderElencoCantieri() {
       ? '<div class="nota-cruscotto avviso avviso-senza-ore" style="margin-top:12px">' +
         '<span aria-hidden="true">⚠️</span>' +
         '<span><strong>Nel totale ' + (senzaOre.length === 1 ? 'c\'è 1 cantiere' : 'ci sono ' + senzaOre.length + ' cantieri') + ' senza ore</strong> (' + esc(senzaOre.join(', ')) + '): ' +
-        'nell\'App Cantieri non ci sono ore registrate, quindi il loro margine non conta la manodopera. ' +
+        'nell\'App Cantieri nessuna ora registrata (nessuna giornata, o giornate con 0 ore), quindi il loro margine non conta la manodopera. ' +
         'Il margine totale è più alto del vero.</span></div>'
       : '') +
     (oreLette() ? '' : avvisoOreNonLetteHtml()) +
@@ -24256,8 +24326,9 @@ function renderSchedaCantiere() {
     (cantiereSenzaOre(k)
       ? '<div class="nota-cruscotto avviso avviso-senza-ore" style="margin:10px 0 0">' +
         '<span aria-hidden="true">⚠️</span>' +
-        '<span><strong>Senza ore, non affidabile.</strong> Nell\'App Cantieri non ci sono ore registrate per questo cantiere: ' +
-        'il costo della manodopera manca, quindi il margine vero è più basso.</span></div>'
+        '<span><strong>Senza ore, non affidabile.</strong> Nell\'App Cantieri nessuna ora registrata per questo cantiere' +
+        (k.giornate.length ? ' (' + k.giornate.length + (k.giornate.length === 1 ? ' giornata con 0 ore' : ' giornate con 0 ore') + ')' : ' (nessuna giornata)') +
+        ': il costo della manodopera manca, quindi il margine vero è più basso.</span></div>'
       : '') +
     (!k.margineCompleto
       ? '<div class="nota-cruscotto avviso" style="margin:10px 0 0">' +

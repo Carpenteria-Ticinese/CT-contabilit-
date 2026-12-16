@@ -4039,5 +4039,11 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 .senza-ore-totale { font-size: 12px; font-weight: 700; color: var(--text); margin-top: 2px; white-space: nowrap; }
 .cant-commessa { font-size: 12px; margin-top: 2px; }
 .cant-margine-senza-ore .senza-ore { font-size: 14px; }
-/* 105.6 — al telefono il segno va sotto la cifra: la colonna del margine resta stretta. */
-@media (max-width: 600px) { td.num .senza-ore { display: block; width: max-content; margin: 3px 0 0 auto; } }
+/* 105.6 (riserva 1) — al telefono la colonna del margine è fuori dallo schermo: il segno va sotto il nome del cantiere,
+   che si vede sempre, e va a capo (non allarga la colonna). Sullo schermo largo resta accanto al margine. */
+.senza-ore-stretto { display: none; }
+@media (max-width: 600px) {
+  .senza-ore-largo { display: none; }
+  .senza-ore.senza-ore-stretto { display: block; width: auto; white-space: normal; margin-top: 4px; }
+  .senza-ore-totale.senza-ore-stretto { display: block; white-space: normal; }
+}
