@@ -23779,6 +23779,64 @@ function testoAnagraficheCambiate(campi) {
   return 'Dati di Anagrafiche cambiati. La scheda non si è ridisegnata, per non perdere quello che hai ' + (soloTendine ? 'scelto' : 'scritto') + ': ' +
     (azioni.length ? azioni.join(' e ') + ', poi torna' : 'quando hai finito, torna') + ' al confronto e premi «↻ Aggiorna l\'elenco».'
 }
+// 105.6 (terzo ricontrollo) — il ridisegno della scheda (dopo un salvataggio, un collegamento, il ritorno da Anagrafiche…)
+// NON perde quello che è scritto e non salvato in un altro campo. Prima di ridisegnare si leggono i campi cambiati
+// (campiNonSalvati), dopo si rimettono uguali, tranne il campo appena salvato (campiAppenaSalvati: mostra il valore salvato,
+// e la riga nuova resta vuota, pronta). Un campo che dopo il ridisegno non c'è più (riga tolta) si lascia stare.
+// Con questo la frase con più tasti è vera: si premono uno dopo l'altro e il resto scritto resta.
+var campiAppenaSalvati = null   // regola: chiave del campo → true se è quello appena salvato (vale per UN ridisegno); la scrive chi salva
+var valoriDaRimettere = null    // { cantiere, voci } ancora da rimettere (la tendina delle offerte arriva dopo, da Preventivi)
+var schedaDisegnataPer = null   // il cantiere di cui è disegnata la scheda (aperta da capo = niente valori di prima)
+// La chiave di un campo, uguale prima e dopo il ridisegno: l'id; le rate già scritte non hanno id: il loro onchange
+// («modificaAcconto('id rata', 'importo', …)») dice rata e colonna.
+function chiaveCampoScheda(f) {
+  if (f && f.id) return '#' + f.id
+  var oc = f && typeof f.getAttribute === 'function' ? f.getAttribute('onchange') : null
+  return oc ? 'onchange:' + oc : null
+}
+function valoriNonSalvatiScheda(cantiereId) {
+  var salvato = campiAppenaSalvati
+  campiAppenaSalvati = null
+  valoriDaRimettere = null
+  if (!cantiereId || schedaDisegnataPer !== cantiereId) return null   // un'altra scheda, o aperta da capo
+  var voci = []
+  campiNonSalvati().forEach(function (f) {
+    var k = chiaveCampoScheda(f)
+    if (!k || (salvato && salvato(k))) return
+    var tipo = String(f.type || '').toLowerCase()
+    voci.push(tipo === 'checkbox' || tipo === 'radio' ? { chiave: k, spunta: !!f.checked } : { chiave: k, valore: String(f.value == null ? '' : f.value) })
+  })
+  if (voci.length) valoriDaRimettere = { cantiere: cantiereId, voci: voci }
+  return valoriDaRimettere
+}
+function rimettiValoriScheda(tenuti) {
+  schedaDisegnataPer = cantiereApertoId
+  if (!tenuti || !tenuti.voci || !tenuti.voci.length || tenuti.cantiere !== cantiereApertoId) return
+  var box = el('cant-dettaglio')
+  if (!box || typeof box.querySelectorAll !== 'function') return
+  var perChiave = {}
+  tenuti.voci.forEach(function (v) { perChiave[v.chiave] = v })
+  var campi = box.querySelectorAll('input, textarea, select'), rataNuova = false
+  for (var i = 0; i < campi.length; i++) {
+    var f = campi[i], k = chiaveCampoScheda(f), v = k && perChiave[k]
+    if (!v) continue
+    if ('spunta' in v) f.checked = v.spunta
+    else if (String(f.tagName || '').toLowerCase() === 'select') {
+      // solo se la scelta c'è ancora fra le opzioni
+      if (Array.prototype.some.call(f.options || [], function (o) { return String(o.value) === v.valore })) f.value = v.valore
+      else continue
+    } else f.value = v.valore
+    delete perChiave[k]
+    if (k.indexOf('#acc-r-') === 0) rataNuova = true
+  }
+  tenuti.voci = tenuti.voci.filter(function (v) { return perChiave[v.chiave] })   // quelle non ancora rimesse
+  if (!tenuti.voci.length && valoriDaRimettere === tenuti) valoriDaRimettere = null
+  // le frasi accanto alla rata nuova (scadenza, sconto) dicono i valori rimessi, non quelli proposti
+  if (rataNuova) {
+    if (typeof onGiorniNuovaRata === 'function') onGiorniNuovaRata()
+    if (typeof onScontoNuovaRata === 'function') onScontoNuovaRata()
+  }
+}
 function segnalaClientiCommesse(schedaAperta) {
   var es = el('cantieri-aggiorna-esito')
   if (es && String(es.innerHTML || '').indexOf('id="cant-avviso-clienti') !== -1) es.innerHTML = ''   // anche «-elenco»
@@ -24234,6 +24292,7 @@ function apriCantiere(id) {
   if (!id) return
   registraVista('cantieri', 'scheda')
   cantiereApertoId = id
+  schedaDisegnataPer = null   // 105.6 — aperta da capo: quello scritto prima (e non salvato) non torna
   var e = el('cantieri-elenco-view'); if (e) e.style.display = 'none'
   var s = el('cantieri-scheda-view'); if (s) s.style.display = 'block'
   var sel = el('cant-scelta'); if (sel) sel.value = id
@@ -24243,6 +24302,7 @@ function apriCantiere(id) {
 
 function renderSchedaCantiere() {
   var id = cantiereApertoId
+  var tenuti = valoriNonSalvatiScheda(id)   // 105.6 — quello scritto e non salvato resta dopo il ridisegno
   var cant = (cantieriCache || []).filter(function (x) { return x.id === id })[0]
   var k = contiCantiere(id)
 
@@ -24258,6 +24318,7 @@ function renderSchedaCantiere() {
       'Non ci sono fatture, spese né ore collegate a ' + esc(nomeCantierePaginaTesto(cant, false)) + '. ' +   // 105.6
       'Una fattura entra qui quando le assegni questo cantiere in «Da classificare».' +
       '</div></div>')
+    rimettiValoriScheda(tenuti)
     return
   }
 
@@ -24403,6 +24464,7 @@ function renderSchedaCantiere() {
     '</div>'
 
   html('cant-dettaglio', contratto + entrate + uscite + perGruppo + manodopera + risultato)
+  rimettiValoriScheda(tenuti)
 }
 
 // ── Elenco dei documenti dietro a un riquadro ────────────────────────────────
@@ -34339,6 +34401,7 @@ async function salvaScontoRata(id) {
     html(pre + '-msg', r.incompleto ? 'completa giorni e sconto' : '⚠️ ' + esc(r.errore))
     return
   }
+  campiAppenaSalvati = function (k) { return k.indexOf('#' + pre + '-') === 0 }   // 105.6 — salvato o com'era: si ridisegna in tutti e due i casi
   try {
     const { error } = await sb.from('tm_conta_cantiere_acconti').update(r.campi).eq('id', id).select('id')
     if (error) throw error
@@ -36047,6 +36110,7 @@ async function salvaContrattoCantiere(cantiereId) {
       if (error) throw error
     }
     contrattoInModifica = false
+    campiAppenaSalvati = function (k) { return k.indexOf('#acc-c-') === 0 }   // 105.6
     await ricaricaContrattoERidisegna()
     showCantieriBanner('ok', 'Contratto salvato alle ' + oraAdesso() + '.')
   } catch (e) {
@@ -36145,6 +36209,7 @@ async function caricaOffertaPreventivi(cantiereId) {
   }
   box = el('acc-pv-' + cantiereId)
   if (box) box.innerHTML = riquadroOffertaPreventiviHtml(c, letto)
+  if (box && valoriDaRimettere && valoriDaRimettere.cantiere === cantiereId) rimettiValoriScheda(valoriDaRimettere)   // 105.6 — scelta non confermata
 }
 async function scegliOffertaContratto(contrattoId, cantiereId) {
   var id = getVal('acc-pv-scelta')
@@ -36182,6 +36247,7 @@ async function aggiungiVariante(contrattoId) {
     const { error } = await sb.from('tm_conta_cantiere_varianti')
       .insert({ contratto_id: contrattoId, data: data, descrizione: desc, importo: imp }).select('id')
     if (error) throw error
+    campiAppenaSalvati = function (k) { return k.indexOf('#acc-v-') === 0 }   // 105.6 — la riga della variante torna vuota
     await ricaricaContrattoERidisegna()
     showCantieriBanner('ok', 'Variante aggiunta. Il totale aggiornato è cambiato: controlla le rate ancora da fatturare.')
   } catch (e) {
@@ -36221,6 +36287,7 @@ async function aggiungiAcconto(contrattoId) {
     const { error } = await sb.from('tm_conta_cantiere_acconti').insert(nuova).select('id')
     if (error) throw error
     await ricordaTermineRata(tipo, giorni)   // 90 — la volta dopo si propone questo
+    campiAppenaSalvati = function (k) { return k.indexOf('#acc-r-') === 0 }   // 105.6 — la riga della rata nuova torna vuota
     await ricaricaContrattoERidisegna()
     showCantieriBanner('ok', 'Rata n. ' + ordine + ' scritta (' + TIPI_RATA[tipo] + ', ' + giorni + ' giorni).')
   } catch (e) {
@@ -36240,6 +36307,9 @@ function trovaContrattoPerId(contrattoId) {
 
 async function modificaAcconto(id, campo, valore) {
   var campi = {}
+  // 105.6 — dopo il ridisegno questo campo mostra il valore del database (salvato, o com'era se non va bene); gli altri scritti restano
+  var questo = "modificaAcconto('" + id + "', '" + campo + "'"
+  campiAppenaSalvati = function (k) { return k.indexOf(questo) !== -1 }
   var tr = trovaAcconto(id)   // 90
   if (campo === 'importo') {
     var imp = safeNum(valore)
