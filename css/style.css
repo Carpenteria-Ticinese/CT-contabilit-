@@ -3199,6 +3199,10 @@ tr.riga-fuori-cantiere td {
 /* l'avviso sotto la rata: dentro lo schermo anche quando la tabella scorre di lato (telefono) */
 .avviso-rata { margin: 4px 0; position: sticky; left: 10px; box-sizing: border-box; white-space: normal; }
 @media (max-width: 700px) { .avviso-rata { max-width: calc(100vw - 92px); } }
+/* 105.6 (sesto giro): uscire dalla scheda con rate non salvate — i tre tasti per decidere, grandi */
+.avviso-uscita-scheda { margin: 8px 0; }
+.avviso-uscita-scheda-tasti { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 100%; }
+.avviso-uscita-scheda-tasti button { min-height: 40px; font-size: 15px; }
 .icon-btn.cambia-tipo { font-size: 11.5px; }
 
 /* == v51 — «Incassa» / «Paga» sulla riga dell'elenco ====================== */

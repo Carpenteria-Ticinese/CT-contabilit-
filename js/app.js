@@ -454,6 +454,9 @@ function apriPaginaIniziale() {
   caricaPagina(PAGINA_INIZIALE)
 }
 function showPage(pageId) {
+  // 105.6 (sesto giro) — dalla scheda del cantiere a un'altra pagina con rate non salvate: si chiede (il login no: lo fa «🚪 Esci»)
+  if (typeof fermaUscitaScheda === 'function' && currentPage === 'cantieri' && pageId !== 'cantieri' && pageId !== 'login' &&
+      fermaUscitaScheda(tastoUscita(), function () { showPage(pageId); caricaPagina(pageId) })) return
   // 105.1d — mentre la fattura d'acquisto si salva non si cambia pagina (resta solo il login)
   if (salvataggioAcquistoInCorso && pageId !== 'acquisti' && pageId !== 'login' && moduloAcquistoAperto()) {
     avvisoSalvataggioInCorso('acq-indietro-avviso'); return
@@ -649,6 +652,7 @@ async function doLogin() {
 }
 
 async function doLogout() {
+  if (typeof fermaUscitaScheda === 'function' && fermaUscitaScheda(tastoUscita(), function () { doLogout() })) return   // 105.6 (sesto giro)
   try {
     await sb.auth.signOut()
   } catch (_) { /* ignora errori di logout */ }
@@ -24239,6 +24243,7 @@ function ordinaCantieriPer(campo) {
 }
 
 function tornaElencoCantieri() {
+  if (typeof fermaUscitaScheda === 'function' && fermaUscitaScheda(tastoUscita(), function () { tornaElencoCantieri() })) return   // 105.6 (sesto giro)
   registraVista('cantieri', 'elenco')
   cantiereApertoId = null
   var e = el('cantieri-elenco-view'); if (e) e.style.display = 'block'
@@ -24396,6 +24401,12 @@ function notaAccontiCella(importo) {
 
 function apriCantiere(id) {
   if (!id) return
+  // 105.6 (sesto giro) — un altro cantiere dalla tendina con rate non salvate: si chiede; la tendina torna su questo finché non si decide
+  if (cantiereApertoId && id !== cantiereApertoId && typeof fermaUscitaScheda === 'function' &&
+      fermaUscitaScheda(tastoUscita(), function () { apriCantiere(id) })) {
+    var selU = el('cant-scelta'); if (selU) selU.value = cantiereApertoId
+    return
+  }
   registraVista('cantieri', 'scheda')
   cantiereApertoId = id
   schedaDisegnataPer = null   // 105.6 — aperta da capo: quello scritto prima (e non salvato) non torna
@@ -28686,6 +28697,7 @@ function applicaStato(stato) {
 // Il caricamento dei dati di una pagina, uguale a quello del menu: cosi'
 // arrivando da un collegamento diretto la schermata non resta vuota.
 function caricaPagina(pageId) {
+  if (typeof uscitaInSospeso !== 'undefined' && uscitaInSospeso && pageId !== currentPage) return   // 105.6 (sesto giro): si è restati sulla scheda
   try {
     if (pageId === 'movimenti')   { loadDaClassificare() }
     if (pageId === 'inserimento') { initInserimentoPage() }
@@ -28717,6 +28729,19 @@ function registraVista(pagina, vista) {
 // ── Il tasto Indietro ───────────────────────────────────────────────────────
 function installaCronologia() {
   window.addEventListener('popstate', function (ev) {
+    // 105.6 (sesto giro) — Indietro del browser dalla scheda con rate non salvate: si resta (la cronologia torna com'era) e si chiede
+    if (typeof rateNonSalvateScheda === 'function' && !uscitaSchedaPermessa && rateNonSalvateScheda().length) {
+      var statoU = ev.state || statoDaIndirizzo()
+      if (!(statoU && statoU.p === 'cantieri' && statoU.v === 'scheda')) {
+        spingiStato(currentPage, vistaCorrente[currentPage], false)
+        fermaUscitaScheda(null, function () {
+          var dove = (statoU && statoU.p) ? statoU : { p: currentUser ? PAGINA_INIZIALE : 'login', v: null }
+          applicaStato(dove)
+          spingiStato(dove.p, dove.v || vistaCorrente[dove.p], true)
+        })
+        return
+      }
+    }
     // 105.1d — tasto Indietro del browser mentre la fattura si salva: si resta, e la cronologia torna com'era
     if (salvataggioAcquistoInCorso && moduloAcquistoAperto()) {
       spingiStato(currentPage, vistaCorrente[currentPage], false)
@@ -36463,6 +36488,126 @@ function campoRataCambiato(f) {
   if (String(f.tagName || '').toLowerCase() === 'select') return tendinaCambiata(f)
   return String(f.value == null ? '' : f.value) !== String(f.defaultValue == null ? '' : f.defaultValue)
 }
+// 105.6 (sesto giro) — uscire dalla scheda con rate cambiate e non salvate. Avviso, non blocco: riquadro giallo vicino al tasto premuto
+// (e in cima alla scheda se il tasto è fuori, per esempio nel menu), con «💾 Salva e continua», «Lascia senza salvare», «Resta qui».
+var uscitaSchedaPermessa = false, uscitaInSospeso = null
+function tastoUscita() {
+  var e = typeof window !== 'undefined' ? window.event : null, t = e && e.target
+  return (t && typeof t.closest === 'function') ? t.closest('button, .nav-item, a, select') : null
+}
+function rateNonSalvateScheda() {
+  if (uscitaSchedaPermessa || typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return []
+  if (currentPage !== 'cantieri' || !cantiereApertoId) return []
+  var v = el('cantieri-scheda-view')
+  if (!v || !v.style || v.style.display === 'none') return []
+  var fuori = [], visti = {}
+  Array.prototype.forEach.call(document.querySelectorAll('[data-salva]'), function (b) {
+    var k = String(b.getAttribute('data-salva') || '')
+    if (k.indexOf('salvarata-') !== 0) return
+    var id = k.slice('salvarata-'.length)
+    if (visti[id]) return
+    visti[id] = true
+    var cambi = cambiNonSalvatiRata(id)
+    if (cambi.length) fuori.push({ id: id, testo: testoCambiRata(id, cambi) })
+  })
+  return fuori
+}
+function testoCambiRata(id, cambi) {
+  var t = trovaAcconto(id), pre = 'acc-e-' + id
+  var parti = cambi.map(function (c) {
+    if (c === 'importo') { var v = safeNum(getVal(pre + '-imp')); return 'importo ' + (v == null ? '«' + getVal(pre + '-imp') + '»' : fmtNumIt(v)) }
+    if (c === 'testo') return 'testo «' + String(getVal(pre + '-desc')).trim() + '»'
+    if (c === 'tipo') { var tp = getVal(pre + '-tipo'); return 'tipo «' + (TIPI_RATA[tp] || tp) + '»' }
+    if (c === 'termine') return 'termine ' + getVal(pre + '-giorni') + ' giorni'
+    return 'sconto di cassa'
+  })
+  return 'Rata n. ' + (t && t.a ? t.a.ordine : '') + ': ' + parti.join(', ') + (parti.length > 1 ? ' non salvati' : ' non salvato')
+}
+function fermaUscitaScheda(vicino, prosegui) {
+  var rate = rateNonSalvateScheda()
+  if (!rate.length) return false
+  uscitaInSospeso = { rate: rate.map(function (r) { return r.id }), prosegui: prosegui }
+  mostraAvvisoUscitaScheda(vicino, rate)
+  return true
+}
+function htmlAvvisoUscita(rate) {
+  return '<div class="avviso-tasto avviso-uscita-scheda" role="alert"><span aria-hidden="true">⚠️</span>' +
+    '<span><strong>Non salvato.</strong> ' + rate.map(function (r) { return esc(r.testo) }).join('; ') + '. Se esci senza salvare, si perde.</span>' +
+    '<span class="avviso-uscita-scheda-tasti">' +
+      '<button type="button" class="btn-primary" onclick="uscitaSalvaEContinua()">💾 Salva e continua</button>' +
+      '<button type="button" class="btn-secondary" onclick="uscitaSenzaSalvare()">Lascia senza salvare</button>' +
+      '<button type="button" class="btn-secondary" onclick="uscitaRestaQui()">Resta qui</button></span></div>'
+}
+function togliAvvisoUscita() {
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return
+  Array.prototype.forEach.call(document.querySelectorAll('.avviso-uscita-scheda'), function (d) { if (d.parentNode) d.parentNode.removeChild(d) })
+}
+function mostraAvvisoUscitaScheda(vicino, rate) {
+  togliAvvisoUscita()
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return
+  var h = htmlAvvisoUscita(rate), scheda = el('cantieri-scheda-view'), primo = null
+  // vicino al tasto: sotto la sua riga (tendina e «← Torna al confronto» stanno nella stessa riga in cima alla scheda)
+  var dove = vicino && typeof vicino.closest === 'function' ? (vicino.closest('.form-row') || vicino) : null
+  if (dove && dove.offsetParent !== null && typeof dove.insertAdjacentHTML === 'function') {
+    dove.insertAdjacentHTML('afterend', h)
+    primo = dove.nextElementSibling
+  }
+  // il tasto fuori dalla scheda (menu, «🚪 Esci») o nessun tasto (Indietro del browser): anche in cima alla scheda, dove sono i dati
+  var nelMenu = !!(dove && dove.closest('#sidebar'))
+  var centro = false
+  if (scheda && !(primo && scheda.contains(primo)) && typeof scheda.insertAdjacentHTML === 'function') {
+    scheda.insertAdjacentHTML('afterbegin', h)
+    if (!primo || nelMenu || !inVistaUscita(primo)) { primo = scheda.firstElementChild; centro = true }
+  }
+  if (primo && typeof primo.scrollIntoView === 'function') { try { primo.scrollIntoView({ block: centro ? 'center' : 'nearest' }) } catch (_) {} }
+}
+function inVistaUscita(d) {
+  if (!d || d.offsetParent === null || typeof d.getBoundingClientRect !== 'function') return false
+  var r = d.getBoundingClientRect()
+  return r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth
+}
+function continuaUscita(prosegui) {
+  uscitaSchedaPermessa = true
+  try { prosegui() } finally { uscitaSchedaPermessa = false }
+}
+function uscitaRestaQui() { togliAvvisoUscita(); uscitaInSospeso = null }
+function uscitaSenzaSalvare() {
+  var u = uscitaInSospeso
+  togliAvvisoUscita(); uscitaInSospeso = null
+  if (!u) return
+  u.rate.forEach(scartaCambiRata)
+  continuaUscita(u.prosegui)
+}
+// I campi della rata tornano com'erano (il valore del database con cui la riga è stata disegnata).
+function scartaCambiRata(id) {
+  ['acc-e-' + id + '-desc', 'acc-e-' + id + '-imp', 'acc-e-' + id + '-tipo', 'acc-e-' + id + '-giorni', 'acc-sc-' + id + '-g', 'acc-sc-' + id + '-v', 'acc-sc-' + id + '-t'].forEach(function (k) {
+    var f = el(k)
+    if (!f) return
+    if (String(f.tagName || '').toLowerCase() === 'select') {
+      var ops = f.options || []
+      for (var j = 0; j < ops.length; j++) ops[j].selected = !!ops[j].defaultSelected
+    } else f.value = f.defaultValue
+  })
+}
+async function uscitaSalvaEContinua() {
+  var u = uscitaInSospeso
+  if (!u || u.salva) return   // un secondo clic mentre salva non fa niente
+  u.salva = true
+  Array.prototype.forEach.call(document.querySelectorAll('.avviso-uscita-scheda button'), function (b) { b.disabled = true })
+  Array.prototype.forEach.call(document.querySelectorAll('.avviso-uscita-scheda .btn-primary'), function (b) { b.textContent = '⏳ Salvo…' })
+  for (var i = 0; i < u.rate.length; i++) await salvaRata(u.rate[i])
+  togliAvvisoUscita(); uscitaInSospeso = null
+  // una rata non salvata (errore, valore che non va): si resta sulla scheda; sotto la rata c'è l'avviso che dice perché
+  if (rateNonSalvateScheda().length) return
+  continuaUscita(u.prosegui)
+}
+// Chiusura o ricarica della finestra con rate non salvate: l'avviso del browser.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('beforeunload', function (ev) {
+    if (rateNonSalvateScheda().length) { ev.preventDefault(); ev.returnValue = ''; return '' }
+  })
+}
+
 // Cambi scritti nella riga e non salvati: i nomi dei campi (vuoto = niente). Si legge solo la pagina.
 function cambiNonSalvatiRata(id) {
   var nomi = [['acc-e-' + id + '-desc', 'testo'], ['acc-e-' + id + '-imp', 'importo'], ['acc-e-' + id + '-tipo', 'tipo'], ['acc-e-' + id + '-giorni', 'termine'],
@@ -36478,7 +36623,7 @@ function fermaSeRataNonSalvata(id, a, tasto) {
   var n = 'Rata n. ' + ((a || (t && t.a) || {}).ordine || '')
   var esito = { tipo: 'err', testo: n + ': hai cambiato ' + cambi.join(', ') + ' e non è salvato. Prima premi «💾 Salva rata», poi «' + tasto + '».' }
   showCantieriBanner(esito.tipo, esito.testo)
-  avvisoVicinoRata(id, esito)
+  avvisoVicinoRata(id, esito, true)   // sesto giro: con il tasto «💾 Salva rata» dentro, e la riga in vista
   return true
 }
 async function salvaRata(id) {
@@ -36499,8 +36644,10 @@ async function salvaRataNelDatabase(id) {
   var t = trovaAcconto(id)
   if (!t) return { tipo: 'err', testo: 'Rata non trovata: ricarica la pagina (Ctrl+F5). Niente è stato salvato.' }
   var a = t.a, pre = 'acc-e-' + id, n = 'Rata n. ' + a.ordine
-  var fDesc = el(pre + '-desc'), fImp = el(pre + '-imp'), fTipo = el(pre + '-tipo'), fGiorni = el(pre + '-giorni')
-  var fSc = [el('acc-sc-' + id + '-g'), el('acc-sc-' + id + '-v'), el('acc-sc-' + id + '-t')]
+  // sesto giro — rata fatturata (o con la fattura annullata): si corregge solo il testo; importo, tipo, termine e sconto mai
+  var bloccata = a.stato !== 'da_fatturare' || (typeof accontoAnnullato === 'function' && accontoAnnullato(a))
+  var fDesc = el(pre + '-desc'), fImp = bloccata ? null : el(pre + '-imp'), fTipo = bloccata ? null : el(pre + '-tipo'), fGiorni = bloccata ? null : el(pre + '-giorni')
+  var fSc = bloccata ? [] : [el('acc-sc-' + id + '-g'), el('acc-sc-' + id + '-v'), el('acc-sc-' + id + '-t')]
   var campi = {}, errori = [], mandati = {}
   var segna = function (f) { if (f && f.id) mandati['#' + f.id] = String(f.value == null ? '' : f.value) }
   if (campoRataCambiato(fDesc)) {
@@ -36561,7 +36708,7 @@ async function rataNelDatabase(id) {
   }
 }
 // L'avviso sotto la riga della rata, accanto al tasto che l'ha fatto partire (regola del 7.12): giallo con l'icona, si vede senza scorrere.
-function avvisoVicinoRata(id, esito) {
+function avvisoVicinoRata(id, esito, conTasto) {
   if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return
   var vecchio = document.getElementById('acc-e-' + id + '-avviso')
   if (vecchio && vecchio.parentNode) vecchio.parentNode.removeChild(vecchio)
@@ -36570,8 +36717,12 @@ function avvisoVicinoRata(id, esito) {
   if (!tr || !esito) return
   var icona = esito.tipo === 'ok' ? '✅' : esito.tipo === 'info' ? 'ℹ️' : '⚠️'
   tr.insertAdjacentHTML('afterend', '<tr id="acc-e-' + esc(id) + '-avviso"><td colspan="5"><div class="avviso-tasto avviso-rata' + (esito.tipo === 'err' ? ' avviso-rosso' : '') + '" role="alert">' +
-    '<span aria-hidden="true">' + icona + '</span><span>' + esc(esito.testo) + '</span></div></td></tr>')
+    '<span aria-hidden="true">' + icona + '</span><span>' + esc(esito.testo) + '</span>' +
+    (conTasto ? '<button type="button" class="icon-btn classify salva-rata" data-salva="salvarata-' + esc(id) + '" onclick="salvaRata(\'' + esc(id) + '\')">💾 Salva rata</button>' : '') +
+    '</div></td></tr>')
   var r = document.getElementById('acc-e-' + id + '-avviso')
+  // sesto giro — la tabella che scorre di lato (telefono) torna all'inizio: si vede anche il tasto della riga
+  if (conTasto) { for (var c = tr.parentNode; c && c !== document.body; c = c.parentNode) { if (c.scrollLeft) c.scrollLeft = 0 } }
   if (r && typeof r.scrollIntoView === 'function') { try { r.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
 }
 
@@ -36797,6 +36948,8 @@ async function fatturaDaAcconto(accontoId) {
   var t = trovaAcconto(accontoId)
   if (!t) { showCantieriBanner('err', 'Rata non trovata: ricarica la pagina.'); return }
   if (fermaSeRataNonSalvata(accontoId, t.a, '🧾 Fattura questa rata')) return   // 105.6 (quinto giro)
+  // sesto giro — un'altra rata cambiata e non salvata: si va alle fatture solo dopo aver deciso
+  if (typeof fermaUscitaScheda === 'function' && fermaUscitaScheda(tastoUscita(), function () { fatturaDaAcconto(accontoId) })) return
   showPage('fatture')
   await initFatturePage()
   await newFatturaDaAcconto(t.c, t.a)
