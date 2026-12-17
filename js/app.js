@@ -652,7 +652,13 @@ async function doLogin() {
 }
 
 async function doLogout() {
-  if (typeof fermaUscitaScheda === 'function' && fermaUscitaScheda(tastoUscita(), function () { doLogout() })) return   // 105.6 (sesto giro)
+  // 105.6 (sesto giro) — «🚪 Esci» premuto con rate non salvate: si chiede.
+  // settimo giro (strada b) — solo il clic su «🚪 Esci»: ogni altra chiamata (sessione scaduta, programma) esce sempre, e un riquadro
+  // eventualmente aperto va via con l'uscita in sospeso (se no, dopo il nuovo accesso le pagine non si aprirebbero).
+  var tastoEsci = typeof tastoUscita === 'function' ? tastoUscita() : null
+  if (tastoEsci && typeof tastoEsci.closest === 'function' && tastoEsci.closest('.logout-btn') &&
+      typeof fermaUscitaScheda === 'function' && fermaUscitaScheda(tastoEsci, function () { doLogout() })) return
+  if (typeof togliAvvisoUscita === 'function') { togliAvvisoUscita(); uscitaInSospeso = null }
   try {
     await sb.auth.signOut()
   } catch (_) { /* ignora errori di logout */ }
@@ -36532,11 +36538,36 @@ function fermaUscitaScheda(vicino, prosegui) {
 }
 function htmlAvvisoUscita(rate) {
   return '<div class="avviso-tasto avviso-uscita-scheda" role="alert"><span aria-hidden="true">⚠️</span>' +
-    '<span><strong>Non salvato.</strong> ' + rate.map(function (r) { return esc(r.testo) }).join('; ') + '. Se esci senza salvare, si perde.</span>' +
+    '<span class="avviso-uscita-scheda-testo">' + testoAvvisoUscita(rate) + '</span>' +
     '<span class="avviso-uscita-scheda-tasti">' +
       '<button type="button" class="btn-primary" onclick="uscitaSalvaEContinua()">💾 Salva e continua</button>' +
       '<button type="button" class="btn-secondary" onclick="uscitaSenzaSalvare()">Lascia senza salvare</button>' +
       '<button type="button" class="btn-secondary" onclick="uscitaRestaQui()">Resta qui</button></span></div>'
+}
+function testoAvvisoUscita(rate) {
+  return '<strong>Non salvato.</strong> ' + rate.map(function (r) { return esc(r.testo) }).join('; ') + '. Se esci senza salvare, si perde.'
+}
+// settimo giro — il riquadro dice sempre il vero: dopo un salvataggio o un cambio nei campi si rifà il conto. Niente più da salvare =
+// riquadro via, e l'uscita in sospeso con lui (si resta sulla scheda: per uscire si ripreme il tasto); altrimenti il testo nuovo.
+function aggiornaAvvisoUscita() {
+  var u = uscitaInSospeso
+  if (!u || u.salva) return   // mentre «💾 Salva e continua» lavora, decide lui alla fine
+  var rate = rateNonSalvateScheda()
+  if (!rate.length) { togliAvvisoUscita(); uscitaInSospeso = null; return }
+  u.rate = rate.map(function (r) { return r.id })
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return
+  var h = testoAvvisoUscita(rate)
+  Array.prototype.forEach.call(document.querySelectorAll('.avviso-uscita-scheda-testo'), function (sp) { if (sp.innerHTML !== h) sp.innerHTML = h })
+}
+// settimo giro — un «salvata» o «niente da salvare» rimasto da prima non resta sopra un riquadro che dice «non salvato»
+// (in cima alla pagina, e sotto le rate nominate). Gli errori restano: dicono il vero.
+function togliConfermeVecchie(rate) {
+  var b = el('cantieri-banner')
+  if (b && typeof b.querySelector === 'function' && b.querySelector('.fase-banner.ok, .fase-banner.info')) html('cantieri-banner', '')
+  rate.forEach(function (r) {
+    var a = el('acc-e-' + r.id + '-avviso')
+    if (a && typeof a.querySelector === 'function' && !a.querySelector('.avviso-rosso') && a.parentNode) a.parentNode.removeChild(a)
+  })
 }
 function togliAvvisoUscita() {
   if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return
@@ -36545,6 +36576,7 @@ function togliAvvisoUscita() {
 function mostraAvvisoUscitaScheda(vicino, rate) {
   togliAvvisoUscita()
   if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return
+  togliConfermeVecchie(rate)   // settimo giro
   var h = htmlAvvisoUscita(rate), scheda = el('cantieri-scheda-view'), primo = null
   // vicino al tasto: sotto la sua riga (tendina e «← Torna al confronto» stanno nella stessa riga in cima alla scheda)
   var dove = vicino && typeof vicino.closest === 'function' ? (vicino.closest('.form-row') || vicino) : null
@@ -36595,16 +36627,29 @@ async function uscitaSalvaEContinua() {
   u.salva = true
   Array.prototype.forEach.call(document.querySelectorAll('.avviso-uscita-scheda button'), function (b) { b.disabled = true })
   Array.prototype.forEach.call(document.querySelectorAll('.avviso-uscita-scheda .btn-primary'), function (b) { b.textContent = '⏳ Salvo…' })
-  for (var i = 0; i < u.rate.length; i++) await salvaRata(u.rate[i])
+  // settimo giro — (a) un salvataggio già partito (anche dal tasto della riga) si aspetta fino alla fine;
+  // (b) poi si salvano TUTTE le rate non salvate adesso, anche una cambiata dopo che il riquadro è comparso
+  var partiti = Object.keys(salvataggiRataInCorso).map(function (k) { return salvataggiRataInCorso[k] })
+  var errore = false, e
+  for (var i = 0; i < partiti.length; i++) { try { e = await partiti[i]; if (e && e.tipo === 'err') errore = true } catch (_) { errore = true } }
+  var adesso = rateNonSalvateScheda().map(function (r) { return r.id })
+  for (var j = 0; j < adesso.length; j++) { e = await salvaRata(adesso[j]); if (e && e.tipo === 'err') errore = true }
   togliAvvisoUscita(); uscitaInSospeso = null
-  // una rata non salvata (errore, valore che non va): si resta sulla scheda; sotto la rata c'è l'avviso che dice perché
-  if (rateNonSalvateScheda().length) return
+  // una rata ancora non salvata: si resta sulla scheda. Con un errore (salvataggio rifiutato, valore che non va) la frase vera è sotto la
+  // rata e in cima; senza errore (cambiata mentre si salvava) il riquadro torna e la nomina: mai fermi in silenzio
+  if (rateNonSalvateScheda().length) { if (!errore) fermaUscitaScheda(null, u.prosegui); return }
   continuaUscita(u.prosegui)
 }
 // Chiusura o ricarica della finestra con rate non salvate: l'avviso del browser.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('beforeunload', function (ev) {
     if (rateNonSalvateScheda().length) { ev.preventDefault(); ev.returnValue = ''; return '' }
+  })
+}
+// settimo giro — con il riquadro aperto, ogni cambio nei campi rifà il conto (rata cambiata dopo, o rimessa com'era)
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  ['input', 'change'].forEach(function (tipo) {
+    document.addEventListener(tipo, function () { if (uscitaInSospeso && !uscitaInSospeso.salva) aggiornaAvvisoUscita() })
   })
 }
 
@@ -36626,7 +36671,18 @@ function fermaSeRataNonSalvata(id, a, tasto) {
   avvisoVicinoRata(id, esito, true)   // sesto giro: con il tasto «💾 Salva rata» dentro, e la riga in vista
   return true
 }
-async function salvaRata(id) {
+// settimo giro — chi chiede di salvare una rata che si sta già salvando riceve QUEL salvataggio (e lo aspetta): un secondo clic non salva
+// due volte, e «💾 Salva e continua» prosegue solo quando il salvataggio è finito davvero.
+var salvataggiRataInCorso = {}
+function salvaRata(id) {
+  if (salvataggiRataInCorso[id]) return salvataggiRataInCorso[id]
+  var p = salvaRataUnaVolta(id)
+  salvataggiRataInCorso[id] = p
+  var via = function () { if (salvataggiRataInCorso[id] === p) delete salvataggiRataInCorso[id] }
+  p.then(via, via)
+  return p
+}
+async function salvaRataUnaVolta(id) {
   var chiaveTasto = 'salvarata-' + id
   if (!iniziaSalvataggio(chiaveTasto)) return   // un secondo clic mentre salva non fa niente
   var esito
@@ -36639,6 +36695,8 @@ async function salvaRata(id) {
   }
   showCantieriBanner(esito.tipo, esito.testo)
   avvisoVicinoRata(id, esito)
+  if (typeof aggiornaAvvisoUscita === 'function') aggiornaAvvisoUscita()   // settimo giro
+  return esito
 }
 async function salvaRataNelDatabase(id) {
   var t = trovaAcconto(id)
