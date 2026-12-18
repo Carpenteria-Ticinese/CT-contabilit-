@@ -10,11 +10,15 @@ const SUPABASE_KEY = 'sb_publishable_Ke7MTQGHPYVXvKInfOrUQQ_Ys6qKJvD'
 const STORAGE_BUCKET = 'conta-allegati'
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
+proteggiClientDallUscita(sb)   // 105.7 (controllo separato R6b) — vedi «LE LETTURE DI CHI È USCITO», sopra leggiTutto
 
 // ─── Stato globale ────────────────────────────────────────────────────────────
 let currentUser = null
 let currentAziendaId = null
 let currentPage = 'login'
+// 105.7 (controllo separato R6b) — cresce a ogni uscita («Esci», sessione chiusa, altro utente): una lettura partita
+// prima non scrive più niente, né in memoria né nella pagina. Vedi «LE LETTURE DI CHI È USCITO».
+var sessioneUscita = 0
 
 // Fase 3 — classificazione
 let daClassList   = []        // movimenti attualmente mostrati in «Da classificare»
@@ -243,6 +247,70 @@ function badge(cls, label) {
 // e l'altra due righe con la stessa data potrebbero scambiarsi di posto: per
 // questo chi la usa aggiunge sempre un ordine su una colonna unica (l'id).
 // Restituisce { data, error } come una lettura normale.
+// ══ 105.7 (controllo separato R6b) — LE LETTURE DI CHI È USCITO ══════════════
+// Una lettura parte, chi è dentro preme «🚪 Esci» (o la sessione si chiude, o entra un altro), la risposta arriva dopo:
+// prima rimetteva in memoria e nella pagina i dati di chi era uscito, e chi entrava dopo sullo stesso browser li poteva
+// leggere. Adesso ogni lettura si ricorda il numero di sessione (sessioneUscita) alla partenza e, se al ritorno è
+// cambiato, non consegna niente:
+//  - il client di Supabase è protetto qui sotto (proteggiClientDallUscita): OGNI risposta di sb.from(…), sb.rpc(…) e
+//    sb.storage arrivata dopo un'uscita resta ferma, e chi l'aspettava non va avanti (non scrive niente, da nessuna parte);
+//  - le letture lunghe (leggiTutto) e il Worker della lettura automatica hanno il loro controllo: inSessione(…) nelle
+//    funzioni che restituiscono dati, e «if (uscitoDopo(ses)) return» in quelle che disegnano una pagina (finiscono subito,
+//    senza scrivere, così il loro «finally» rimette a posto tasti e segni);
+//  - all'uscita svuotaDatiDelTitolare() rimette i tasti e i segni «in corso» come all'apertura: una lettura ferma non li
+//    lascia spenti.
+// Una risposta ferma non è un errore: niente messaggi, niente console. Le scritture partite prima dell'uscita il database
+// le fa comunque (la richiesta è già partita); resta ferma solo la risposta.
+function promessaFerma() { return new Promise(function () {}) }
+function uscitoDopo(ses) { return typeof sessioneUscita === 'number' && ses !== sessioneUscita }
+// La promessa di una lettura partita adesso: il suo risultato arriva solo se nel frattempo nessuno è uscito.
+function inSessione(promessa) {
+  var ses = typeof sessioneUscita === 'number' ? sessioneUscita : 0
+  return Promise.resolve(promessa).then(function (r) { return uscitoDopo(ses) ? promessaFerma() : r },
+    function (e) { if (uscitoDopo(ses)) return promessaFerma(); throw e })
+}
+// Un oggetto della libreria (richiesta, promessa, archivio file) con le risposte custodite: il numero di sessione si
+// prende quando la richiesta parte davvero (then, cioè await), e si confronta quando la risposta arriva.
+function custoditoDallUscita(obj) {
+  if (!obj || (typeof obj !== 'object' && typeof obj !== 'function') || typeof Proxy !== 'function') return obj
+  return new Proxy(obj, {
+    get: function (t, k) {
+      var v = Reflect.get(t, k, t)
+      if (typeof v !== 'function' || k === 'constructor') return v
+      if (k === 'then') {
+        return function (ok, ko) {
+          var ses = sessioneUscita
+          return v.call(t, function (r) { if (uscitoDopo(ses)) return promessaFerma(); return typeof ok === 'function' ? ok(r) : r },
+            function (e) { if (uscitoDopo(ses)) return promessaFerma(); if (typeof ko === 'function') return ko(e); throw e })
+        }
+      }
+      return function () {
+        var r = v.apply(t, arguments)
+        return r && typeof r === 'object' && !Array.isArray(r) ? custoditoDallUscita(r) : r
+      }
+    }
+  })
+}
+function proteggiClientDallUscita(c) {
+  if (!c || typeof Proxy !== 'function') return
+  ;['from', 'rpc'].forEach(function (k) {
+    var f = c[k]
+    if (typeof f !== 'function') return
+    c[k] = function () { return custoditoDallUscita(f.apply(c, arguments)) }
+  })
+  // storage e functions: nella libreria vera sono «get» (un oggetto nuovo a ogni uso), nel finto delle prove valori
+  ;['storage', 'functions'].forEach(function (k) {
+    var o = c, d = null
+    while (o && !(d = Object.getOwnPropertyDescriptor(o, k))) o = Object.getPrototypeOf(o)
+    if (!d) return
+    if (typeof d.get === 'function') {
+      Object.defineProperty(c, k, { configurable: true, enumerable: !!d.enumerable, get: function () { return custoditoDallUscita(d.get.call(c)) } })
+    } else if (d.value && typeof d.value === 'object') {
+      Object.defineProperty(c, k, { configurable: true, enumerable: !!d.enumerable, writable: true, value: custoditoDallUscita(d.value) })
+    }
+  })
+}
+
 var PAGINA_LETTURA = 1000
 var PAGINE_MASSIME = 500        // 500'000 righe: oltre c'è un errore, non un archivio
 
@@ -640,6 +708,10 @@ async function doLogin() {
 
   if (errDiv) errDiv.style.display = 'none'
   if (btnEl)  { btnEl.disabled = true; btnEl.textContent = '⏳ Accesso…' }
+  // r3 (controllo separato R6b) — «Esci» mentre l'accesso legge: il login si ferma lì, senza scrivere né mostrare errori.
+  // typeof: le prove che estraggono doLogin da sola non hanno la variabile (vale come prima).
+  var sesLogin = typeof sessioneUscita === 'number' ? sessioneUscita : 0
+  function uscitoDalLogin() { return typeof sessioneUscita === 'number' && sessioneUscita !== sesLogin }
 
   try {
     const email    = emailEl ? emailEl.value.trim() : ''
@@ -655,18 +727,23 @@ async function doLogin() {
     contatoriLettiIl = typeof giornoDeiContatori === 'function' ? giornoDeiContatori() : null
     titolareCache = null   // 103 — chi entra adesso può essere un altro
     await loadAziendaId()
+    if (uscitoDalLogin()) return
     if (!currentAziendaId) contatoriLettiPer = null   // 105.7 — contatori non letti: il prossimo SIGNED_IN riprova
     updateSidebarAuth()
-    if (!(await controllaSoloTitolare())) { contatoriLettiPer = null; return }   // 103
+    var titolare = await controllaSoloTitolare()
+    if (uscitoDalLogin()) return
+    if (!titolare) { contatoriLettiPer = null; return }   // 103
     loadIbanRubrica(true).catch(function () { /* lo dice la Rubrica, quando si apre */ })   // 104
     controllaLettureNuove()   // 104
     apriPaginaIniziale()      // 104.4 — «Situazione», non più «Controllo collegamento»
     await refreshDaClassificareCount()
+    if (uscitoDalLogin()) return
     refreshDaConfermareCount()   // 105.7 — prima lo faceva solo il SIGNED_IN, che durante il login adesso non rilegge
     // FASE 4 — badge delle scadenze e, se serve, la finestrella di riepilogo
     // 104.7 — un calcolo solo (letto da capo): numero rosso e finestrella dicono la stessa cosa della pagina.
     await forseMostraFinestraScadenze()
   } catch (e) {
+    if (uscitoDalLogin()) return
     if (errDiv) { errDiv.style.display = 'flex' }
     if (errMsg) { errMsg.textContent = e.message || 'Errore di accesso.' }
   } finally {
@@ -683,6 +760,8 @@ async function doLogout() {
   if (tastoEsci && typeof tastoEsci.closest === 'function' && tastoEsci.closest('.logout-btn') &&
       typeof fermaUscitaScheda === 'function' && fermaUscitaScheda(tastoEsci, function () { doLogout() })) return
   if (typeof togliAvvisoUscita === 'function') { togliAvvisoUscita(); uscitaInSospeso = null }
+  // 105.7 (controllo separato R6b) — da qui le letture partite prima non consegnano più niente (vedi sessioneUscita)
+  if (typeof sessioneUscita === 'number') sessioneUscita++
   try {
     await sb.auth.signOut()
   } catch (_) { /* ignora errori di logout */ }
@@ -698,6 +777,9 @@ async function doLogout() {
   // l'intestazione della ditta precedente su un documento nuovo.
   aziendaInfo = null
   if (typeof svuotaDatiDelTitolare === 'function') svuotaDatiDelTitolare()   // 105.7 (controllo separato R6)
+  // r3 (R6b) — un accesso fermato dall'uscita non arriva al suo «finally»: il tasto «Accedi» torna pronto qui
+  var tastoAccedi = el('login-btn')
+  if (tastoAccedi) { tastoAccedi.disabled = false; tastoAccedi.textContent = 'Accedi' }
   updateSidebarAuth()
   html('nav-badge-movimenti', '0')
   showPage('login')
@@ -718,7 +800,13 @@ function raccogliSegnapostoUscita() {
   segnapostoUscita = Array.prototype.filter.call(document.querySelectorAll('.page:not(#page-login) [id], .modal-overlay [id]'), function (e) {
     return !/^(INPUT|SELECT|TEXTAREA|OPTION|DATALIST|BUTTON|CANVAS|IMG|IFRAME)$/.test(e.tagName) && !e.querySelector('[id]')
   }).map(function (e) { return { id: e.id, html: e.innerHTML } })
+  // 105.7 (R6b) — le finestre (aperta o chiusa all'apertura) e i tasti: una lettura ferma dall'uscita (vedi sessioneUscita)
+  // non arriva più al suo «finally», e un tasto spento con «⏳» resterebbe spento anche dopo il nuovo accesso
+  finestreUscita = Array.prototype.map.call(document.querySelectorAll('.modal-overlay[id]'), function (e) { return { id: e.id, display: e.style.display } })
+  tastiUscita = Array.prototype.filter.call(document.querySelectorAll('.page:not(#page-login) button[id], .modal-overlay button[id]'), function (b) { return !b.disabled })
+    .map(function (b) { return { id: b.id, html: b.innerHTML } })
 }
+var finestreUscita = null, tastiUscita = null
 function svuotaDatiDelTitolare() {
   // la memoria: elenchi e cache con il valore della dichiarazione (lo stato dell'apertura)
   daClassList = []; cantieriCache = null; classifyTargets = []; classificatiList = []; utentiEmailCache = {}
@@ -736,9 +824,41 @@ function svuotaDatiDelTitolare() {
   perContoDataset = null; qrRiletturaCache = {}; chiaviDoppioni = {}; chiaviDoppioniImporto = {}; propostaLettura = null
   fileLettoAI = null; contrattiCache = null; fattureCollegabili = null; valuteScadenze = null; impostazioniConta = null
   cacheRiuscite = {}
+  // r3 (controllo separato R6c) — piano dei conti e codici IVA, e le altre variabili di primo livello con dati della ditta o
+  // del lavoro aperto (elenco rifatto su tutte le dichiarazioni di app.js: restano solo costanti, preferenze di vista e
+  // segni di struttura del database, che non sono dati)
+  contiCache = null; ivaCache = null
+  classificatiTutti = []; erroriDaClass = []; orfaneVerificate = true; chiaviCaricate = false; canalAErrori = []
+  contiAssegnazioni = []; scontiCampoCache = {}; scontiProntaCache = {}; scontiTestoCache = {}; scontiTrovatoCache = {}
+  polizzaFatturaCorrente = null; docAllegatoCorrente = null; docPagamentoCorrente = null; docRateCorrente = null
+  rateEditor = []; rateEditorSalvate = 0; rateEditorNonLette = ''; editorSaldo = null; codeFile = {}; nomiVersioni = {}
+  conteggioElenco = {}; valoriDaRimettere = null; cantiereMagazzinoScelto = {}; accontoDaCollegare = null
+  _avvisoAccontoBozza = null; _avvisoCambioBozza = ''; _avvisoRateBozza = ''; _scadenzaBozzaAperta = null
+  _scontoBozza = null; _scontoPrimaEditor = null; riusoCorrente = null; modoArrotondaDoc = null; pagamentoInModifica = null
+  cambioTotaleFattura = null; campiAppenaSalvati = null; schedaDisegnataPer = null; contattoLetturaId = null
+  cantiereApertoId = null; gruppoInModifica = null; contoInAssegnazione = null; editingAcquistoId = null; editingIbanId = null
+  editingMovimentoId = null; editingOffertaId = null; editingDocPath = null; acquistoDocPath = null; editorFatturaId = null
+  editorRifId = null; editorRifTotale = null; editorRifInfo = null; editorCorrezione = null; editorAccontoId = null
+  acquistoInVistaId = null; acquistoStatoGiust = null; fileNonAttaccatoId = null; contrattiErrore = null
+  ibanRubricaErrore = null; ivaPeriodiErrore = null; perContoErrore = null; stralciErroreDetail = null
+  erroreValuteCantieri = null; erroreValuteCruscotto = null; erroriLettura = {}; lettaDaAI = false
+  doppioneAccettato = false; doppioneAccettatoFirma = null; moduliIntatti = {}; rifaiDateAltre = {}; ultimeDateAltre = {}
+  rubricaSuggest = { prefix: null, list: [], hi: -1 }; cantiereSuggest = { pfx: null, list: [], hi: -1, conChiusi: false }
+  cambioCaricato = { m: null, v: null, a: null }; cambioTolto = { m: '', v: '', a: '' }; valutaVistaCambio = { m: null, v: null, a: null }
+  ultimoClic = { el: null, t: 0 }; tastoAnnulloPremuto = null; ultimoEsitoAnnulloOk = ''; pendingEmitFn = null
+  // r3 (R6b) — i segni «in corso» di una lettura o di un salvataggio fermati dall'uscita: tornano come all'apertura
+  letturaScontrinoInCorso = false; letturaConfermaInCorso = false; letturaInCorso = false; confrontoInCorso = false
+  pacchettoInCorso = false; pacchettoAnnullato = false; salvataggioAcquistoInCorso = false; caricamentiInCorso = 0
+  attesaDbDal = null; salvataggiInCorso = {}; valoriInAttesa = {}; salvataggiRataInCorso = {}; aggiornoCantieri = false
+  if (typeof fermaOrologioSalvataggio === 'function') fermaOrologioSalvataggio()
+  // le finestre: la password chiesta si chiude con «no», le altre tornano come all'apertura
+  if (pwAttesa && typeof chiudiPasswordLogin === 'function') { try { chiudiPasswordLogin(false) } catch (_) {} }
+  improntaFinestre = {}; ordineApertura = []
   // la pagina
   if (typeof document === 'undefined' || !document.querySelectorAll) return
   ;(segnapostoUscita || []).forEach(function (x) { var e = el(x.id); if (e && e.innerHTML !== x.html) e.innerHTML = x.html })
+  ;(finestreUscita || []).forEach(function (x) { var e = el(x.id); if (e && e.style.display !== x.display) e.style.display = x.display })
+  ;(tastiUscita || []).forEach(function (x) { var b = el(x.id); if (b && b.disabled) { b.disabled = false; b.innerHTML = x.html } })
   Array.prototype.forEach.call(document.querySelectorAll('.page:not(#page-login) textarea, .page:not(#page-login) input, .modal-overlay textarea, .modal-overlay input'), function (c) {
     if (c.tagName === 'INPUT' && !/^(text|search|number|email|tel|url)$/.test(String(c.type || 'text').toLowerCase())) return
     if (c.value !== c.defaultValue) c.value = c.defaultValue
@@ -907,10 +1027,10 @@ async function loadCanalA() {
       'id, data, descrizione, importo, valuta, cantiere_id, note']
     var datiSpese = null, erroreSpese = null
     for (var cs = 0; cs < COLONNE_SPESE.length; cs++) {
-      var rSp = await leggiTutto(function () { return sb
+      var rSp = await inSessione(leggiTutto(function () { return sb
         .from('spese')
         .select(COLONNE_SPESE[cs])
-        .order('data', { ascending: false }).order('id') })
+        .order('data', { ascending: false }).order('id') }))
       datiSpese = rSp.data; erroreSpese = rSp.error
       if (!erroreSpese) break
     }
@@ -951,10 +1071,10 @@ async function loadCanalA() {
   //   fatturato=false → informativa "da fatturare", importo null, NESSUN conto assegnato
   //   costo_unitario NON usato: evita doppio conteggio con il payroll
   try {
-    const { data, error } = await leggiTutto(function () { return sb
+    const { data, error } = await inSessione(leggiTutto(function () { return sb
       .from('regia')
       .select('id, data, descrizione, cantiere_id, operaio_id, tipo, quantita, prezzo_unitario, um, fatturato, note')
-      .order('data', { ascending: false }).order('id') })
+      .order('data', { ascending: false }).order('id') }))
     if (error) throw error
     for (var j = 0; j < (data || []).length; j++) {
       var r = data[j]
@@ -1001,12 +1121,12 @@ async function loadCanalA() {
   // La fattura resta la sua casa: qui si LEGGE soltanto, la classificazione la arricchisce.
   if (currentAziendaId) {
     try {
-      const { data, error } = await leggiTutto(function () { return sb
+      const { data, error } = await inSessione(leggiTutto(function () { return sb
         .from('tm_conta_fatture')
         .select('id, numero, data_emissione, cliente_nome, totale, valuta, tipo, stato, cantiere_id')
         .eq('azienda_id', currentAziendaId)
         .eq('stato', 'emessa')
-        .order('data_emissione', { ascending: false }).order('id') })
+        .order('data_emissione', { ascending: false }).order('id') }))
       if (error) throw error
       for (var f = 0; f < (data || []).length; f++) {
         var ft = data[f]
@@ -1046,12 +1166,12 @@ async function loadCanalA() {
       // 89 — e il conto proposto dalla lettura e lo stato (la bozza). Senza
       // l'SQL della 89 si rilegge senza.
       var COLONNE_ACQ_A = 'id, fornitore, numero_fornitore, data, importo, valuta, codice_iva_id, cantiere_id, origine, stato_pagamento'   // 86: origine; 105.1: stato_pagamento (pagata ≠ bozza)
-      var leggiAcqA = function (colonne) { return leggiTutto(function () { return sb
+      var leggiAcqA = function (colonne) { return inSessione(leggiTutto(function () { return sb
         .from('tm_conta_fatture_acquisto')
         .select(colonne)
         .eq('azienda_id', currentAziendaId)
         .is('annullato_il', null)   // 105 — le annullate non si classificano più
-        .order('data', { ascending: false }).order('id') }) }
+        .order('data', { ascending: false }).order('id') })) }
       var rAcqA = await leggiAcqA(COLONNE_ACQ_A + ', conto_proposto_id, stato_conferma')
       if (rAcqA.error) rAcqA = await leggiAcqA(COLONNE_ACQ_A)
       const { data, error } = rAcqA
@@ -1097,12 +1217,12 @@ async function loadCanalA() {
 async function loadCanalB(opz) {   // opz.ferma (file per il fiduciario): un errore ferma, non dà []
   await richiediAccesso('loadCanalB')   // 52·B1: mai un elenco vuoto per silenzio
   try {
-    const { data, error } = await leggiTutto(function () { return sb
+    const { data, error } = await inSessione(leggiTutto(function () { return sb
       .from('tm_conta_movimenti_propri')
       .select('id, data, descrizione, ente_fornitore, importo, valuta, ricorrente, periodicita, created_at, stato_conferma, cantiere_id')
       .eq('azienda_id', currentAziendaId)
       .is('annullato_il', null)   // 105 — gli annullati non contano e non si classificano
-      .order('data', { ascending: false }).order('id') })
+      .order('data', { ascending: false }).order('id') }))
     if (error) throw error
     return (data || []).map(function (m) {
       return {
@@ -1505,9 +1625,9 @@ var orfaneDaClass = [], orfaneVerificate = true
 async function loadScarti(force) {
   if (cacheOk('scarti') && !force) return scartiCache || []
   await richiediAccesso('loadScarti')
-  const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_scarti')
+  const { data, error } = await inSessione(leggiTutto(function () { return sb.from('tm_conta_scarti')
     .select('id, tipo, origine_tipo, origine_id, classificazione_id, descrizione, importo, data_origine, motivo, creato_il, ripristinato_il, ripristinato_motivo')
-    .eq('azienda_id', currentAziendaId).order('creato_il').order('id') })
+    .eq('azienda_id', currentAziendaId).order('creato_il').order('id') }))
   if (error) {
     if (tabellaScartiMancante(error)) {
       console.warn('tm_conta_scarti non c\'è ancora: SQL_FASE86_scarti.sql da lanciare.')
@@ -1549,8 +1669,8 @@ function classificazioniOrfane(classMap, righe) {
 // Le giornate dell'App Cantieri, come «cantiere|operaio|giorno». null = non lette.
 async function chiaviGiornateRegia() {
   try {
-    const { data, error } = await leggiTutto(function () { return sb.from('giornate')
-      .select('id, cantiere_id, operaio_id, data').order('id') })
+    const { data, error } = await inSessione(leggiTutto(function () { return sb.from('giornate')
+      .select('id, cantiere_id, operaio_id, data').order('id') }))
     if (error) throw error
     var chiavi = {}
     ;(data || []).forEach(function (g) { chiavi[g.cantiere_id + '|' + g.operaio_id + '|' + g.data] = true })
@@ -1920,8 +2040,8 @@ function statoGiustificativo(m) {
 var cartaceiSpeseCache = [], cartaceiSenzaTabella = false
 async function loadCartaceiSpese() {
   if (!currentAziendaId) return []
-  const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_cartacei_spese')
-    .select('id, origine_id, posizione, creato_il, tolta_il').eq('azienda_id', currentAziendaId).order('id') })
+  const { data, error } = await inSessione(leggiTutto(function () { return sb.from('tm_conta_cartacei_spese')
+    .select('id, origine_id, posizione, creato_il, tolta_il').eq('azienda_id', currentAziendaId).order('id') }))
   if (error) {
     var msg = String(error.message || error)
     if (/tm_conta_cartacei_spese/.test(msg) && /(does not exist|Could not find|schema cache)/i.test(msg)) {
@@ -2174,7 +2294,7 @@ function erroreColonnaImportoOrigine(e) {
 // Legge le classificazioni con importo_origine; se la colonna non c'è, senza.
 async function leggiClassificazioniConOrigine(campi) {
   var leggi = function (c) {
-    return leggiTutto(function () { return sb.from('tm_conta_classificazioni').select(c).eq('azienda_id', currentAziendaId).order('id') })
+    return inSessione(leggiTutto(function () { return sb.from('tm_conta_classificazioni').select(c).eq('azienda_id', currentAziendaId).order('id') }))
   }
   var res = await leggi(campi + ', importo_origine')
   if (res.error && erroreColonnaImportoOrigine(res.error)) {
@@ -2709,9 +2829,11 @@ function storicoTolteHtml() {
 // Aggiorna solo il badge nel nav (chiamato dopo insert Canale B)
 async function refreshDaClassificareCount() {
   if (!currentUser || !currentAziendaId) return
+  var ses = sessioneUscita   // r3 (R6b)
   try {
     var canalA = await loadCanalA()
     var canalB = await loadCanalB()
+    if (uscitoDopo(ses)) return
     var tutti = canalA.concat(canalB)
 
     var classified = new Set()
@@ -2719,6 +2841,7 @@ async function refreshDaClassificareCount() {
       .from('tm_conta_classificazioni')
       .select('origine_tipo, origine_id')
       .eq('azienda_id', currentAziendaId).order('id') })
+    if (uscitoDopo(ses)) return   // r3 (R6b) — uscito mentre leggeva: niente in memoria né nella pagina
     if (!error) {
       for (var k = 0; k < (data || []).length; k++) {
         classified.add(data[k].origine_tipo + ':' + data[k].origine_id)
@@ -2726,6 +2849,7 @@ async function refreshDaClassificareCount() {
     }
 
     try { await loadScarti() } catch (_) { /* senza, contano anche gli scartati */ }   // 86
+    if (uscitoDopo(ses)) return
     var count = tutti.filter(function (m) {
       return !classified.has(m.origine_tipo + ':' + m.origine_id) &&
              !scartoAttivo('scarto', m.origine_tipo, m.origine_id)
@@ -4476,10 +4600,10 @@ async function getClassificatiNelPeriodo(da, a) {
 
   var classMap = {}
   try {
-    const { data, error } = await leggiTutto(function () { return sb
+    const { data, error } = await inSessione(leggiTutto(function () { return sb
       .from('tm_conta_classificazioni')
       .select('id, origine_tipo, origine_id, conto_id, codice_iva_id, imponibile, iva_importo, iva_inclusa, cantiere_id, note, stato, created_at')
-      .eq('azienda_id', currentAziendaId).order('id') })
+      .eq('azienda_id', currentAziendaId).order('id') }))
     if (error) throw error
     // FASE 25 — un documento puo' avere piu' righe: si indicizza con il motore
     // unico, che somma imponibile e IVA invece di lasciare vincere l'ultima
@@ -4593,11 +4717,11 @@ async function loadExportDataset(force) {
   var fatture = [], acquisti = [], movimentiAll = [], classMap = {}, numeroById = {}
 
   try {
-    const { data, error } = await leggiTutto(function () { return sb
+    const { data, error } = await inSessione(leggiTutto(function () { return sb
       .from('tm_conta_fatture')
       .select('id, numero, data_emissione, cliente_nome, totale_imponibile, totale_iva, totale, valuta, stato, stato_pagamento, data_scadenza, data_pagamento, gruppo_codice, contatto_id, tipo, iban, rif_fattura_id, arrotondamento')
       .eq('azienda_id', currentAziendaId)
-      .eq('stato', 'emessa').order('id') })
+      .eq('stato', 'emessa').order('id') }))
     if (error) throw error
     fatture = data || []
     for (var i = 0; i < fatture.length; i++) numeroById[fatture[i].id] = fatture[i].numero
@@ -4608,11 +4732,11 @@ async function loadExportDataset(force) {
   // faceva entrare anche le bozze, e se falliva anche lei gli acquisti erano 0.
   // Le annullate (CONT_105) non vanno al fiduciario: restano nella storia.
   try {
-    const { data, error } = await leggiTutto(function () { return sb
+    const { data, error } = await inSessione(leggiTutto(function () { return sb
       .from('tm_conta_fatture_acquisto')
       .select(CAMPI_ACQ + ', stato_conferma, annullato_il')
       .eq('azienda_id', currentAziendaId)
-      .is('annullato_il', null).order('id') })
+      .is('annullato_il', null).order('id') }))
     if (error) throw error
     acquisti = data || []
   } catch (e) { throw erroreLetturaExport('fatture d\'acquisto', e) }
@@ -4636,10 +4760,10 @@ async function loadExportDataset(force) {
   }
 
   try {
-    const { data, error } = await leggiTutto(function () { return sb
+    const { data, error } = await inSessione(leggiTutto(function () { return sb
       .from('tm_conta_classificazioni')
       .select('id, origine_tipo, origine_id, conto_id, codice_iva_id, imponibile, iva_importo, iva_inclusa, cantiere_id, note, stato, created_at')
-      .eq('azienda_id', currentAziendaId).order('id') })
+      .eq('azienda_id', currentAziendaId).order('id') }))
     if (error) throw error
     // FASE 25 — un documento puo' avere piu' righe: si indicizza con il motore
     // unico, che somma imponibile e IVA invece di lasciare vincere l'ultima
@@ -5979,6 +6103,7 @@ async function initFatturePage() {
 }
 
 async function loadFattureList() {
+  var ses = sessioneUscita   // r3 (R6b)
   html('fatture-table', loadingRow('Caricamento fatture…'))
   try {
     // 52·B — senza sessione la RLS darebbe zero righe e un elenco vuoto che
@@ -5995,6 +6120,7 @@ async function loadFattureList() {
       .eq('azienda_id', currentAziendaId)
       .eq('archivio_nascosto', false)   // 103
       .order('created_at', { ascending: false }).order('id') })
+    if (uscitoDopo(ses)) return   // r3 (R6b) — uscito mentre leggeva: niente in memoria né nella pagina
     if (error) throw error
     fattureList = data || []
     // I dati di contorno — pagamenti (per il residuo in cifra) e allegati — non
@@ -6016,10 +6142,12 @@ async function loadFattureList() {
     try { await loadScontiTesto(true) } catch (eT) { contorno.push('sconti scritti nelle fatture non letti: le pagate con sconto risultano «in parte» (' + (eT.message || eT) + ')') }   // 104.4
     try { await loadImpostazioniConta() } catch (_) { /* i testi hanno un ripiego */ }
     try { await loadAllegati() } catch (eA) { contorno.push('allegati: ' + (eA.message || eA)) }
+    if (uscitoDopo(ses)) return
     renderFattureTable()
     if (contorno.length) showFattureBanner('fatture-list-banner', 'warn',
       'Elenco caricato, ma non tutto: ' + contorno.join(' · '))
   } catch (e) {
+    if (uscitoDopo(ses)) return
     html('fatture-table', '<p style="color:var(--err)">❌ Elenco non caricato: ' + esc(e.message || e) + '</p>')
   }
 }
@@ -6296,6 +6424,7 @@ function badgeAnnullato(r) {
 }
 
 async function initArchivioPage() {
+  var ses = sessioneUscita   // r3 (R6b)
   html('archivio-banner', '')
   html('arch-risultati', loadingRow('Caricamento dell\'archivio…'))
   archivioMostrati = ARCHIVIO_PASSO
@@ -6306,18 +6435,21 @@ async function initArchivioPage() {
         .select('id, numero, data_emissione, cliente_nome, totale, valuta, stato, stato_pagamento, tipo, rif_fattura_id, annullata_motivo, archivio_nascosto')
         .eq('azienda_id', currentAziendaId).order('id')
     })
+    if (uscitoDopo(ses)) return   // r3 (R6b) — uscito mentre leggeva: niente in memoria né nella pagina
     if (rV.error) throw rV.error
     const rA = await leggiTutto(function () {
       return sb.from('tm_conta_fatture_acquisto')
         .select('id, fornitore, numero_fornitore, data, scadenza, importo, valuta, stato_pagamento, imponibile, codice_iva_id, offerta_id, annullato_il, annullato_motivo')   // 105
         .eq('azienda_id', currentAziendaId).order('id')
     })
+    if (uscitoDopo(ses)) return
     if (rA.error) throw rA.error
     const rM = await leggiTutto(function () {
       return sb.from('tm_conta_movimenti_propri')
         .select('id, data, data_documento, descrizione, ente_fornitore, importo, importo_totale, valuta, stato_pagamento, annullato_il, annullato_motivo')   // 105
         .eq('azienda_id', currentAziendaId).order('id')
     })
+    if (uscitoDopo(ses)) return
     if (rM.error) throw rM.error
     await loadOfferte(true)
     // Il contorno: senza pagamenti e note di credito «chiuso» non si può dire.
@@ -6333,9 +6465,11 @@ async function initArchivioPage() {
     try {
       try { await loadScarti(true) } catch (_) { /* senza, una scartata sembra da classificare */ }
       const rS = await leggiTutto(function () { return sb.from('spese').select('id, data, descrizione, importo, valuta, cantiere_id').order('id') })
+      if (uscitoDopo(ses)) return
       if (rS.error) throw rS.error
       speseArch = rS.data || []
     } catch (eS) { erroreSpeseArch = eS.message || String(eS) }
+    if (uscitoDopo(ses)) return
 
     archivioVendite = rV.data || []
     var docs = []
@@ -6401,6 +6535,7 @@ async function initArchivioPage() {
         'Il resto dell\'archivio è completo.</div></div>')
     }
   } catch (e) {
+    if (uscitoDopo(ses)) return
     archivioDocs = null
     html('arch-risultati', '')
     html('archivio-banner', '<div class="fase-banner err" role="alert"><span class="icon" aria-hidden="true">❌</span>' +
@@ -12759,6 +12894,7 @@ async function initAcquistiPage() {
 }
 
 async function loadAcquistiList() {
+  var ses = sessioneUscita   // r3 (R6b) — il numero di sessione alla partenza della lettura
   html('acquisti-table', loadingRow('Caricamento…'))
   try {
     // 52·B / B1 — vedi loadFattureList: sessione e azienda prima, elenco dopo.
@@ -12773,12 +12909,15 @@ async function loadAcquistiList() {
       .is('annullato_il', null)   // 105 — le annullate restano nella storia (tm_conta_annullamenti)
       .order('data', { ascending: false }).order('id') }) }
     var rAcq = await leggiAcq(COLONNE_ACQ + ', giustificativo_cartaceo, giustificativo_posizione, ordine_pagamento_data, ordine_pagamento_creato_il, tasse_legali')   // 102: tasse_legali
+    if (uscitoDopo(ses)) return   // r3 (R6b) — uscito mentre leggeva: niente in memoria né nella pagina
     sqlFase89Mancante = !!rAcq.error
     if (rAcq.error) rAcq = await leggiAcq(COLONNE_ACQ)
+    if (uscitoDopo(ses)) return
     const { data, error } = rAcq
     if (error) throw error
     acquistiList = data || []
     await preparaDaFareAcquisti(acquistiList)   // 89 — le vecchie senza giustificativo
+    if (uscitoDopo(ses)) return
     html('acquisti-da-fare', daFareAcquistiHtml(acquistiList) + (sqlFase89Mancante
       ? '<div class="fase-banner warn" role="status"><span class="icon" aria-hidden="true">⚠️</span><div class="msg">' +
         'Bozze, ricevuta cartacea e ordini di pagamento non sono attivi: ' + esc(MSG_SQL89) + '.</div></div>' : ''))
@@ -12796,11 +12935,13 @@ async function loadAcquistiList() {
     try { await caricaSpeseElenco() } catch (eS) { speseElenco = []; contorno.push('spese dell\'App Cantieri non lette: ' + (eS.message || eS)) }
     // 79·1 — le conferme servono all'avviso «più alta della conferma».
     try { await loadOfferte() } catch (eO) { contorno.push('conferme d\'ordine: ' + (eO.message || eO)) }
+    if (uscitoDopo(ses)) return
     riempiFiltroCantieriAcquisti()
     renderAcquistiTable()
     if (contorno.length) showFattureBanner('acquisti-list-banner', 'warn',
       'Elenco caricato, ma non tutto: ' + contorno.join(' · '))
   } catch (e) {
+    if (uscitoDopo(ses)) return
     html('acquisti-table', '<p style="color:var(--err)">❌ Elenco non caricato: ' + esc(testoErroreSql105(e)) + '</p>')
   }
 }
@@ -15379,7 +15520,9 @@ var statoPropriById = {}    // id -> stato della classificazione (per «consegna
 var PROPRI_ULTIMI = 8, PROPRI_MASSIMO = 200
 
 async function loadRecentiInseriti() {
+  var ses = sessioneUscita   // r3 (R6b)
   try { await loadAllegati() } catch (_) {}
+  if (uscitoDopo(ses)) return
   if (!currentAziendaId) {
     html('inserimento-recenti', '<div class="dim" style="padding:8px 0">Accedi per vedere i movimenti.</div>')
     return
@@ -15392,6 +15535,7 @@ async function loadRecentiInseriti() {
       .eq('azienda_id', currentAziendaId)
       .is('annullato_il', null)   // 105
       .order('created_at', { ascending: false }).order('id') })
+    if (uscitoDopo(ses)) return   // r3 (R6b) — uscito mentre leggeva: niente in memoria né nella pagina
     if (error) throw error
     propriTutti = data || []
     try { await loadPagamenti() } catch (_) { /* la ricerca guarda solo l'importo */ }
@@ -15404,6 +15548,7 @@ async function loadRecentiInseriti() {
         .select('id, origine_tipo, origine_id, conto_id, codice_iva_id, imponibile, iva_importo, cantiere_id, note, stato, created_at')
         .eq('azienda_id', currentAziendaId)
         .eq('origine_tipo', 'proprio').order('id') })
+      if (uscitoDopo(ses)) return
       if (!clsErr && cls) {
         // FASE 25 — anche qui passa dal motore: con un movimento diviso in due
         // righe, l'assegnamento diretto avrebbe tenuto solo la seconda.
@@ -15417,8 +15562,10 @@ async function loadRecentiInseriti() {
       // I conti servono per scrivere il nome accanto al numero.
       await ensureContiIva()
     } catch (_) { /* non bloccante */ }
+    if (uscitoDopo(ses)) return
     renderMovimentiPropri()
   } catch (e) {
+    if (uscitoDopo(ses)) return
     html('inserimento-contatore', '')
     html('inserimento-recenti', '<p style="color:var(--err);font-size:13px">Errore: ' + esc(testoErroreSql105(e)) + '</p>')
   }
@@ -15895,11 +16042,11 @@ async function loadContatti(force) {
                   ' telefono, email, sito_web, uid_partita_iva, iban, gruppo_default,' +
                   ' giorni_pagamento, note, attivo'
   async function leggi(campi) {
-    return await leggiTutto(function () { return sb
+    return await inSessione(leggiTutto(function () { return sb
       .from('tm_contatti')
       .select(campi)
       .eq('azienda_id', currentAziendaId)
-      .order('ragione_sociale', { nullsFirst: false }).order('id') })
+      .order('ragione_sociale', { nullsFirst: false }).order('id') }))
   }
   var res = await leggi(campiBase + ', e_cliente, e_fornitore, cellulare')
   // FASE 29 — SQL_FASE29 non ancora lanciato: si rilegge senza `cellulare`,
@@ -17193,11 +17340,11 @@ function nomeDocOff(o, maiuscolo) {
 async function loadOfferte(force) {
   if (offerteCache && !force) return offerteCache
   await richiediAccesso('loadOfferte')   // 52·B1: mai un elenco vuoto per silenzio
-  const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_offerte')
+  const { data, error } = await inSessione(leggiTutto(function () { return sb.from('tm_conta_offerte')
     .select('id, contatto_id, fornitore, data, riferimento, cantiere_id, stato, valuta, totale, note, created_at,' +
             ' tipo_documento, totale_stampato, totale_stampato_iva_inclusa, totale_stampato_aliquota')   // 57
     .eq('azienda_id', currentAziendaId)
-    .order('data', { ascending: false }).order('id') })   // 77·1 — ordine stabile fra le pagine
+    .order('data', { ascending: false }).order('id') }))   // 77·1 — ordine stabile fra le pagine
   if (error) throw error
   offerteCache = data || []
   return offerteCache
@@ -19351,6 +19498,7 @@ async function apriFatturaDaRubrica(id) {
 }
 
 async function renderFattureDelContatto(contattoId) {
+  var ses = sessioneUscita   // r3 (R6b)
   var box = 'contatto-lettura-fatture'
   if (!currentAziendaId) { html(box, ''); return }
   try {
@@ -19361,6 +19509,7 @@ async function renderFattureDelContatto(contattoId) {
       .eq('archivio_nascosto', false)   // 103
       .eq('contatto_id', contattoId)
       .order('data_emissione', { ascending: false, nullsFirst: false }).order('id') })
+    if (uscitoDopo(ses)) return   // r3 (R6b) — uscito mentre leggeva: niente in memoria né nella pagina
     if (error) throw error
 
     // 84 — il residuo è la cifra unica (residuoRigaFlusso): pagamenti, note
@@ -19382,10 +19531,10 @@ async function renderFattureDelContatto(contattoId) {
     } catch (e) { residuo = null }   // il totale è un di più: l'elenco si vede lo stesso
 
     // La scheda puo' essere gia' cambiata mentre la lettura era in corso.
-    if (contattoLetturaId !== contattoId) return
+    if (uscitoDopo(ses) || contattoLetturaId !== contattoId) return
     html(box, fattureContattoHtml(data || [], residuo))
   } catch (e) {
-    if (contattoLetturaId !== contattoId) return
+    if (uscitoDopo(ses) || contattoLetturaId !== contattoId) return
     html(box,
       '<div class="card-sub">' +
         '<div class="card-title">🧾 Fatture di vendita</div>' +
@@ -20065,10 +20214,10 @@ async function loadFlussi(force) {
   function leggiFlussi(campi) {
     // 77·1 — a pagine, come le tabelle. La vista non ha un «id»: l'ordine
     // stabile lo danno tabella e documento d'origine.
-    return leggiTutto(function () {
+    return inSessione(leggiTutto(function () {
       return sb.from('v_conta_flussi').select(campi).eq('azienda_id', currentAziendaId)
         .order('tabella_origine').order('id_origine')
-    })
+    }))
   }
   // 70·R — `tipo_documento` serve a riconoscere i rimborsi. La vista lo ha
   // dalla FASE 4b; se mancasse, si rilegge senza e tutto funziona come prima.
@@ -21631,7 +21780,7 @@ async function loadValuteScadenze(force) {
   for (var i = 0; i < tabelle.length; i++) {
     var tab = tabelle[i]
     var conCambio = !colonnaCambioAssente[tab]
-    var leggi = function (campi) { return leggiTutto(function () { return sb.from(tab).select(campi).eq('azienda_id', currentAziendaId).order('id') }) }
+    var leggi = function (campi) { return inSessione(leggiTutto(function () { return sb.from(tab).select(campi).eq('azienda_id', currentAziendaId).order('id') })) }
     var res = await leggi(conCambio ? 'id, valuta, cambio_chf' : 'id, valuta')
     if (res.error && conCambio && erroreColonnaCambio(res.error)) {
       colonnaCambioAssente[tab] = true
@@ -22790,11 +22939,11 @@ async function loadSpeseCantiere(force) {
   try {
     // 88 — anche foto_path: senza, il pacchetto per il commercialista non
     // trovava mai la foto delle spese («foto mai scattata» anche quando c'era).
-    var rSc = await leggiTutto(function () { return sb.from('spese')
-      .select('id, cantiere_id, data, descrizione, importo, valuta, note, foto_path').order('id') })
+    var rSc = await inSessione(leggiTutto(function () { return sb.from('spese')
+      .select('id, cantiere_id, data, descrizione, importo, valuta, note, foto_path').order('id') }))
     if (rSc.error) {
-      rSc = await leggiTutto(function () { return sb.from('spese')
-        .select('id, cantiere_id, data, descrizione, importo, valuta, note').order('id') })
+      rSc = await inSessione(leggiTutto(function () { return sb.from('spese')
+        .select('id, cantiere_id, data, descrizione, importo, valuta, note').order('id') }))
     }
     if (rSc.error) throw rSc.error
     speseCantiereCache = rSc.data || []
@@ -22815,8 +22964,8 @@ async function loadRegiaCantiere(force) {
   await richiediAccesso('loadRegiaCantiere')   // 52·B1: mai un elenco vuoto per silenzio
   togliErroreLettura('regiaCantiere')   // 105.6
   try {
-    const { data, error } = await leggiTutto(function () { return sb.from('regia')
-      .select('id, cantiere_id, data, descrizione, quantita, um, prezzo_unitario, fatturato').order('id') })
+    const { data, error } = await inSessione(leggiTutto(function () { return sb.from('regia')
+      .select('id, cantiere_id, data, descrizione, quantita, um, prezzo_unitario, fatturato').order('id') }))
     if (error) throw error
     regiaCantiereCache = data || []
     segnaCacheOk('regiaCantiere')
@@ -22836,8 +22985,8 @@ async function loadGiornate(force) {
   await richiediAccesso('loadGiornate')   // 52·B1: mai un elenco vuoto per silenzio
   togliErroreLettura('giornate')   // 105.6
   try {
-    const { data, error } = await leggiTutto(function () { return sb.from('giornate')
-      .select('id, cantiere_id, data, ore_totali, note').order('id') })
+    const { data, error } = await inSessione(leggiTutto(function () { return sb.from('giornate')
+      .select('id, cantiere_id, data, ore_totali, note').order('id') }))
     if (error) throw error
     giornateCache = data || []
     segnaCacheOk('giornate')
@@ -23168,10 +23317,10 @@ async function loadCantiereDocumenti(force) {
   ]
   for (var i = 0; i < fonti.length; i++) {
     try {
-      const { data, error } = await leggiTutto(function () { return sb.from(fonti[i].tabella)
+      const { data, error } = await inSessione(leggiTutto(function () { return sb.from(fonti[i].tabella)
         .select('id, cantiere_id')
         .eq('azienda_id', currentAziendaId)
-        .not('cantiere_id', 'is', null).order('id') })
+        .not('cantiere_id', 'is', null).order('id') }))
       if (error) throw error
       ;(data || []).forEach(function (r) {
         mappa[chiaveClassificazione(fonti[i].tipo, r.id)] = r.cantiere_id
@@ -24998,7 +25147,7 @@ function nomeUnico(usati, cartella, nome) {
 // Fallisce a voce alta: senza, il pacchetto potrebbe portare al commercialista
 // il PDF di una fattura com'era PRIMA della correzione.
 async function allegatiSuperati() {
-  const { data, error } = await leggiTutto(function () { return sb.rpc('tm_conta_allegati_superati').order('allegato_id') })
+  const { data, error } = await inSessione(leggiTutto(function () { return sb.rpc('tm_conta_allegati_superati').order('allegato_id') }))
   if (error) {
     throw new Error('Non riesco a sapere quali PDF sono di prima di una correzione (' + (error.message || error) +
       '): il pacchetto non lo preparo, potrebbe contenere il PDF di una fattura com\'era prima della correzione.')
@@ -25806,10 +25955,10 @@ async function loadPagamenti(force) {
   // chi ha chiesto i pagamenti, che lo mostra dove serve. La cache resta
   // com'era e NON viene segnata buona: zero righe con la sessione valida
   // sono un risultato vero, zero righe senza sessione no.
-  const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_pagamenti')
+  const { data, error } = await inSessione(leggiTutto(function () { return sb.from('tm_conta_pagamenti')
     .select('id, tabella_origine, id_origine, data, importo, metodo, riferimento, note, created_at, conto_id')   // 94 — created_at: l'ultimo metodo usato; 104 — il conto
     .eq('azienda_id', currentAziendaId)
-    .order('data').order('id') })
+    .order('data').order('id') }))
   if (error) throw error
   pagamentiCache = data || []
   segnaCacheOk('pagamenti')
@@ -25822,10 +25971,10 @@ async function loadRate(force) {
   // segnarla tale bloccherebbe ogni tentativo dopo il login.
   await richiediAccesso('loadRate')   // 52·B1: mai un elenco vuoto per silenzio
   try {
-    const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_rate')
+    const { data, error } = await inSessione(leggiTutto(function () { return sb.from('tm_conta_rate')
       .select('id, tabella_origine, id_origine, numero_rata, data_prevista, importo_previsto, pagamento_id, note, scadenza_testo')   // 104
       .eq('azienda_id', currentAziendaId)
-      .order('numero_rata').order('id') })
+      .order('numero_rata').order('id') }))
     if (error) throw error
     rateCache = data || []
     segnaCacheOk('rate')
@@ -25907,13 +26056,13 @@ var noteCreditoCache = null
 async function loadNoteCredito(force) {
   if (cacheOk('noteCredito') && !force) return noteCreditoCache || []
   await richiediAccesso('loadNoteCredito')   // 52·B1: mai un elenco vuoto per silenzio
-  const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_fatture')
+  const { data, error } = await inSessione(leggiTutto(function () { return sb.from('tm_conta_fatture')
     // 62h — `totale_imponibile` serve al contratto, che ragiona IVA esclusa.
     // `totale` resta quello che usa il residuo di una fattura, che il cliente
     // paga IVA inclusa: due colonne per due domande diverse.
     .select('id, numero, data_emissione, totale, totale_imponibile, stato, rif_fattura_id')
     .eq('azienda_id', currentAziendaId)
-    .eq('tipo', 'nota_credito').order('id') })
+    .eq('tipo', 'nota_credito').order('id') }))
   if (error) throw error
   noteCreditoCache = data || []
   segnaCacheOk('noteCredito')
@@ -26009,14 +26158,14 @@ async function loadStralci(force) {
   if (cacheOk('stralci') && !force) return stralciCache || []
   await richiediAccesso('loadStralci')   // mai un elenco vuoto per silenzio
   var colonneStralci = 'id, fattura_id, data, importo, motivo, conto_codice, created_at, tolto_il, tolto_motivo'
-  var { data, error } = await leggiTutto(function () { return sb.from('tm_conta_stralci')
+  var { data, error } = await inSessione(leggiTutto(function () { return sb.from('tm_conta_stralci')
     .select(colonneStralci + ', tipo, pagamento_id')   // 91 — perdita o sconto di cassa
-    .eq('azienda_id', currentAziendaId).order('data').order('id') })
+    .eq('azienda_id', currentAziendaId).order('data').order('id') }))
   // 91 — senza l'SQL della 91 le due colonne non ci sono: tutti gli stralci
   // sono perdite, ed è vero. Si rilegge senza.
   if (error && eErroreSql91(error) && !tabellaStralciMancante(error)) {
-    ;({ data, error } = await leggiTutto(function () { return sb.from('tm_conta_stralci')
-      .select(colonneStralci).eq('azienda_id', currentAziendaId).order('data').order('id') }))
+    ;({ data, error } = await inSessione(leggiTutto(function () { return sb.from('tm_conta_stralci')
+      .select(colonneStralci).eq('azienda_id', currentAziendaId).order('data').order('id') })))
   }
   if (error) {
     // La tabella che non c'è ancora (SQL della 84 non lanciato) vuol dire
@@ -26605,8 +26754,10 @@ function riempiTendineMetodi() {
 // lettura stessa, che il server rifiuta. Un controllo sull'ora locale puo'
 // solo sbagliare, rifiutando una sessione valida perche' l'orologio e' avanti.
 async function richiediSessione(perCosa) {
+  var ses = typeof sessioneUscita === 'number' ? sessioneUscita : 0   // r3 (R6b)
   var sessione = null
   try { sessione = (await sb.auth.getSession()).data.session } catch (_) { sessione = null }
+  if (typeof uscitoDopo === 'function' && uscitoDopo(ses)) return promessaFerma()   // uscito intanto: chi legge si ferma qui
   if (!sessione) {
     throw new Error('Sessione assente' + (perCosa ? ' — ' + perCosa : '') +
                     '. Esci, rientra e riprova.')
@@ -27987,10 +28138,10 @@ function testoSollecito(livello) {
 async function loadSolleciti(force) {
   if (cacheOk('solleciti') && !force) return sollecitiCache || []
   await richiediAccesso('loadSolleciti')   // 52·B1: mai un elenco vuoto per silenzio
-  const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_solleciti')
+  const { data, error } = await inSessione(leggiTutto(function () { return sb.from('tm_conta_solleciti')
     .select('id, fattura_id, livello, data_preparato, data_inviato, nuovo_termine, importo_dovuto, spese, interessi')
     .eq('azienda_id', currentAziendaId)
-    .order('livello').order('id') })
+    .order('livello').order('id') }))
   if (error) throw error
   sollecitiCache = data || []
   segnaCacheOk('solleciti')
@@ -29272,9 +29423,9 @@ async function assicuraClassificazioni(force) {
   if (classByKey && Object.keys(classByKey).length && !force) return classByKey
   await richiediAccesso('assicuraClassificazioni')   // 52·B1: mai un elenco vuoto per silenzio
   try {
-    const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_classificazioni')
+    const { data, error } = await inSessione(leggiTutto(function () { return sb.from('tm_conta_classificazioni')
       .select('id, origine_tipo, origine_id, conto_id, codice_iva_id, categoria, note, imponibile, iva_importo, iva_inclusa, cantiere_id, stato, created_at')
-      .eq('azienda_id', currentAziendaId).order('id') })
+      .eq('azienda_id', currentAziendaId).order('id') }))
     if (error) throw error
     // FASE 25 — le due mappe si riempiono sempre insieme.
     var idx = indicizzaClassificazioni(data || [])
@@ -30072,10 +30223,10 @@ async function loadAllegati(force) {
   var COLONNE_POLIZZA = COLONNE_BASE + ', img_path, img_larghezza_mm, img_altezza_mm, pagina_origine'
 
   async function leggi(colonne) {
-    return await leggiTutto(function () { return sb.from('tm_conta_allegati')
+    return await inSessione(leggiTutto(function () { return sb.from('tm_conta_allegati')
       .select(colonne)
       .eq('azienda_id', currentAziendaId)
-      .order('created_at', { ascending: true }).order('id') })
+      .order('created_at', { ascending: true }).order('id') }))
   }
 
   var r = await leggi(COLONNE_POLIZZA)
@@ -31820,11 +31971,11 @@ async function caricaChiaviDoppioni(force) {
   if (chiaviCaricate && !force) return chiaviDoppioni
   chiaviDoppioni = {}
   await richiediAccesso('caricaChiaviDoppioni')   // 52·B1: mai un elenco vuoto per silenzio
-  const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_fatture_acquisto')
+  const { data, error } = await inSessione(leggiTutto(function () { return sb.from('tm_conta_fatture_acquisto')
     .select('id, fornitore, numero_fornitore, data, importo, valuta')
     .eq('azienda_id', currentAziendaId)
     .is('annullato_il', null)   // 105 — un annullato non è un doppione da segnalare
-    .order('id') })   // 89·5 — anche quelle senza numero: si confrontano per importo e data
+    .order('id') }))   // 89·5 — anche quelle senza numero: si confrontano per importo e data
   if (error) throw error
   chiaviDoppioniImporto = {}   // 89·5
   ;(data || []).forEach(function (r) {
@@ -31878,8 +32029,8 @@ async function cercaDoppione(fornitore, numero, escludiId, importo, data) {
   // Ora si leggono le fatture d'acquisto della ditta (poche colonne, tabella piccola) e si confronta normalizzato qui.
   // Un errore di lettura non è «nessun doppione»: si lancia, e chi chiama lo dice a schermo.
   await richiediAccesso('cercaDoppione')
-  const { data: tutte, error: eT } = await leggiTutto(function () { return sb.from('tm_conta_fatture_acquisto').select(COL)
-    .eq('azienda_id', currentAziendaId).is('annullato_il', null).order('id') })   // 105 — un annullato non è un doppione
+  const { data: tutte, error: eT } = await inSessione(leggiTutto(function () { return sb.from('tm_conta_fatture_acquisto').select(COL)
+    .eq('azienda_id', currentAziendaId).is('annullato_il', null).order('id') }))   // 105 — un annullato non è un doppione
   if (eT) throw eT
   var n = normalizzaNumeroFattura(numero)
   if (n) prendi((tutte || []).filter(function (r) { return normalizzaNumeroFattura(r.numero_fornitore) === n }), 'stesso fornitore e stesso numero')
@@ -32422,6 +32573,7 @@ async function tokenPerWorker() {
 // L'UNICO punto che manda una richiesta al Worker. Restituisce la Response;
 // gli errori di rete e l'interruzione per il tempo scaduto passano a chi chiama.
 async function postAlWorker(url, corpo, segnale) {
+  var ses = sessioneUscita   // r3 (R6b) — la lettura del documento torna dopo un'uscita: non si consegna
   var testo = JSON.stringify(corpo)
   async function manda(conLogin) {
     var h = { 'Content-Type': 'application/json' }
@@ -32444,6 +32596,7 @@ async function postAlWorker(url, corpo, segnale) {
       risposta = await manda(true)
     }
   }
+  if (uscitoDopo(ses)) return promessaFerma()
   return risposta
 }
 
@@ -32982,12 +33135,14 @@ function esitoConfermaAcquisto(tipo, msg) {
 // Il badge nel menu, con lo stesso schema di «Da classificare».
 async function refreshDaConfermareCount() {
   if (!currentUser || !currentAziendaId) return
+  var ses = sessioneUscita   // r3 (R6b)
   try {
     const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_fatture_acquisto')
       .select('id')
       .eq('azienda_id', currentAziendaId)
       .is('annullato_il', null)   // 105
       .eq('stato_conferma', 'da_confermare').order('id') })
+    if (uscitoDopo(ses)) return   // r3 (R6b) — uscito mentre leggeva: niente in memoria né nella pagina
     if (error) throw error
     var n = (data || []).length
     var badge = el('nav-badge-acquisti')
@@ -33109,8 +33264,10 @@ function daFareAcquistiHtml(lista) {
 // giustificativo, e se erano già consegnate al commercialista. Si fa solo se
 // gli allegati si sono letti: altrimenti sembrerebbero senza prova tutte.
 async function preparaDaFareAcquisti(lista) {
+  var ses = sessioneUscita   // r3 (R6b)
   ;(lista || []).forEach(function (a) { a._vecchiaSenzaProva = false; a._consegnata = false; a._consegnataIl = null })
   try { await loadAllegati() } catch (e) { console.warn('Da fare: allegati non letti, niente elenco delle vecchie:', e.message || e); return }
+  if (uscitoDopo(ses)) return
   var senza = (lista || []).filter(function (a) {
     return a.stato_conferma === 'confermato' && !a.giustificativo_cartaceo && !contaAllegati('tm_conta_fatture_acquisto', a.id)
   })
@@ -33120,9 +33277,11 @@ async function preparaDaFareAcquisti(lista) {
     await assicuraClassificazioni(true)
     const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_export_log')
       .select('id, periodo_da, periodo_a, created_at').eq('azienda_id', currentAziendaId).order('id') })
+    if (uscitoDopo(ses)) return   // r3 (R6b) — uscito mentre leggeva: niente in memoria né nella pagina
     if (error) throw error
     consegne = data || []
   } catch (e) { console.warn('Da fare: consegne non lette:', e.message || e) }
+  if (uscitoDopo(ses)) return
   senza.forEach(function (a) {
     a._vecchiaSenzaProva = true
     a._consegnata = classificazioniDi('acquisto', a.id).some(function (k) { return k.stato === 'bloccato' || k.stato === 'esportato' })
@@ -33138,9 +33297,9 @@ async function preparaDaFareAcquisti(lista) {
 // acquisti. Senza l'SQL della 89 le colonne non ci sono: niente riquadro.
 async function caricaAcquistiDaFare() {
   try {
-    const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_fatture_acquisto')
+    const { data, error } = await inSessione(leggiTutto(function () { return sb.from('tm_conta_fatture_acquisto')
       .select('id, fornitore, numero_fornitore, data, importo, valuta, stato_pagamento, stato_conferma, created_at, ordine_pagamento_data, giustificativo_cartaceo')
-      .eq('azienda_id', currentAziendaId).is('annullato_il', null).order('id') })   // 105
+      .eq('azienda_id', currentAziendaId).is('annullato_il', null).order('id') }))   // 105
     if (error) throw error
     return data || []
   } catch (e) {
@@ -34145,15 +34304,15 @@ function avvisoScontoAlto(righe, note, totale) {
 // Tutte le righe di solo testo, una lettura: per l'elenco, le Scadenze e gli incassi.
 async function loadScontiTesto(force) {
   if (cacheOk('scontiTesto') && !force) return scontiTestoCache
-  const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_fatture_righe')
-    .select('fattura_id, descrizione, tipo_riga, ordine').eq('tipo_riga', 'testo').order('fattura_id').order('ordine') })
+  const { data, error } = await inSessione(leggiTutto(function () { return sb.from('tm_conta_fatture_righe')
+    .select('fattura_id, descrizione, tipo_riga, ordine').eq('tipo_riga', 'testo').order('fattura_id').order('ordine') }))
   if (error) throw error
   var per = {}
   ;(data || []).forEach(function (r) { (per[r.fattura_id] = per[r.fattura_id] || []).push(r) })
   // 104.9e3 (controllo separato B1) — anche le NOTE della fattura, come la scheda (segnaScontiTestoFattura): prima l'elenco leggeva
   // solo le righe di testo, e con lo sconto nelle note diceva «Incassato in parte» mentre la scheda diceva «Pagato in tempo».
-  const rn = await leggiTutto(function () { return sb.from('tm_conta_fatture')
-    .select('id, note').eq('azienda_id', currentAziendaId).order('id') })
+  const rn = await inSessione(leggiTutto(function () { return sb.from('tm_conta_fatture')
+    .select('id, note').eq('azienda_id', currentAziendaId).order('id') }))
   if (rn.error) throw rn.error
   var noteDi = {}
   ;(rn.data || []).forEach(function (x) { if (x && x.note && String(x.note).trim()) noteDi[x.id] = x.note })
@@ -34168,8 +34327,8 @@ async function loadScontiTesto(force) {
   // 104.8 — e gli sconti salvati nelle fatture (se il database ha già le colonne).
   var campi = {}
   if (!colonnaScontoAssente) {
-    const rc = await leggiTutto(function () { return sb.from('tm_conta_fatture')
-      .select('id, sconto_cassa_giorni, sconto_cassa_importo').eq('azienda_id', currentAziendaId).order('id') })
+    const rc = await inSessione(leggiTutto(function () { return sb.from('tm_conta_fatture')
+      .select('id, sconto_cassa_giorni, sconto_cassa_importo').eq('azienda_id', currentAziendaId).order('id') }))
     if (rc.error && (erroreColonnaSconto(rc.error) || String(rc.error.code || '') === '42703')) colonnaScontoAssente = true
     else if (rc.error) throw rc.error
     else (rc.data || []).forEach(function (x) { var c = scontoCampoDi({ id: x.id, sconto_cassa_giorni: x.sconto_cassa_giorni, sconto_cassa_importo: x.sconto_cassa_importo }); if (c) campi[x.id] = c })
@@ -34824,6 +34983,8 @@ document.addEventListener('DOMContentLoaded', function () {
       var utentePrima = currentUser   // 105.7
       // 103 — la riconferma della password rifà il login dello STESSO utente: il ruolo resta.
       if (!currentUser || currentUser.id !== session.user.id) titolareCache = null
+      // 105.7 (R6b) — entra un ALTRO utente (altra scheda) senza uscita: le letture di quello di prima non consegnano più niente
+      if (currentUser && currentUser.id !== session.user.id && typeof sessioneUscita === 'number') sessioneUscita++
       // 105.7 (Disk IO) — ritorno sulla scheda, altra scheda, riconferma della password, login dal modulo, avvio: lo stesso
       // utente (già in memoria) con i contatori già letti OGGI (o che li sta leggendo) non rilegge niente. Giorno nuovo, o
       // nessun utente in memoria (uscita senza SIGNED_OUT): si legge come prima. typeof: le prove che estraggono questo
@@ -34855,6 +35016,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (currentPage === 'login') apriPaginaIniziale()   // 104.4
       })
     } else if (event === 'SIGNED_OUT') {
+      if (typeof sessioneUscita === 'number') sessioneUscita++   // 105.7 (R6b) — anche uscita da un'altra scheda o sessione chiusa
       contatoriLettiPer = null   // 105.7 — al prossimo accesso si rileggono
       currentUser = null
       currentAziendaId = null
@@ -37082,12 +37244,12 @@ async function eliminaAcconto(id) {
 // niente di congelato: solo cantiere_id, se manca (FASE 27: modificabile anche
 // a fattura emessa). Il legame vero sta nella rata.
 async function fattureEmesseCollegabili() {
-  const { data, error } = await leggiTutto(function () { return sb.from('tm_conta_fatture')
+  const { data, error } = await inSessione(leggiTutto(function () { return sb.from('tm_conta_fatture')
     .select('id, numero, data_emissione, cliente_nome, totale_imponibile, cantiere_id')
     .eq('azienda_id', currentAziendaId)
     .eq('stato', 'emessa')
     .eq('tipo', 'fattura')
-    .order('data_emissione', { ascending: false }).order('id') })
+    .order('data_emissione', { ascending: false }).order('id') }))
   if (error) throw error
   // Fuori quelle gia' collegate a una rata, di qualunque cantiere.
   var usate = {}
