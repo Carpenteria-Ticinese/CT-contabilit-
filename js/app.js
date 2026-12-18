@@ -395,6 +395,10 @@ function fmtDate(dateStr) {
   } catch (_) { return dateStr }
 }
 
+// 105.7 (controllo separato R3) — nell'elenco «Acquisti»: cifra e valuta non si separano mai («12'345.60 / CHF»).
+function fmtImportoUnito(importo, valuta) {
+  return String(fmtImporto(importo, valuta)).replace(/ (?=[A-Za-z]{3}$)/, '&nbsp;')
+}
 function fmtImporto(importo, valuta) {
   if (importo == null) return '<span class="dim">n/d</span>'
   const n = parseFloat(importo)
@@ -693,9 +697,52 @@ async function doLogout() {
   // in memoria dopo l'uscita, e chi fosse entrato dopo si sarebbe trovato
   // l'intestazione della ditta precedente su un documento nuovo.
   aziendaInfo = null
+  if (typeof svuotaDatiDelTitolare === 'function') svuotaDatiDelTitolare()   // 105.7 (controllo separato R6)
   updateSidebarAuth()
   html('nav-badge-movimenti', '0')
   showPage('login')
+}
+
+// ── 105.7 (controllo separato, riserva R6) — «Esci» svuota davvero ──────────
+// Prima, dopo «Esci», le righe, le note e gli elenchi di chi era dentro restavano nella pagina (nascosti) e in memoria:
+// chi entrava dopo sullo stesso browser (per esempio Giovanni, che la Contabilità non la vede) poteva leggerli con gli
+// strumenti per sviluppatori. Adesso all'uscita la pagina e la memoria tornano come all'apertura del programma:
+//  - gli spazi che l'app riempie (elenchi, schede, riquadri) tornano come erano all'avvio, prima di ogni accesso:
+//    li fotografa raccogliSegnapostoUscita() all'avvio, prima di leggere la sessione (filtri e istruzioni già messi restano);
+//  - i campi di testo tornano al valore scritto nell'HTML (ricerche, note di un modulo lasciato aperto);
+//  - elenchi e cache in memoria tornano al valore di partenza, e ogni lettura si rifà al prossimo accesso.
+var segnapostoUscita = null
+function raccogliSegnapostoUscita() {
+  if (typeof document === 'undefined' || !document.querySelectorAll) return
+  // gli spazi «foglia» (con id, senza altri id dentro): il loro contenuto di adesso è quello da rimettere
+  segnapostoUscita = Array.prototype.filter.call(document.querySelectorAll('.page:not(#page-login) [id], .modal-overlay [id]'), function (e) {
+    return !/^(INPUT|SELECT|TEXTAREA|OPTION|DATALIST|BUTTON|CANVAS|IMG|IFRAME)$/.test(e.tagName) && !e.querySelector('[id]')
+  }).map(function (e) { return { id: e.id, html: e.innerHTML } })
+}
+function svuotaDatiDelTitolare() {
+  // la memoria: elenchi e cache con il valore della dichiarazione (lo stato dell'apertura)
+  daClassList = []; cantieriCache = null; classifyTargets = []; classificatiList = []; utentiEmailCache = {}
+  classByKey = {}; classRigheByKey = {}; exportPeriodRows = []; exportDataset = null; fattureList = []
+  ibanRubrica = null; acquistiList = []; acquistoOriginal = null; fatturaRighe = []; currentDetailFattura = null
+  versioniDetail = []; stralciCache = null; scartiCache = null; righeDetailCorrenti = null; rifInfoCorrente = null
+  originalEditValues = null; recentiList = []; daClassTutti = []; orfaneDaClass = []; speseDaClassPerId = {}
+  letturaScontrino = null; cartaceiSpeseCache = []; classTolteCache = []; divisioneRighe = []; archivioDocs = null
+  archivioVendite = []; acquistoRighe = []; propriTutti = null; statoPropriById = {}; contattiCache = null
+  gruppiCache = null; offerteCache = null; offerteList = []; offertaRighe = []; currentDetailOfferta = null
+  mappaContoGruppoCache = null; flussiCache = null; ivaPeriodiCache = null; nomiControparteMancanti = {}; scadenzeCache = null
+  ordiniPagamentoMap = {}; cambiDocumenti = {}; _noteDaLettura = null; speseCantiereCache = null; regiaCantiereCache = null
+  giornateCache = null; classCantiereMap = null; docCantiereMap = null; speseElenco = []; pagamentiCache = null
+  rateCache = null; noteCreditoCache = null; rateBozza = []; sollecitiCache = null; allegatiCache = []
+  perContoDataset = null; qrRiletturaCache = {}; chiaviDoppioni = {}; chiaviDoppioniImporto = {}; propostaLettura = null
+  fileLettoAI = null; contrattiCache = null; fattureCollegabili = null; valuteScadenze = null; impostazioniConta = null
+  cacheRiuscite = {}
+  // la pagina
+  if (typeof document === 'undefined' || !document.querySelectorAll) return
+  ;(segnapostoUscita || []).forEach(function (x) { var e = el(x.id); if (e && e.innerHTML !== x.html) e.innerHTML = x.html })
+  Array.prototype.forEach.call(document.querySelectorAll('.page:not(#page-login) textarea, .page:not(#page-login) input, .modal-overlay textarea, .modal-overlay input'), function (c) {
+    if (c.tagName === 'INPUT' && !/^(text|search|number|email|tel|url)$/.test(String(c.type || 'text').toLowerCase())) return
+    if (c.value !== c.defaultValue) c.value = c.defaultValue
+  })
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -12910,16 +12957,23 @@ function acquistiRowActions(a) {
       // v51 — l'icona da sola non diceva niente: ora ha la parola, come tutto.
       : '<button class="icon-btn incasso" title="Registra un pagamento su questa fattura" onclick="event.stopPropagation(); apriRegistraPagamento(\'tm_conta_fatture_acquisto\', \'' + a.id + '\', ' + (safeNum(a.importo) || 0) + ', \'uscita\', \'' + esc(String(a.fornitore || '').replace(/\x27/g, '')) + '\')">💳 Paga</button>')
   var avvisoId = 'acq-avviso-' + a.id
+  // 105.7 (controllo separato R2) — il suggerimento di «⋯ Altro» nomina solo quello che c'è DAVVERO in questa riga
+  var cartaceo = a.giustificativo_cartaceo && !contaAllegati('tm_conta_fatture_acquisto', a.id)
+  var nAll = contaAllegati('tm_conta_fatture_acquisto', a.id)
+  var eliminaPag = bottoneAnnullaUltimo('tm_conta_fatture_acquisto', a.id, a.valuta)
+  var cosa = [cartaceo ? 'ricevuta cartacea' : (nAll ? (nAll === 1 ? '1 allegato' : nAll + ' allegati') : 'nessun allegato')]
+    .concat(eliminaPag ? ['elimina pagamento'] : []).concat(['annulla fattura'])
   var nelMenu =
     // 89·4 — la ricevuta cartacea segnata non è «nessun allegato»: lo dice.
     // 105.7 — l'avviso di un allegato che non si apre va nella riga, accanto al tasto (prima in cima alla pagina).
-    (a.giustificativo_cartaceo && !contaAllegati('tm_conta_fatture_acquisto', a.id)
+    (cartaceo
       ? '<span class="alleg-cartaceo" title="' + esc(a.giustificativo_posizione || '') + '">📄 Ricevuta cartacea</span>'
       : badgeAllegati('tm_conta_fatture_acquisto', a.id, avvisoId)) +
     // 52·E — come sulle fatture di vendita.
-    bottoneAnnullaUltimo('tm_conta_fatture_acquisto', a.id, a.valuta) +
-    '<button class="icon-btn danger" title="Annulla la fattura (con il motivo): resta nella storia" onclick="event.stopPropagation(); annullaAcquisto(\'' + a.id + '\')">🚫 Annulla</button>'
-  return '<div class="acq-azioni" onkeydown="tastoMenuAltro(event)">' + fuori + menuAltroHtml(a.id, nelMenu) +
+    eliminaPag +
+    // 105.7 (R1) — nel menu «Annulla» da solo si leggeva «chiudi il menu»: si dice cosa si annulla.
+    '<button class="icon-btn danger" title="Annulla la fattura (con il motivo): resta nella storia" onclick="event.stopPropagation(); annullaAcquisto(\'' + a.id + '\')">🚫 Annulla fattura</button>'
+  return '<div class="acq-azioni" onkeydown="tastoMenuAltro(event)">' + fuori + menuAltroHtml(a.id, nelMenu, cosa.join(' · ')) +
     '<div class="acq-riga-avviso" id="' + esc(avvisoId) + '" role="status" aria-live="polite"></div>' +
   '</div>'
 }
@@ -12927,10 +12981,12 @@ function acquistiRowActions(a) {
 // ── 105.7 — il menu «⋯ Altro» di una riga ──────────────────────────────────
 // Si apre SOTTO i tasti, dentro la cella (non sopra la tabella: lì verrebbe tagliato dal contenitore che scorre).
 // Un menu aperto alla volta. Si chiude con Esc (il cursore torna sul tasto), con un clic fuori o con un altro clic sul tasto.
-function menuAltroHtml(chiave, voci) {
+// cosa = quello che c'è dentro, a parole: suggerimento sul mouse; sul telefono e sul tablet (niente mouse) scritto sotto «⋯ Altro».
+function menuAltroHtml(chiave, voci, cosa) {
   var id = 'acq-altro-' + chiave
   return '<button type="button" class="icon-btn acq-altro-tasto" aria-expanded="false" aria-controls="' + esc(id) + '" ' +
-      'title="Allegato, elimina pagamento, annulla" onclick="event.stopPropagation(); apriChiudiMenuAltro(this)">⋯ Altro</button>' +
+      'title="' + esc(cosa ? 'Dentro: ' + cosa : '') + '" onclick="event.stopPropagation(); apriChiudiMenuAltro(this)">⋯ Altro' +
+      (cosa ? '<span class="acq-altro-cosa">' + esc(cosa) + '</span>' : '') + '</button>' +
     '<div class="acq-altro-menu" id="' + esc(id) + '" hidden onclick="event.stopPropagation()">' + voci + '</div>'
 }
 function chiudiMenuAltro(tasto, rimettiCursore) {
@@ -13183,7 +13239,7 @@ function renderAcquistiTable() {
         (a.note ? notaCortaHtml('📝 Nota: ' + esc(a.note)) : '') + avvisoFatturaDoppiaHtml(legamiDoppie, a.id) + '</td>' +   // 104; 105.7 — 2 righe, poi «… mostra tutto»
       '<td class="dim">' + esc(a.numero_fornitore || '—') + '</td>' +
       '<td class="dim">' + esc(fmtDate(a.data)) + '</td>' +
-      '<td class="num">' + fmtImporto(a.importo, a.valuta) + ivaSub + '</td>' +
+      '<td class="num">' + fmtImportoUnito(a.importo, a.valuta) + ivaSub + '</td>' +   // 105.7 (R3)
       '<td>' + statoEAvvisoAcquisto(a) + paySub + '</td>' +   // 75·3
       '<td>' + etichettaCantiereRiga(cantiereDiAcquisto(a.id), a.id) + '</td>' +
       '<td class="row-actions">' + acquistiRowActions(a) + '</td>' +
@@ -13196,7 +13252,7 @@ function renderAcquistiTable() {
   html('acquisti-table', '<div class="table-wrap"><table><thead><tr>' +
     // 105.7 — colonne ripartite di nuovo: più posto a fornitore, stato e azioni («👁 Apri ✏️ Modifica» in una riga), meno a numero e cantiere
     '<th>Fornitore o spesa</th><th style="width:110px">Numero o tipo</th><th style="width:95px">Data</th>' +
-    '<th style="width:130px;text-align:right">Importo</th><th style="width:140px">Stato</th>' +
+    '<th style="width:140px;text-align:right">Importo</th><th style="width:140px">Stato</th>' +
     '<th style="width:120px">Cantiere</th><th style="width:190px">Azioni</th>' +
     '</tr></thead><tbody>' + rows + '</tbody></table></div>')
   preparaNoteCorte('acquisti-table')   // 105.7 — «… mostra tutto» solo sulle note più lunghe di 2 righe
@@ -23359,7 +23415,7 @@ function rigaSpesaElencoHtml(m, legami) {
       notaRigaSpesaHtml(m, true) + avvisoFatturaDoppiaHtml(legami || {}, m.origine_id) + giustificativoRigaHtml(m, !!m._class) + '</td>' +   // 105.7 — 2 righe
     '<td class="dim">' + esc(m._tipo_doc || 'Scontrino') + '</td>' +
     '<td class="dim">' + esc(fmtDate(m.data)) + '</td>' +
-    '<td class="num">' + fmtImporto(importoSpesa(m), m.valuta) + importoAppCantieriHtml(m) + '</td>' +
+    '<td class="num">' + fmtImportoUnito(importoSpesa(m), m.valuta) + importoAppCantieriHtml(m) + '</td>' +   // 105.7 (R3)
     '<td>' + (m._class ? '✅ Classificata' : '🏷 Da classificare') + '</td>' +
     '<td>' + esc(cantiere) + '</td>' +
     '<td class="row-actions"><div class="acq-azioni">' + azioni + '</div></td>' +   // 105.7 — stessa cella delle fatture
@@ -34759,6 +34815,8 @@ document.addEventListener('DOMContentLoaded', function () {
 
   // Mostra istruzioni SQL (visibili prima dell'auth)
   renderSqlInstructions()
+  // 105.7 (R6) — gli spazi vuoti da svuotare all'uscita: si raccolgono qui, prima di leggere la sessione (niente dati ancora)
+  raccogliSegnapostoUscita()
 
   // Ascolta cambi auth
   sb.auth.onAuthStateChange(function (event, session) {
@@ -34810,6 +34868,7 @@ document.addEventListener('DOMContentLoaded', function () {
       flussiCache = null
       impostazioniConta = null
       aziendaInfo = null      // FASE 23 — vedi doLogout
+      if (typeof svuotaDatiDelTitolare === 'function') svuotaDatiDelTitolare()   // 105.7 (R6) — anche uscita da un'altra scheda
       showPage('login')
     }
   })

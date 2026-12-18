@@ -4089,6 +4089,22 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 /* le celle vanno a capo invece di allargare la tabella: stato lungo («Pagato in parte — residuo …»), numeri senza spazi */
 #acquisti-table td { overflow-wrap: anywhere; }
 #acquisti-table td .badge { white-space: normal; }
+/* 105.7 (R3) — l'importo non si spezza mai: cifra e valuta sono unite (spazio non divisibile) e la colonna si allarga quanto serve */
+#acquisti-table td.num { overflow-wrap: normal; }
+/* 105.7 (R2) — sotto «⋯ Altro», a parole, cosa c'è dentro: solo dove il suggerimento del mouse non c'è (telefono, tablet) */
+.acq-altro-cosa { display: none; }
+@media (max-width: 700px), (hover: none) {
+  .acq-altro-cosa { display: block; margin-top: 3px; font-size: 12px; font-weight: 400; line-height: 1.25; white-space: normal; text-align: left; color: var(--text2); }
+  .acq-azioni > .acq-altro-tasto { max-width: 100%; text-align: left; }
+}
+/* 105.7 (R4) — schermi larghi (oltre 1920 px): colonne più larghe, i tasti in una riga sola. Da 1280 a 1920 non cambia niente. */
+@media (min-width: 1921px) {
+  #acquisti-table th:nth-child(2) { width: 150px !important; }
+  #acquisti-table th:nth-child(4) { width: 220px !important; }
+  #acquisti-table th:nth-child(5) { width: 200px !important; }
+  #acquisti-table th:nth-child(6) { width: 180px !important; }
+  #acquisti-table th:nth-child(7) { width: 440px !important; }
+}
 /* Finestra fra 701 e 1279 px (es. a metà schermo, 960 px, con il menu a sinistra restano ~600 px): 7 colonne non ci stanno.
    Ogni riga diventa una scheda: fornitore sopra, poi Numero · Data · Importo · Stato · Cantiere in fila (con il nome sopra),
    sotto le azioni. Sotto 700 px resta la scheda del telefono (104). */
@@ -4096,7 +4112,9 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
   #acquisti-table .table-wrap { overflow: visible; }
   #acquisti-table table, #acquisti-table tbody { display: block; width: 100%; min-width: 0; }
   #acquisti-table thead { display: none; }
-  #acquisti-table tbody tr { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); column-gap: 0;
+  #acquisti-table tbody tr { display: grid; column-gap: 0;
+    /* l'importo ha sempre il posto per la cifra intera (R3) */
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr) minmax(min-content, 1.4fr) minmax(0, 1.2fr) minmax(0, 1fr);
     border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; padding: 8px 6px; }
   #acquisti-table td { display: block; min-width: 0; padding: 3px 8px; border: 0; text-align: left; white-space: normal; }
   #acquisti-table td:first-child, #acquisti-table td.row-actions { grid-column: 1 / -1; }
