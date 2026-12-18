@@ -4076,7 +4076,9 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 .acq-altro-menu .elimina-pag-dettaglio { white-space: normal; }
 .acq-riga-avviso { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
 .acq-riga-avviso:empty { display: none; }
-.acq-riga-avviso .fase-banner { margin: 2px 0 0; font-size: 13px; }
+.acq-riga-avviso .fase-banner { margin: 2px 0 0; font-size: 13px; padding: 8px 10px; gap: 6px; align-items: flex-start; }
+.acq-riga-avviso .fase-banner .icon { font-size: 16px; }
+.acq-riga-avviso .fase-banner .msg { min-width: 0; }
 /* la nota: 2 righe, poi «… mostra tutto» */
 .nota-corta-testo { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .nota-corta.aperta .nota-corta-testo { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
