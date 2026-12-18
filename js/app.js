@@ -247,20 +247,23 @@ function badge(cls, label) {
 // e l'altra due righe con la stessa data potrebbero scambiarsi di posto: per
 // questo chi la usa aggiunge sempre un ordine su una colonna unica (l'id).
 // Restituisce { data, error } come una lettura normale.
-// ══ 105.7 (controllo separato R6b) — LE LETTURE DI CHI È USCITO ══════════════
+// ══ 105.7 (controllo separato R6b, R7) — LE LETTURE DI CHI È USCITO ═════════
 // Una lettura parte, chi è dentro preme «🚪 Esci» (o la sessione si chiude, o entra un altro), la risposta arriva dopo:
 // prima rimetteva in memoria e nella pagina i dati di chi era uscito, e chi entrava dopo sullo stesso browser li poteva
 // leggere. Adesso ogni lettura si ricorda il numero di sessione (sessioneUscita) alla partenza e, se al ritorno è
 // cambiato, non consegna niente:
-//  - il client di Supabase è protetto qui sotto (proteggiClientDallUscita): OGNI risposta di sb.from(…), sb.rpc(…) e
-//    sb.storage arrivata dopo un'uscita resta ferma, e chi l'aspettava non va avanti (non scrive niente, da nessuna parte);
+//  - il client di Supabase è protetto qui sotto (proteggiClientDallUscita): ogni risposta di una LETTURA (sb.from con
+//    select, le rpc di sola lettura, sb.storage download/list/createSignedUrl) arrivata dopo un'uscita resta ferma, e chi
+//    l'aspettava non va avanti (non scrive niente, da nessuna parte);
+//  - le SCRITTURE no (R7): insert, update, upsert, delete, le rpc che scrivono, upload e remove dell'archivio arrivano
+//    sempre a chi le aspetta, così un salvataggio in più passi va fino in fondo. In più «Esci» aspetta i salvataggi in
+//    corso (al massimo ATTESA_SALVATAGGI_USCITA_MS) prima di uscire: vedi aspettaSalvataggiPrimaDiUscire;
 //  - le letture lunghe (leggiTutto) e il Worker della lettura automatica hanno il loro controllo: inSessione(…) nelle
 //    funzioni che restituiscono dati, e «if (uscitoDopo(ses)) return» in quelle che disegnano una pagina (finiscono subito,
 //    senza scrivere, così il loro «finally» rimette a posto tasti e segni);
 //  - all'uscita svuotaDatiDelTitolare() rimette i tasti e i segni «in corso» come all'apertura: una lettura ferma non li
 //    lascia spenti.
-// Una risposta ferma non è un errore: niente messaggi, niente console. Le scritture partite prima dell'uscita il database
-// le fa comunque (la richiesta è già partita); resta ferma solo la risposta.
+// Una risposta ferma non è un errore: niente messaggi, niente console.
 function promessaFerma() { return new Promise(function () {}) }
 function uscitoDopo(ses) { return typeof sessioneUscita === 'number' && ses !== sessioneUscita }
 // La promessa di una lettura partita adesso: il suo risultato arriva solo se nel frattempo nessuno è uscito.
@@ -269,15 +272,33 @@ function inSessione(promessa) {
   return Promise.resolve(promessa).then(function (r) { return uscitoDopo(ses) ? promessaFerma() : r },
     function (e) { if (uscitoDopo(ses)) return promessaFerma(); throw e })
 }
+// R7 — cosa è una scrittura: i metodi della libreria che cambiano il database o l'archivio dei file. Una catena che ne
+// contiene uno (anche insert(…).select()) è una scrittura. Le rpc sono scritture, tranne quelle elencate qui sotto, che
+// leggono soltanto (una rpc nuova non elencata vale come scrittura: la sua risposta arriva sempre).
+var METODI_SCRITTURA = { insert: 1, update: 1, upsert: 1, delete: 1, upload: 1, remove: 1, move: 1, copy: 1, invoke: 1 }
+var RPC_SOLA_LETTURA = { app_e_titolare: 1, tm_conta_allegati_superati: 1, tm_conta_classificazioni_tolte: 1 }
+// scritture partite e non ancora tornate (le aspetta «Esci»): numero → vero. All'uscita si riparte da vuoto: una scrittura che
+// non risponde più non fa aspettare anche le uscite dopo, e quando torna non tocca il conto nuovo.
+var scrittureInViaggio = {}, numeroScrittura = 0
 // Un oggetto della libreria (richiesta, promessa, archivio file) con le risposte custodite: il numero di sessione si
 // prende quando la richiesta parte davvero (then, cioè await), e si confronta quando la risposta arriva.
-function custoditoDallUscita(obj) {
+// scrive = la catena contiene una scrittura: allora la risposta arriva sempre, e intanto la si conta in scrittureInViaggio.
+function custoditoDallUscita(obj, scrive) {
   if (!obj || (typeof obj !== 'object' && typeof obj !== 'function') || typeof Proxy !== 'function') return obj
   return new Proxy(obj, {
     get: function (t, k) {
       var v = Reflect.get(t, k, t)
       if (typeof v !== 'function' || k === 'constructor') return v
       if (k === 'then') {
+        if (scrive) {
+          return function (ok, ko) {
+            var mia = ++numeroScrittura
+            scrittureInViaggio[mia] = true
+            function tornata() { delete scrittureInViaggio[mia] }
+            return v.call(t, function (r) { tornata(); return typeof ok === 'function' ? ok(r) : r },
+              function (e) { tornata(); if (typeof ko === 'function') return ko(e); throw e })
+          }
+        }
         return function (ok, ko) {
           var ses = sessioneUscita
           return v.call(t, function (r) { if (uscitoDopo(ses)) return promessaFerma(); return typeof ok === 'function' ? ok(r) : r },
@@ -286,29 +307,79 @@ function custoditoDallUscita(obj) {
       }
       return function () {
         var r = v.apply(t, arguments)
-        return r && typeof r === 'object' && !Array.isArray(r) ? custoditoDallUscita(r) : r
+        return r && typeof r === 'object' && !Array.isArray(r) ? custoditoDallUscita(r, scrive || METODI_SCRITTURA[k] === 1) : r
       }
     }
   })
 }
 function proteggiClientDallUscita(c) {
   if (!c || typeof Proxy !== 'function') return
-  ;['from', 'rpc'].forEach(function (k) {
-    var f = c[k]
-    if (typeof f !== 'function') return
-    c[k] = function () { return custoditoDallUscita(f.apply(c, arguments)) }
-  })
-  // storage e functions: nella libreria vera sono «get» (un oggetto nuovo a ogni uso), nel finto delle prove valori
+  var from = c.from, rpc = c.rpc
+  if (typeof from === 'function') c.from = function () { return custoditoDallUscita(from.apply(c, arguments), false) }
+  if (typeof rpc === 'function') c.rpc = function (nome) { return custoditoDallUscita(rpc.apply(c, arguments), RPC_SOLA_LETTURA[nome] !== 1) }
+  // storage e functions: nella libreria vera sono «get» (un oggetto nuovo a ogni uso), nel finto delle prove valori.
+  // functions (oggi non usata) vale tutta come scrittura: invoke è nei METODI_SCRITTURA.
   ;['storage', 'functions'].forEach(function (k) {
     var o = c, d = null
     while (o && !(d = Object.getOwnPropertyDescriptor(o, k))) o = Object.getPrototypeOf(o)
     if (!d) return
     if (typeof d.get === 'function') {
-      Object.defineProperty(c, k, { configurable: true, enumerable: !!d.enumerable, get: function () { return custoditoDallUscita(d.get.call(c)) } })
+      Object.defineProperty(c, k, { configurable: true, enumerable: !!d.enumerable, get: function () { return custoditoDallUscita(d.get.call(c), false) } })
     } else if (d.value && typeof d.value === 'object') {
-      Object.defineProperty(c, k, { configurable: true, enumerable: !!d.enumerable, writable: true, value: custoditoDallUscita(d.value) })
+      Object.defineProperty(c, k, { configurable: true, enumerable: !!d.enumerable, writable: true, value: custoditoDallUscita(d.value, false) })
     }
   })
+}
+
+// R7 — «Esci» con un salvataggio in corso: si aspetta che finisca (al massimo ATTESA_SALVATAGGI_USCITA_MS), con la scritta
+// vicino al tasto «🚪 Esci». Se non finisce, si esce lo stesso e sulla pagina di accesso resta l'avviso giallo.
+// In corso = una scrittura partita e non tornata (scrittureInViaggio) o un salvataggio dell'app ancora aperto.
+var ATTESA_SALVATAGGI_USCITA_MS = 10000
+var uscitaAspettaSalvataggi = false
+function salvataggiInViaggio() {
+  var n = Object.keys(scrittureInViaggio).length
+  if (typeof salvataggioAcquistoInCorso !== 'undefined' && salvataggioAcquistoInCorso) n++
+  if (typeof caricamentiInCorso === 'number') n += caricamentiInCorso
+  if (typeof salvataggiInCorso === 'object' && salvataggiInCorso) n += Object.keys(salvataggiInCorso).length
+  if (typeof salvataggiRataInCorso === 'object' && salvataggiRataInCorso) n += Object.keys(salvataggiRataInCorso).length
+  return n
+}
+function mostraAttesaUscita(si) {
+  var vecchio = el('esci-attesa')
+  if (vecchio && vecchio.parentNode) vecchio.parentNode.removeChild(vecchio)
+  if (!si || typeof document === 'undefined') return
+  var tasto = document.querySelector('.logout-btn')
+  if (!tasto || typeof tasto.insertAdjacentHTML !== 'function') return
+  tasto.insertAdjacentHTML('afterend', '<div id="esci-attesa" class="avviso-tasto" role="status" aria-live="polite">' +
+    '<span aria-hidden="true">⏳</span> <span>Salvataggio in corso, esco appena finito</span></div>')
+  // il tasto sta in fondo al menu: la scritta sotto si porta in vista (il menu scorre, il tasto resta subito sopra)
+  var box = el('esci-attesa')
+  if (box && typeof box.scrollIntoView === 'function') { try { box.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
+}
+function mostraAvvisoUscitaSenzaSalvataggio(si) {
+  var vecchio = el('login-avviso-uscita')
+  if (vecchio && vecchio.parentNode) vecchio.parentNode.removeChild(vecchio)
+  if (!si || typeof document === 'undefined') return
+  var dove = el('login-error')
+  if (!dove || typeof dove.insertAdjacentHTML !== 'function') return
+  dove.insertAdjacentHTML('beforebegin', '<div id="login-avviso-uscita" class="avviso-tasto" role="alert" style="margin-bottom:16px">' +
+    '<span aria-hidden="true">⚠️</span> <span><strong>Sei uscito, ma un salvataggio non ha risposto in ' + Math.round(ATTESA_SALVATAGGI_USCITA_MS / 1000) +
+    ' secondi.</strong> Quando rientri controlla l\'ultimo documento che stavi salvando: potrebbe non essere completo.</span></div>')
+}
+// 'subito' (niente in corso), 'finiti', 'scaduto' (si esce lo stesso), 'gia' («Esci» premuto di nuovo mentre aspetta)
+async function aspettaSalvataggiPrimaDiUscire() {
+  if (!salvataggiInViaggio()) return 'subito'
+  if (uscitaAspettaSalvataggi) return 'gia'
+  uscitaAspettaSalvataggi = true
+  mostraAttesaUscita(true)
+  var limite = Date.now() + ATTESA_SALVATAGGI_USCITA_MS
+  try {
+    while (salvataggiInViaggio() && Date.now() < limite) await new Promise(function (r) { setTimeout(r, 100) })
+    return salvataggiInViaggio() ? 'scaduto' : 'finiti'
+  } finally {
+    uscitaAspettaSalvataggi = false
+    mostraAttesaUscita(false)
+  }
 }
 
 var PAGINA_LETTURA = 1000
@@ -707,6 +778,7 @@ async function doLogin() {
   const errMsg   = el('login-error-msg')
 
   if (errDiv) errDiv.style.display = 'none'
+  if (typeof mostraAvvisoUscitaSenzaSalvataggio === 'function') mostraAvvisoUscitaSenzaSalvataggio(false)   // r4 (R7)
   if (btnEl)  { btnEl.disabled = true; btnEl.textContent = '⏳ Accesso…' }
   // r3 (controllo separato R6b) — «Esci» mentre l'accesso legge: il login si ferma lì, senza scrivere né mostrare errori.
   // typeof: le prove che estraggono doLogin da sola non hanno la variabile (vale come prima).
@@ -760,6 +832,9 @@ async function doLogout() {
   if (tastoEsci && typeof tastoEsci.closest === 'function' && tastoEsci.closest('.logout-btn') &&
       typeof fermaUscitaScheda === 'function' && fermaUscitaScheda(tastoEsci, function () { doLogout() })) return
   if (typeof togliAvvisoUscita === 'function') { togliAvvisoUscita(); uscitaInSospeso = null }
+  // r4 (controllo separato R7) — prima i salvataggi in corso: si aspetta che finiscano (al massimo 10 s), poi si esce
+  var esitoAttesa = typeof aspettaSalvataggiPrimaDiUscire === 'function' ? await aspettaSalvataggiPrimaDiUscire() : 'subito'
+  if (esitoAttesa === 'gia') return   // «Esci» premuto di nuovo mentre aspetta: esce il primo
   // 105.7 (controllo separato R6b) — da qui le letture partite prima non consegnano più niente (vedi sessioneUscita)
   if (typeof sessioneUscita === 'number') sessioneUscita++
   try {
@@ -780,6 +855,9 @@ async function doLogout() {
   // r3 (R6b) — un accesso fermato dall'uscita non arriva al suo «finally»: il tasto «Accedi» torna pronto qui
   var tastoAccedi = el('login-btn')
   if (tastoAccedi) { tastoAccedi.disabled = false; tastoAccedi.textContent = 'Accedi' }
+  var campoPw = el('login-password')   // r4 — la password scritta per entrare non resta nel campo dopo «Esci»
+  if (campoPw) campoPw.value = ''
+  if (typeof mostraAvvisoUscitaSenzaSalvataggio === 'function') mostraAvvisoUscitaSenzaSalvataggio(esitoAttesa === 'scaduto')   // r4 (R7)
   updateSidebarAuth()
   html('nav-badge-movimenti', '0')
   showPage('login')
@@ -850,6 +928,7 @@ function svuotaDatiDelTitolare() {
   letturaScontrinoInCorso = false; letturaConfermaInCorso = false; letturaInCorso = false; confrontoInCorso = false
   pacchettoInCorso = false; pacchettoAnnullato = false; salvataggioAcquistoInCorso = false; caricamentiInCorso = 0
   attesaDbDal = null; salvataggiInCorso = {}; valoriInAttesa = {}; salvataggiRataInCorso = {}; aggiornoCantieri = false
+  scrittureInViaggio = {}   // r4 (R7) — già aspettate da «Esci» (vedi aspettaSalvataggiPrimaDiUscire)
   if (typeof fermaOrologioSalvataggio === 'function') fermaOrologioSalvataggio()
   // le finestre: la password chiesta si chiude con «no», le altre tornano come all'apertura
   if (pwAttesa && typeof chiudiPasswordLogin === 'function') { try { chiudiPasswordLogin(false) } catch (_) {} }
