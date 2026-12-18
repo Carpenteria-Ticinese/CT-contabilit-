@@ -613,6 +613,15 @@ function tastoPasswordLogin(ev) {
 }
 
 // ─── Auth — login / logout ────────────────────────────────────────────────────
+// 105.7 (Direttore 18.12.2026, Disk IO del database) — i tre contatori del menu («Da classificare», «Da confermare»,
+// «Scadenze») leggono tabelle intere, anche spese e regia dell'App Cantieri. La libreria di Supabase manda «SIGNED_IN»
+// anche a ogni ritorno sulla scheda (e lo passa alle altre schede aperte) e alla riconferma della password: prima, ogni
+// volta, si rileggeva tutto. Adesso i contatori si leggono una volta per accesso (login dal modulo, o apertura con la
+// sessione già attiva); dopo, solo dopo un salvataggio che li cambia (come prima) o con «🔄 Aggiorna» in «Da classificare».
+var contatoriLettiPer = null   // id dell'utente per cui i contatori sono già letti (o in lettura); null = da leggere
+var loginDalModulo = false     // doLogin in corso: il SIGNED_IN del suo signInWithPassword lo gestisce doLogin
+var avvioInCorso = true        // controllo della sessione all'apertura (getSession) non ancora finito: l'avvio fa tutto lui
+
 async function doLogin() {
   const emailEl  = el('login-email')
   const passEl   = el('login-password')
@@ -628,18 +637,22 @@ async function doLogin() {
     const password = passEl  ? passEl.value         : ''
     if (!email || !password) throw new Error('Inserisci email e password.')
 
+    loginDalModulo = true   // 105.7 — il SIGNED_IN che parte qui dentro non rilegge: lo fa questo login, una volta
     const { data, error } = await sb.auth.signInWithPassword({ email: email, password: password })
     if (error) throw error
 
     currentUser = data.user
+    contatoriLettiPer = data.user && data.user.id   // 105.7
     titolareCache = null   // 103 — chi entra adesso può essere un altro
     await loadAziendaId()
+    if (!currentAziendaId) contatoriLettiPer = null   // 105.7 — contatori non letti: il prossimo SIGNED_IN riprova
     updateSidebarAuth()
-    if (!(await controllaSoloTitolare())) return   // 103
+    if (!(await controllaSoloTitolare())) { contatoriLettiPer = null; return }   // 103
     loadIbanRubrica(true).catch(function () { /* lo dice la Rubrica, quando si apre */ })   // 104
     controllaLettureNuove()   // 104
     apriPaginaIniziale()      // 104.4 — «Situazione», non più «Controllo collegamento»
     await refreshDaClassificareCount()
+    refreshDaConfermareCount()   // 105.7 — prima lo faceva solo il SIGNED_IN, che durante il login adesso non rilegge
     // FASE 4 — badge delle scadenze e, se serve, la finestrella di riepilogo
     // 104.7 — un calcolo solo (letto da capo): numero rosso e finestrella dicono la stessa cosa della pagina.
     await forseMostraFinestraScadenze()
@@ -647,6 +660,7 @@ async function doLogin() {
     if (errDiv) { errDiv.style.display = 'flex' }
     if (errMsg) { errMsg.textContent = e.message || 'Errore di accesso.' }
   } finally {
+    loginDalModulo = false   // 105.7
     if (btnEl) { btnEl.disabled = false; btnEl.textContent = 'Accedi' }
   }
 }
@@ -32006,7 +32020,7 @@ window.addEventListener('beforeunload', function (ev) {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '105.6'
+var VERSIONE = '105.7'
 
 function controllaVersionePagina() {
   try {
@@ -34624,23 +34638,34 @@ document.addEventListener('DOMContentLoaded', function () {
     if (event === 'SIGNED_IN' && session && session.user) {
       // 103 — la riconferma della password rifà il login dello STESSO utente: il ruolo resta.
       if (!currentUser || currentUser.id !== session.user.id) titolareCache = null
+      // 105.7 (Disk IO) — ritorno sulla scheda, altra scheda, riconferma della password, login dal modulo, avvio: lo stesso
+      // utente con i contatori già letti (o che li sta leggendo) non rilegge niente. typeof: le prove che estraggono questo
+      // gestore da solo non hanno le tre variabili (vale come prima: si legge).
+      var gestitoAltrove = (typeof avvioInCorso !== 'undefined' && avvioInCorso) ||
+        (typeof loginDalModulo !== 'undefined' && loginDalModulo) ||
+        (typeof contatoriLettiPer !== 'undefined' && contatoriLettiPer === session.user.id)
       currentUser = session.user
+      if (gestitoAltrove) return
+      contatoriLettiPer = session.user.id
       loadAziendaId().then(async function () {
         updateSidebarAuth()
         // 104.5 correzione C4 (Fable 28.11) — chi non è titolare vede SOLO il messaggio «solo del titolare»: nessuna pagina
         // con dati dietro (sarebbero zeri), nessun conteggio. Il messaggio lo mette controllaSoloTitolare (login e riapertura);
         // se non c'è ancora, lo si mette qui.
         if (!(await leggiSeTitolare())) {
+          contatoriLettiPer = null   // 105.7 — il prossimo SIGNED_IN riprova (ruolo non letto)
           var ovT = el('solo-titolare')
           if (ovT && ovT.style.display !== 'flex') controllaSoloTitolare()
           return
         }
+        if (!currentAziendaId) contatoriLettiPer = null   // 105.7 — contatori non letti: il prossimo SIGNED_IN riprova
         refreshDaClassificareCount()
         refreshDaConfermareCount()
         refreshScadenzeCount()
         if (currentPage === 'login') apriPaginaIniziale()   // 104.4
       })
     } else if (event === 'SIGNED_OUT') {
+      contatoriLettiPer = null   // 105.7 — al prossimo accesso si rileggono
       currentUser = null
       currentAziendaId = null
       titolareCache = null   // 103
@@ -34659,12 +34684,15 @@ document.addEventListener('DOMContentLoaded', function () {
 
   // Controlla sessione esistente
   sb.auth.getSession().then(function (result) {
+    avvioInCorso = false   // 105.7 — da qui i SIGNED_IN li guarda il gestore (sopra)
     var session = result.data && result.data.session
     if (session && session.user) {
       currentUser = session.user
+      contatoriLettiPer = session.user.id   // 105.7 — i contatori li legge l'avvio, qui sotto
       loadAziendaId().then(async function () {
         updateSidebarAuth()
-        if (!(await controllaSoloTitolare())) return   // 103
+        if (!currentAziendaId) contatoriLettiPer = null   // 105.7 — contatori non letti: il prossimo SIGNED_IN riprova
+        if (!(await controllaSoloTitolare())) { contatoriLettiPer = null; return }   // 103
         loadIbanRubrica(true).catch(function () { /* lo dice la Rubrica, quando si apre */ })   // 104
         controllaLettureNuove()   // 104
         // Se l'indirizzo chiede una schermata precisa si apre quella, altrimenti
@@ -34680,6 +34708,7 @@ document.addEventListener('DOMContentLoaded', function () {
       showPage('login')
     }
   }).catch(function () {
+    avvioInCorso = false   // 105.7
     showPage('login')
   })
 
