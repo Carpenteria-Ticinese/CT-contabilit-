@@ -289,6 +289,13 @@ function annotaEsitoScrittura(chiave, errore) {
   if (errore) scrittureFalliteInAttesa[k] = String(errore)
   else delete scrittureFalliteInAttesa[k]
 }
+// r6 (R11c) — un salvataggio che sa di NON essere riuscito anche se dopo scrive ancora con la stessa chiave (es. le rate della
+// bozza: le nuove rifiutate, si rimettono le vecchie e quella scrittura riesce). Una chiave sua: nessuna scrittura la toglie.
+var numeroNonRiuscito = 0
+function salvataggioNonRiuscito(cosa, errore) {
+  if (!uscitaAspettaSalvataggi) return
+  scrittureFalliteInAttesa['!' + cosa + ':' + (++numeroNonRiuscito)] = String((errore && errore.message) || errore || cosa)
+}
 // r5 (R12) — un salvataggio in più passi con una LETTURA in mezzo (es. «💾 Salva bozza»: testata scritta, righe di prima lette,
 // righe nuove scritte): durante la lettura non c'è nessuna scrittura in viaggio, ma il salvataggio è aperto. Si segna qui.
 var salvataggiAperti = {}, numeroSalvataggio = 0
@@ -399,12 +406,16 @@ function mostraAvvisoUscitaSenzaSalvataggio(si) {
   if (!dove || typeof dove.insertAdjacentHTML !== 'function') return
   var righe = []
   var falliti = Object.keys(scrittureFalliteInAttesa).map(function (k) { return scrittureFalliteInAttesa[k] })
+  // r6 (R14) — sulla pagina di accesso una frase fissa: il testo dell'errore del database può contenere il numero di un
+  // documento, e dopo «Esci» lì non deve restare niente della ditta. Il dettaglio va solo nella console.
   if (si === 'fallito' || falliti.length) {
-    var msg = falliti.length ? String(falliti[0]).slice(0, 160) : ''
-    righe.push('<span><strong>Un salvataggio NON è riuscito</strong>' + (msg ? ': «' + esc(msg) + '»' : '') + '.</span>')
+    if (falliti.length) { try { console.warn('Uscita: salvataggio non riuscito —', falliti.join(' | ')) } catch (_) {} }
+    righe.push('<span><strong>Un salvataggio NON è riuscito:</strong> riapri l\'app e controlla l\'ultimo documento.</span>')
   }
-  if (si === 'scaduto') righe.push('<span><strong>Sei uscito, ma un salvataggio non ha risposto in ' + Math.round(ATTESA_SALVATAGGI_USCITA_MS / 1000) + ' secondi.</strong></span>')
-  righe.push('<span>Quando rientri controlla l\'ultimo documento che stavi salvando: potrebbe non essere completo.</span>')
+  if (si === 'scaduto') {
+    righe.push('<span><strong>Sei uscito, ma un salvataggio non ha risposto in ' + Math.round(ATTESA_SALVATAGGI_USCITA_MS / 1000) + ' secondi.</strong></span>')
+    righe.push('<span>Quando rientri controlla l\'ultimo documento che stavi salvando: potrebbe non essere completo.</span>')
+  }
   dove.insertAdjacentHTML('beforebegin', '<div id="login-avviso-uscita" class="avviso-tasto" role="alert" style="margin-bottom:16px">' +
     '<span aria-hidden="true">⚠️</span> ' + righe.join(' ') + '</div>')
   scrittureFalliteInAttesa = {}
@@ -27600,6 +27611,7 @@ async function scriviPianoRate(tabella, id, righe) {
       eIns = error || null
     } catch (e) { eIns = e || new Error('scrittura delle rate non riuscita') }
     if (eIns) {
+      if (typeof salvataggioNonRiuscito === 'function') salvataggioNonRiuscito('rate', eIns)   // r6 (R11c)
       var err = new Error((eIns && eIns.message) || String(eIns))
       err.code = eIns && eIns.code
       err.ripristino = await rimettiRateVecchie(vecchie || [], tabella, id)
