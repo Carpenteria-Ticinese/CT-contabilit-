@@ -617,9 +617,14 @@ function tastoPasswordLogin(ev) {
 // «Scadenze») leggono tabelle intere, anche spese e regia dell'App Cantieri. La libreria di Supabase manda «SIGNED_IN»
 // anche a ogni ritorno sulla scheda (e lo passa alle altre schede aperte) e alla riconferma della password: prima, ogni
 // volta, si rileggeva tutto. Adesso i contatori si leggono una volta per accesso (login dal modulo, o apertura con la
-// sessione già attiva); dopo, solo dopo un salvataggio che li cambia (come prima) o con «🔄 Aggiorna» in «Da classificare».
+// sessione già attiva) e di nuovo al primo SIGNED_IN di un giorno nuovo (scheda aperta da ieri: il numero rosso delle
+// «Scadenze» non resta quello di ieri). In mezzo ogni numero si rilegge come prima: dopo un salvataggio che lo cambia, o
+// aprendo la sua pagina («Da classificare» e il suo «🔄 Aggiorna» → «Da classificare»; «Fatture d'acquisto» → «Da confermare»;
+// «Scadenze» → il numero rosso).
 var contatoriLettiPer = null   // id dell'utente per cui i contatori sono già letti (o in lettura); null = da leggere
+var contatoriLettiIl = null    // giorno (oggiISO, Zurigo) di quella lettura
 var loginDalModulo = false     // doLogin in corso: il SIGNED_IN del suo signInWithPassword lo gestisce doLogin
+function giornoDeiContatori() { try { return oggiISO() } catch (_) { return new Date().toDateString() } }
 var avvioInCorso = true        // controllo della sessione all'apertura (getSession) non ancora finito: l'avvio fa tutto lui
 
 async function doLogin() {
@@ -643,6 +648,7 @@ async function doLogin() {
 
     currentUser = data.user
     contatoriLettiPer = data.user && data.user.id   // 105.7
+    contatoriLettiIl = typeof giornoDeiContatori === 'function' ? giornoDeiContatori() : null
     titolareCache = null   // 103 — chi entra adesso può essere un altro
     await loadAziendaId()
     if (!currentAziendaId) contatoriLettiPer = null   // 105.7 — contatori non letti: il prossimo SIGNED_IN riprova
@@ -676,6 +682,8 @@ async function doLogout() {
   try {
     await sb.auth.signOut()
   } catch (_) { /* ignora errori di logout */ }
+  // 105.7 (controllo separato, riserva 2) — anche se signOut non è riuscito (rete: niente SIGNED_OUT), al prossimo accesso si rilegge
+  contatoriLettiPer = null; contatoriLettiIl = null; loginDalModulo = false
   currentUser = null
   currentAziendaId = null
   titolareCache = null   // 103
@@ -34636,17 +34644,22 @@ document.addEventListener('DOMContentLoaded', function () {
   // Ascolta cambi auth
   sb.auth.onAuthStateChange(function (event, session) {
     if (event === 'SIGNED_IN' && session && session.user) {
+      var utentePrima = currentUser   // 105.7
       // 103 — la riconferma della password rifà il login dello STESSO utente: il ruolo resta.
       if (!currentUser || currentUser.id !== session.user.id) titolareCache = null
       // 105.7 (Disk IO) — ritorno sulla scheda, altra scheda, riconferma della password, login dal modulo, avvio: lo stesso
-      // utente con i contatori già letti (o che li sta leggendo) non rilegge niente. typeof: le prove che estraggono questo
-      // gestore da solo non hanno le tre variabili (vale come prima: si legge).
+      // utente (già in memoria) con i contatori già letti OGGI (o che li sta leggendo) non rilegge niente. Giorno nuovo, o
+      // nessun utente in memoria (uscita senza SIGNED_OUT): si legge come prima. typeof: le prove che estraggono questo
+      // gestore da solo non hanno le variabili (vale come prima: si legge).
+      var giaLettiOggi = typeof contatoriLettiPer !== 'undefined' && contatoriLettiPer === session.user.id &&
+        !!utentePrima && utentePrima.id === session.user.id &&
+        (typeof contatoriLettiIl === 'undefined' || typeof giornoDeiContatori !== 'function' || contatoriLettiIl === giornoDeiContatori())
       var gestitoAltrove = (typeof avvioInCorso !== 'undefined' && avvioInCorso) ||
-        (typeof loginDalModulo !== 'undefined' && loginDalModulo) ||
-        (typeof contatoriLettiPer !== 'undefined' && contatoriLettiPer === session.user.id)
+        (typeof loginDalModulo !== 'undefined' && loginDalModulo) || giaLettiOggi
       currentUser = session.user
       if (gestitoAltrove) return
       contatoriLettiPer = session.user.id
+      contatoriLettiIl = typeof giornoDeiContatori === 'function' ? giornoDeiContatori() : null
       loadAziendaId().then(async function () {
         updateSidebarAuth()
         // 104.5 correzione C4 (Fable 28.11) — chi non è titolare vede SOLO il messaggio «solo del titolare»: nessuna pagina
@@ -34689,6 +34702,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (session && session.user) {
       currentUser = session.user
       contatoriLettiPer = session.user.id   // 105.7 — i contatori li legge l'avvio, qui sotto
+      contatoriLettiIl = giornoDeiContatori()
       loadAziendaId().then(async function () {
         updateSidebarAuth()
         if (!currentAziendaId) contatoriLettiPer = null   // 105.7 — contatori non letti: il prossimo SIGNED_IN riprova
