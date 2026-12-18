@@ -12889,17 +12889,17 @@ function statoAcquistoBadge(stato) {
   return badgePagamento('uscita', stato)
 }
 
+// 105.7 (Umberto, 18.12: «Acquisti» troppo larga, «Elimina» e l'importo uscivano dal bordo) — fuori restano
+// «✅ Conferma» (se c'è da confermare), «👁 Apri», «✏️ Modifica», «💳 Paga»; l'allegato, «🗑️ Elimina pagamento» e
+// «🚫 Annulla» stanno nel menu «⋯ Altro» della riga. Le azioni sono LE STESSE di prima, con le stesse condizioni
+// (stesse funzioni, stessi comandi): il menu non dà a nessuno un'azione che prima non aveva. «⚠️ Doppione?» è un
+// avviso, non un'azione: va accanto al fornitore (prima colonna), sempre in vista.
 function acquistiRowActions(a) {
   var pagato = a.stato_pagamento === 'pagato'
-  return (daConfermare(a)
+  var fuori = (daConfermare(a)
       ? '<button class="icon-btn conferma" onclick="event.stopPropagation(); confermaAcquisto(\'' +
         esc(a.id) + '\')" title="Controlla data e importo, poi conferma">✅ Conferma</button>'
       : '') +
-    // 89·4 — la ricevuta cartacea segnata non è «nessun allegato»: lo dice.
-    (a.giustificativo_cartaceo && !contaAllegati('tm_conta_fatture_acquisto', a.id)
-      ? '<span class="alleg-cartaceo" title="' + esc(a.giustificativo_posizione || '') + '">📄 Ricevuta cartacea</span>'
-      : badgeAllegati('tm_conta_fatture_acquisto', a.id, 'acquisti-list-banner')) +
-    spiaDoppione(a) +
     // FASE 29 — «Apri» guarda, «Modifica» cambia. Prima c'era solo la seconda.
     '<button class="icon-btn" title="Apri in sola lettura" onclick="event.stopPropagation(); viewAcquisto(\'' + a.id + '\')">👁 Apri</button>' +
     '<button class="icon-btn classify" onclick="event.stopPropagation(); editAcquisto(\'' + a.id + '\')">✏️ Modifica</button>' +
@@ -12908,10 +12908,120 @@ function acquistiRowActions(a) {
       // pagato in un colpo: l'importo va scelto, puo' essere un acconto.
       ? ''
       // v51 — l'icona da sola non diceva niente: ora ha la parola, come tutto.
-      : '<button class="icon-btn incasso" title="Registra un pagamento su questa fattura" onclick="event.stopPropagation(); apriRegistraPagamento(\'tm_conta_fatture_acquisto\', \'' + a.id + '\', ' + (safeNum(a.importo) || 0) + ', \'uscita\', \'' + esc(String(a.fornitore || '').replace(/\x27/g, '')) + '\')">💳 Paga</button>') +
+      : '<button class="icon-btn incasso" title="Registra un pagamento su questa fattura" onclick="event.stopPropagation(); apriRegistraPagamento(\'tm_conta_fatture_acquisto\', \'' + a.id + '\', ' + (safeNum(a.importo) || 0) + ', \'uscita\', \'' + esc(String(a.fornitore || '').replace(/\x27/g, '')) + '\')">💳 Paga</button>')
+  var avvisoId = 'acq-avviso-' + a.id
+  var nelMenu =
+    // 89·4 — la ricevuta cartacea segnata non è «nessun allegato»: lo dice.
+    // 105.7 — l'avviso di un allegato che non si apre va nella riga, accanto al tasto (prima in cima alla pagina).
+    (a.giustificativo_cartaceo && !contaAllegati('tm_conta_fatture_acquisto', a.id)
+      ? '<span class="alleg-cartaceo" title="' + esc(a.giustificativo_posizione || '') + '">📄 Ricevuta cartacea</span>'
+      : badgeAllegati('tm_conta_fatture_acquisto', a.id, avvisoId)) +
     // 52·E — come sulle fatture di vendita.
     bottoneAnnullaUltimo('tm_conta_fatture_acquisto', a.id, a.valuta) +
     '<button class="icon-btn danger" title="Annulla la fattura (con il motivo): resta nella storia" onclick="event.stopPropagation(); annullaAcquisto(\'' + a.id + '\')">🚫 Annulla</button>'
+  return '<div class="acq-azioni" onkeydown="tastoMenuAltro(event)">' + fuori + menuAltroHtml(a.id, nelMenu) +
+    '<div class="acq-riga-avviso" id="' + esc(avvisoId) + '" role="status" aria-live="polite"></div>' +
+  '</div>'
+}
+
+// ── 105.7 — il menu «⋯ Altro» di una riga ──────────────────────────────────
+// Si apre SOTTO i tasti, dentro la cella (non sopra la tabella: lì verrebbe tagliato dal contenitore che scorre).
+// Un menu aperto alla volta. Si chiude con Esc (il cursore torna sul tasto), con un clic fuori o con un altro clic sul tasto.
+function menuAltroHtml(chiave, voci) {
+  var id = 'acq-altro-' + chiave
+  return '<button type="button" class="icon-btn acq-altro-tasto" aria-expanded="false" aria-controls="' + esc(id) + '" ' +
+      'title="Allegato, elimina pagamento, annulla" onclick="event.stopPropagation(); apriChiudiMenuAltro(this)">⋯ Altro</button>' +
+    '<div class="acq-altro-menu" id="' + esc(id) + '" hidden onclick="event.stopPropagation()">' + voci + '</div>'
+}
+function chiudiMenuAltro(tasto, rimettiCursore) {
+  if (!tasto) return
+  var m = el(tasto.getAttribute('aria-controls'))
+  if (m) m.hidden = true
+  tasto.setAttribute('aria-expanded', 'false')
+  if (rimettiCursore) tasto.focus()
+}
+function menuAltroAperti() {
+  return Array.prototype.slice.call(document.querySelectorAll('.acq-altro-tasto[aria-expanded="true"]'))
+}
+function apriChiudiMenuAltro(tasto) {
+  installaChiusuraMenuAltro()
+  var aperto = tasto.getAttribute('aria-expanded') === 'true'
+  menuAltroAperti().forEach(function (t) { chiudiMenuAltro(t, false) })
+  if (aperto) return
+  var m = el(tasto.getAttribute('aria-controls'))
+  if (!m) return
+  m.hidden = false
+  tasto.setAttribute('aria-expanded', 'true')
+}
+// Esc dentro la riga (sul tasto o su una voce del menu).
+function tastoMenuAltro(e) {
+  if (!e || e.key !== 'Escape') return
+  var t = menuAltroAperti()[0]
+  if (!t) return
+  e.preventDefault(); e.stopPropagation()
+  chiudiMenuAltro(t, true)
+}
+var chiusuraMenuAltroPronta = false
+function installaChiusuraMenuAltro() {
+  if (chiusuraMenuAltroPronta) return
+  chiusuraMenuAltroPronta = true
+  document.addEventListener('click', function (e) {
+    menuAltroAperti().forEach(function (t) {
+      var m = el(t.getAttribute('aria-controls'))
+      if (e.target === t || t.contains(e.target) || (m && m.contains(e.target))) return
+      chiudiMenuAltro(t, false)
+    })
+  })
+  // Esc con il cursore altrove (Safari non mette il cursore sul tasto cliccato). Se è aperta una finestra, Esc è suo.
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || (typeof modaleAperta === 'function' && modaleAperta())) return
+    var t = menuAltroAperti()[0]
+    if (!t) return
+    chiudiMenuAltro(t, true)
+  })
+}
+
+// ── 105.7 — la nota lunga: al massimo 2 righe, poi «… mostra tutto» (apre il testo intero, «▲ mostra meno» lo richiude) ──
+// Il tasto compare solo se la nota supera davvero 2 righe: si misura dopo il disegno e quando cambia la larghezza.
+function notaCortaHtml(testoHtml) {
+  return '<div class="nota-riga nota-corta">' +
+    '<div class="nota-corta-testo">' + testoHtml + '</div>' +
+    '<button type="button" class="link-btn nota-corta-tasto" hidden aria-expanded="false" ' +
+      'onclick="event.stopPropagation(); apriChiudiNota(this)">… mostra tutto</button>' +
+  '</div>'
+}
+function apriChiudiNota(b) {
+  var box = b && b.closest ? b.closest('.nota-corta') : null
+  if (!box) return
+  var aperta = !box.classList.contains('aperta')
+  box.classList.toggle('aperta', aperta)
+  b.setAttribute('aria-expanded', aperta ? 'true' : 'false')
+  b.textContent = aperta ? '▲ mostra meno' : '… mostra tutto'
+}
+function misuraNoteCorte(radice) {
+  var r = radice || document
+  Array.prototype.forEach.call(r.querySelectorAll('.nota-corta'), function (box) {
+    var t = box.querySelector('.nota-corta-testo'), b = box.querySelector('.nota-corta-tasto')
+    if (!t || !b || box.classList.contains('aperta')) return
+    if (!t.clientHeight) return   // pagina nascosta: si misura quando si vede (ResizeObserver qui sotto)
+    b.hidden = !(t.scrollHeight > t.clientHeight + 1)
+  })
+}
+var noteCortePronte = false, noteCorteTimer = null
+function preparaNoteCorte(idBox) {
+  var box = el(idBox)
+  if (!box) return
+  misuraNoteCorte(box)
+  if (noteCortePronte) return
+  noteCortePronte = true
+  // larghezza che cambia (finestra, telefono girato) o pagina che torna visibile: si rimisura poco dopo, una volta sola
+  // (mostrare il tasto cambia l'altezza: farlo dentro la risposta dell'osservatore darebbe «ResizeObserver loop»)
+  var dopo = function () {
+    clearTimeout(noteCorteTimer)
+    noteCorteTimer = setTimeout(function () { var b2 = el(idBox); if (b2) misuraNoteCorte(b2) }, 40)
+  }
+  window.addEventListener('resize', dopo)
+  if (typeof ResizeObserver === 'function') new ResizeObserver(dopo).observe(box)
 }
 
 function clearAcquistiSearch() {
@@ -13068,9 +13178,9 @@ function renderAcquistiTable() {
     return { data: a.data, html: '<tr id="acq-riga-' + esc(a.id) + '" class="row-clickable' + (daConfermare(a) ? ' riga-da-confermare' : '') + (inBozza(a) ? ' riga-bozza' : '') + (chiusoA ? ' riga-chiusa' : '') +
       (a.origine === 'import_ai' ? ' riga-orig-ai' : '') +   // 86
       '" onclick="viewAcquisto(\'' + a.id + '\')">' +
-      '<td>' + esc(a.fornitore || '') + spiaDaConfermare(a) + spiaBozza(a) + (chiusoA ? segnoChiuso() : '') +   // 89·4
+      '<td>' + esc(a.fornitore || '') + spiaDaConfermare(a) + spiaBozza(a) + spiaDoppione(a) + (chiusoA ? segnoChiuso() : '') +   // 89·4; 105.7 — «⚠️ Doppione?» qui, sempre in vista
         (a.origine === 'import_ai' ? '<div><span class="orig-etichetta orig-ai">🤖 letta dall\'AI</span></div>' : '<div class="dim nota-riga">✍️ caricata a mano</div>') +   // 104
-        (a.note ? '<div class="nota-riga">📝 Nota: ' + esc(a.note) + '</div>' : '') + avvisoFatturaDoppiaHtml(legamiDoppie, a.id) + '</td>' +   // 104
+        (a.note ? notaCortaHtml('📝 Nota: ' + esc(a.note)) : '') + avvisoFatturaDoppiaHtml(legamiDoppie, a.id) + '</td>' +   // 104; 105.7 — 2 righe, poi «… mostra tutto»
       '<td class="dim">' + esc(a.numero_fornitore || '—') + '</td>' +
       '<td class="dim">' + esc(fmtDate(a.data)) + '</td>' +
       '<td class="num">' + fmtImporto(a.importo, a.valuta) + ivaSub + '</td>' +
@@ -13084,10 +13194,12 @@ function renderAcquistiTable() {
     .sort(function (x, y) { return String(y.data || '').localeCompare(String(x.data || '')) })
     .map(function (r) { return r.html }).join('')
   html('acquisti-table', '<div class="table-wrap"><table><thead><tr>' +
-    '<th>Fornitore o spesa</th><th style="width:130px">Numero o tipo</th><th style="width:100px">Data</th>' +
-    '<th style="width:130px;text-align:right">Importo</th><th style="width:120px">Stato</th>' +
-    '<th style="width:150px">Cantiere</th><th style="width:170px">Azioni</th>' +
+    // 105.7 — colonne ripartite di nuovo: più posto a fornitore, stato e azioni («👁 Apri ✏️ Modifica» in una riga), meno a numero e cantiere
+    '<th>Fornitore o spesa</th><th style="width:110px">Numero o tipo</th><th style="width:95px">Data</th>' +
+    '<th style="width:130px;text-align:right">Importo</th><th style="width:140px">Stato</th>' +
+    '<th style="width:120px">Cantiere</th><th style="width:190px">Azioni</th>' +
     '</tr></thead><tbody>' + rows + '</tbody></table></div>')
+  preparaNoteCorte('acquisti-table')   // 105.7 — «… mostra tutto» solo sulle note più lunghe di 2 righe
 }
 
 // ── IVA sulle fatture d'acquisto (IVA inclusa nel totale) ────────────────────
@@ -15049,7 +15161,12 @@ function allegatoNomeFile(path) {
 
 // Avviso leggibile: banner se disponibile, altrimenti alert. Mai silenzioso.
 function avvisoAllegato(bannerId, tipo, msg) {
-  if (bannerId && el(bannerId)) showFattureBanner(bannerId, tipo, msg)
+  if (bannerId && el(bannerId)) {
+    showFattureBanner(bannerId, tipo, msg)
+    // 105.7 — l'avviso nella riga di «Acquisti», accanto al tasto: si porta in vista per intero (nella colonna stretta è alto)
+    var box = el(bannerId)
+    if (/^acq-avviso-/.test(bannerId) && box.scrollIntoView) box.scrollIntoView({ block: 'nearest' })
+  }
   else window.alert(msg)
 }
 
@@ -23091,12 +23208,14 @@ function testoCantiereRigaSpesa(m) {
   return 'Cantiere: ' + cantiereSpesaTesto(m)
 }
 // La nota: quella della classificazione, e quella di Cantieri se è diversa. Là non si scrive mai.
-function notaRigaSpesaHtml(m) {
+// 105.7 — corta = true (solo l'elenco «Acquisti»): ogni nota al massimo 2 righe, poi «… mostra tutto».
+function notaRigaSpesaHtml(m, corta) {
   if (!m || m.origine_tipo !== 'spesa') return ''
   var orig = String(m.note_cantiere || '').trim()
   var mia = m._class ? String(notaSenzaImporto(m._class.note)).trim() : ''
-  return (mia ? '<div class="nota-riga">📝 Nota: ' + esc(mia) + '</div>' : '') +
-    ((orig && orig !== mia) ? '<div class="nota-riga">🏗️ Nota di Cantieri: ' + esc(orig) + '</div>' : '')
+  var nota = function (t) { return corta ? notaCortaHtml(t) : '<div class="nota-riga">' + t + '</div>' }
+  return (mia ? nota('📝 Nota: ' + esc(mia)) : '') +
+    ((orig && orig !== mia) ? nota('🏗️ Nota di Cantieri: ' + esc(orig)) : '')
 }
 // «Già classificati»: di base le ultime classificate (proposta del 12.10).
 var ordineGiaClassificati = 'classificazione'
@@ -23237,13 +23356,13 @@ function rigaSpesaElencoHtml(m, legami) {
     '<td><div class="mov-desc">' + esc(m.descrizione) + '</div>' +
       '<div>' + etichettaOrigineHtml(m) + '</div>' +
       (m._tipo_spesa ? '<div class="dim nota-riga">' + esc(m._tipo_spesa) + '</div>' : '') +
-      notaRigaSpesaHtml(m) + avvisoFatturaDoppiaHtml(legami || {}, m.origine_id) + giustificativoRigaHtml(m, !!m._class) + '</td>' +
+      notaRigaSpesaHtml(m, true) + avvisoFatturaDoppiaHtml(legami || {}, m.origine_id) + giustificativoRigaHtml(m, !!m._class) + '</td>' +   // 105.7 — 2 righe
     '<td class="dim">' + esc(m._tipo_doc || 'Scontrino') + '</td>' +
     '<td class="dim">' + esc(fmtDate(m.data)) + '</td>' +
     '<td class="num">' + fmtImporto(importoSpesa(m), m.valuta) + importoAppCantieriHtml(m) + '</td>' +
     '<td>' + (m._class ? '✅ Classificata' : '🏷 Da classificare') + '</td>' +
     '<td>' + esc(cantiere) + '</td>' +
-    '<td class="row-actions">' + azioni + '</td>' +
+    '<td class="row-actions"><div class="acq-azioni">' + azioni + '</div></td>' +   // 105.7 — stessa cella delle fatture
   '</tr>'
 }
 function apriSpesaElenco(id) {

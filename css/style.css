@@ -4017,7 +4017,7 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 .sconto-diverso { margin-top: 8px; max-width: 100%; box-sizing: border-box; }
 .sconto-diverso > span:not([aria-hidden]) { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 /* 105 (prova d'uso 10.12) — a 1366 px «🚫 Annulla» finiva fuori dalla tabella (taglio a destra): i tasti degli acquisti vanno a capo. */
-@media (max-width: 1700px) { #acquisti-table td.row-actions { flex-wrap: wrap; white-space: normal; min-width: 170px; } }   /* sugli schermi larghi restano in fila */
+/* 105.7 — sostituita dalle regole «Acquisti troppo larga» in fondo al file (i tasti stanno in .acq-azioni, che va a capo). */
 /* 105.5 — «Pagamento unico» / «📅 A rate» nel modulo della fattura: due scelte grandi, da toccare anche coi guanti. */
 .scelta-pagamento { display: flex; flex-wrap: wrap; gap: 10px; }
 .scelta-pag-voce { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 14px; border: 1px solid var(--border, #ccc);
@@ -4056,4 +4056,60 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
   .senza-ore-largo { display: none; }
   .senza-ore.senza-ore-stretto { display: block; width: auto; white-space: normal; margin-top: 4px; }
   .senza-ore-totale.senza-ore-stretto { display: block; white-space: normal; }
+}
+
+/* 105.7 (Umberto, 18.12: «Acquisti» troppo larga) — niente si taglia, niente scorrimento di lato a 1366, 1600, 1920 e 960 px.
+   La cella delle azioni torna una cella di tabella (con display:flex la tabella non sapeva più quanto è larga);
+   i tasti stanno in .acq-azioni e vanno a capo. «⋯ Altro» si apre SOTTO i tasti, dentro la cella. */
+@media (min-width: 701px) {
+  #acquisti-table td.row-actions { display: table-cell; white-space: normal; vertical-align: top; }
+}
+.acq-azioni { display: flex; flex-wrap: wrap; gap: 4px; align-items: flex-start; }
+.acq-azioni > .icon-btn { white-space: nowrap; }
+.acq-altro-tasto { font-weight: 600; }
+.acq-altro-tasto[aria-expanded="true"] { background: var(--primary-lt); color: var(--primary); border-color: #a9c8f0; }
+.acq-altro-menu { flex: 1 1 100%; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 4px;
+  padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-sizing: border-box; }
+.acq-altro-menu[hidden] { display: none; }
+.acq-altro-menu .icon-btn, .acq-altro-menu .alleg-nessuno, .acq-altro-menu .alleg-cartaceo { white-space: normal; text-align: left; line-height: 1.25; overflow-wrap: anywhere; }
+.acq-altro-menu .icon-btn.elimina-pag { display: flex; }
+.acq-altro-menu .elimina-pag-dettaglio { white-space: normal; }
+.acq-riga-avviso { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
+.acq-riga-avviso:empty { display: none; }
+.acq-riga-avviso .fase-banner { margin: 2px 0 0; font-size: 13px; }
+/* la nota: 2 righe, poi «… mostra tutto» */
+.nota-corta-testo { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.nota-corta.aperta .nota-corta-testo { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
+.nota-corta-tasto { font-size: 14px; padding: 2px 0; margin: 2px 0 0; }
+.nota-corta-tasto[hidden] { display: none; }
+/* la descrizione di una spesa va a capo invece di finire con «…» */
+#acquisti-table .mov-desc { white-space: normal; max-width: none; overflow-wrap: anywhere; }
+/* le celle vanno a capo invece di allargare la tabella: stato lungo («Pagato in parte — residuo …»), numeri senza spazi */
+#acquisti-table td { overflow-wrap: anywhere; }
+#acquisti-table td .badge { white-space: normal; }
+/* Finestra fra 701 e 1279 px (es. a metà schermo, 960 px, con il menu a sinistra restano ~600 px): 7 colonne non ci stanno.
+   Ogni riga diventa una scheda: fornitore sopra, poi Numero · Data · Importo · Stato · Cantiere in fila (con il nome sopra),
+   sotto le azioni. Sotto 700 px resta la scheda del telefono (104). */
+@media (min-width: 701px) and (max-width: 1279px) {
+  #acquisti-table .table-wrap { overflow: visible; }
+  #acquisti-table table, #acquisti-table tbody { display: block; width: 100%; min-width: 0; }
+  #acquisti-table thead { display: none; }
+  #acquisti-table tbody tr { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); column-gap: 0;
+    border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; padding: 8px 6px; }
+  #acquisti-table td { display: block; min-width: 0; padding: 3px 8px; border: 0; text-align: left; white-space: normal; }
+  #acquisti-table td:first-child, #acquisti-table td.row-actions { grid-column: 1 / -1; }
+  #acquisti-table td:nth-child(2)::before { content: 'Numero o tipo'; }
+  #acquisti-table td:nth-child(3)::before { content: 'Data'; }
+  #acquisti-table td:nth-child(4)::before { content: 'Importo'; }
+  #acquisti-table td:nth-child(5)::before { content: 'Stato'; }
+  #acquisti-table td:nth-child(6)::before { content: 'Cantiere'; }
+  #acquisti-table td:nth-child(n+2):nth-child(-n+6)::before { display: block; color: var(--text2); font-size: 11px; font-weight: 600;
+    letter-spacing: .05em; text-transform: uppercase; font-family: inherit; margin-bottom: 2px; }
+  #acquisti-table td.row-actions { display: block; margin-top: 4px; }
+}
+@media (max-width: 700px) {
+  #acquisti-table td.row-actions > .acq-azioni { flex: 1 1 100%; min-width: 0; }
+  #acquisti-table .acq-azioni { gap: 6px; }
+  #acquisti-table .acq-azioni .icon-btn { min-height: 44px; }
+  .nota-corta-tasto { min-height: 40px; }
 }
