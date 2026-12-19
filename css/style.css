@@ -3199,6 +3199,10 @@ tr.riga-fuori-cantiere td {
 /* l'avviso sotto la rata: dentro lo schermo anche quando la tabella scorre di lato (telefono) */
 .avviso-rata { margin: 4px 0; position: sticky; left: 10px; box-sizing: border-box; white-space: normal; }
 @media (max-width: 700px) { .avviso-rata { max-width: calc(100vw - 92px); } }
+/* 105.6 ottavo giro (R2): a ogni larghezza (iPad 768 e 1024 compresi) l'avviso è largo al massimo quanto la parte visibile della tabella
+   delle rate, il testo va a capo. Il contenitore che scorre di lato fa da misura (100cqw = la sua larghezza). Senza «cqw» resta la regola sopra. */
+.acc-wrap { container-type: inline-size; }
+@supports (width: 1cqw) { .acc-wrap .avviso-rata { max-width: calc(100cqw - 20px); } }
 /* 105.6 (sesto giro): uscire dalla scheda con rate non salvate — i tre tasti per decidere, grandi */
 .avviso-uscita-scheda { margin: 8px 0; }
 .avviso-uscita-scheda-tasti { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 100%; }

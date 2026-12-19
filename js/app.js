@@ -21374,6 +21374,8 @@ async function apriDocumentoScadenza(tabella, id) {
 }
 
 async function apriDocumentoDaCantiere(tabella, id) {
+  // ottavo giro (R1) — rata cambiata e non salvata: si chiede PRIMA; dopo la scelta si apre proprio il documento premuto (non l'elenco)
+  if (typeof fermaUscitaScheda === 'function' && fermaUscitaScheda(tastoUscita(), function () { apriDocumentoDaCantiere(tabella, id) })) return
   try { await apriDocumentoContabile(tabella, id) }
   catch (e) { showCantieriBanner('err', 'Impossibile aprire il documento: ' + (e.message || e)) }
 }
@@ -24661,6 +24663,8 @@ function chiudiElencoCantiere() {
 }
 
 function vaiAlCostoOrario() {
+  // ottavo giro (R1) — dalla scheda con una rata non salvata: si chiede PRIMA; dopo la scelta si va proprio al campo del costo orario
+  if (typeof fermaUscitaScheda === 'function' && fermaUscitaScheda(tastoUscita(), vaiAlCostoOrario)) return
   showPage('impostazioni')
   initImpostazioniPage().then(function () {
     var e = el('imp-costo-orario')
@@ -35144,7 +35148,7 @@ function variantiHtml(c) {
   var sommaVar = c.varianti.reduce(function (t, v) { return t + (safeNum(v.importo) || 0) }, 0)
   return '<div class="card-title" style="margin-top:6px">➕➖ Varianti ' +
       titoloConto(c.varianti.length, sommaVar) + ' <span class="dim">(' + IVA_ESCL + ')</span></div>' +
-    '<div class="table-wrap"><table class="acc-tabella">' +
+    '<div class="table-wrap acc-wrap"><table class="acc-tabella">' +
       '<thead><tr><th>Data</th><th>Descrizione</th><th class="num">Importo ±</th><th></th></tr></thead>' +
       '<tbody>' + (righe || '<tr><td colspan="4" class="dim">Nessuna variante.</td></tr>') +
       '<tr class="acc-nuova">' +
@@ -35189,7 +35193,7 @@ function accontiHtml(c, t) {
     : ''
   return '<div class="card-title" style="margin-top:16px">🧾 Rate d\'acconto ' +
       conto + ' <span class="dim">(' + IVA_ESCL + ')</span></div>' +
-    '<div class="table-wrap"><table class="acc-tabella">' +
+    '<div class="table-wrap acc-wrap"><table class="acc-tabella">' +
       '<thead><tr><th>N.</th><th>Descrizione</th><th class="num">Importo</th><th>Stato</th><th></th></tr></thead>' +
       '<tbody>' + (righe || '<tr><td colspan="5" class="dim">Nessuna rata scritta.</td></tr>') +
       rigaNuovaRataHtml(c, prossimo) +   // 90 — tipo, testo proposto, termine con la data
@@ -35914,7 +35918,7 @@ function bloccoNoteCreditoHtml(c) {
   }).join('')
   return '<div class="card-title" style="margin-top:16px">↩️ Note di credito emesse ' +
       titoloConto(lista.length, -stornoContratto(c)) + ' <span class="dim">(' + IVA_ESCL + ')</span></div>' +
-    '<div class="table-wrap"><table class="acc-tabella">' +
+    '<div class="table-wrap acc-wrap"><table class="acc-tabella">' +
       '<thead><tr><th>Numero</th><th>Data</th><th>Storna</th><th class="num">Importo</th></tr></thead>' +
       '<tbody>' + righe + '</tbody></table></div>' +
     '<div class="cant-sub">Una nota di credito abbassa il <strong>già fatturato</strong>: è il motivo per cui ' +
@@ -36689,7 +36693,7 @@ async function salvaRataUnaVolta(id) {
   try {
     esito = await salvaRataNelDatabase(id)
   } catch (e) {
-    esito = { tipo: 'err', testo: 'Rata NON salvata: ' + (e.message || e) + '. Ricarica la pagina (Ctrl+F5) per vedere cosa c\'è nel database.' }
+    esito = { tipo: 'err', testo: 'Rata NON salvata: ' + (e.message || e) + '. Ricarica la pagina per vedere cosa c\'è nel database.' }
   } finally {
     fineSalvataggio(chiaveTasto)
   }
@@ -36700,7 +36704,7 @@ async function salvaRataUnaVolta(id) {
 }
 async function salvaRataNelDatabase(id) {
   var t = trovaAcconto(id)
-  if (!t) return { tipo: 'err', testo: 'Rata non trovata: ricarica la pagina (Ctrl+F5). Niente è stato salvato.' }
+  if (!t) return { tipo: 'err', testo: 'Rata non trovata: ricarica la pagina. Niente è stato salvato.' }
   var a = t.a, pre = 'acc-e-' + id, n = 'Rata n. ' + a.ordine
   // sesto giro — rata fatturata (o con la fattura annullata): si corregge solo il testo; importo, tipo, termine e sconto mai
   var bloccata = a.stato !== 'da_fatturare' || (typeof accontoAnnullato === 'function' && accontoAnnullato(a))
@@ -36758,11 +36762,11 @@ async function rataNelDatabase(id) {
     const { data, error } = await sb.from('tm_conta_cantiere_acconti').select('descrizione, importo, tipo, termine_giorni').eq('id', id)
     if (error) throw error
     var r = (data || [])[0]
-    if (!r) return 'Nel database la rata non c\'è più: ricarica la pagina (Ctrl+F5).'
+    if (!r) return 'Nel database la rata non c\'è più: ricarica la pagina.'
     return 'Nel database resta: importo ' + fmtNumIt(r.importo) + ' CHF, testo «' + (r.descrizione || '') + '»' +
       (r.tipo && TIPI_RATA[r.tipo] ? ', ' + TIPI_RATA[r.tipo] : '') + (r.termine_giorni != null ? ', termine ' + r.termine_giorni + ' giorni' : '') + '.'
   } catch (e2) {
-    return 'Non riesco a rileggere la rata (' + (e2.message || e2) + '): ricarica la pagina (Ctrl+F5) per vedere cosa c\'è nel database.'
+    return 'Non riesco a rileggere la rata (' + (e2.message || e2) + '): ricarica la pagina per vedere cosa c\'è nel database.'
   }
 }
 // L'avviso sotto la riga della rata, accanto al tasto che l'ha fatto partire (regola del 7.12): giallo con l'icona, si vede senza scorrere.
@@ -36994,6 +36998,8 @@ async function collegaFatturaEmessa(accontoId) {
 
 // ── Dal cantiere alla fattura ────────────────────────────────────────────────
 async function apriFatturaDaAcconto(fatturaId) {
+  // ottavo giro (R1) — un'altra rata cambiata e non salvata: si chiede PRIMA; dopo la scelta si apre proprio questa fattura (non l'elenco)
+  if (typeof fermaUscitaScheda === 'function' && fermaUscitaScheda(tastoUscita(), function () { apriFatturaDaAcconto(fatturaId) })) return
   showPage('fatture')
   await initFatturePage()
   await viewFattura(fatturaId)
