@@ -4140,10 +4140,11 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 
 /* == 106.0 — le rate su iPad e telefono: niente scorrimento di lato ==========================================
    R2 della 105.6 (controllo in più, 19.12): a 768 la tabella delle rate scorreva ancora di lato («🔗 Collega…» e «✕» fuori a destra).
-   Sotto 1100 px (iPad verticale e orizzontale, telefono) ogni rata diventa una scheda: «Rata n.», poi Importo e Stato,
-   poi testo, tipo, termine, sconto e «💾 Salva rata», poi i tasti, che vanno a capo. Sopra 1100 px la tabella resta com'era.
+   Fino a 1200 px (iPad verticale e orizzontale, anche iPad mini 1133 e iPad Air 1180 in Safari; telefono) ogni rata diventa una scheda:
+   «Rata n.», poi Importo e Stato, poi testo, tipo, termine, sconto e «💾 Salva rata», poi i tasti, che vanno a capo.
+   Sopra 1200 px la tabella resta com'era (gennaio b, R-A: con 1100 fra 1101 e ~1190 px scorreva ancora di lato: serve ~836 px, la scheda ne ha 779 a 1133).
    Media query (non @container): vale anche sugli iPad con Safari vecchio. */
-@media (max-width: 1100px) {
+@media (max-width: 1200px) {
   .acc-tabella.acc-rate thead { display: none; }
   .acc-tabella.acc-rate, .acc-tabella.acc-rate tbody { display: block; width: 100%; }
   .acc-tabella.acc-rate tr { display: flex; flex-wrap: wrap; align-items: flex-start; column-gap: 16px; border-bottom: 1px solid var(--border); padding: 6px 0; }
@@ -4161,6 +4162,10 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
   .acc-tabella.acc-rate td.num { text-align: left; }
   .acc-tabella.acc-rate tr.acc-collega .form-row { flex-wrap: wrap; }
   .acc-tabella.acc-rate tr.acc-collega select { min-width: 0; max-width: 100%; }
+  /* gennaio b (R-D): a schede il fondo e la riga sopra stanno sulla riga intera, non a pezzi sulle celle */
+  .acc-tabella.acc-rate tr.acc-nuova { background: var(--bg); border-top: 2px solid var(--border); }
+  .acc-tabella.acc-rate tr.acc-collega { background: var(--primary-lt); }
+  .acc-tabella.acc-rate tr.acc-nuova td, .acc-tabella.acc-rate tr.acc-collega td { border-top: 0; }
 }
 /* varianti e note di credito: a schede solo sul telefono (fino a 700 px), sopra stanno nella larghezza */
 @media (max-width: 700px) {
@@ -4169,4 +4174,9 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
   .acc-tabella.acc-var tr, .acc-tabella.acc-nc tr { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; border-bottom: 1px solid var(--border); padding: 4px 0; }
   .acc-tabella.acc-var td, .acc-tabella.acc-nc td { display: block; border: none; min-width: 0; box-sizing: border-box; }
   .acc-tabella.acc-var td:nth-child(2), .acc-tabella.acc-nc td:nth-child(3), .acc-tabella.acc-var td[colspan] { flex: 1 1 100%; }
+  /* gennaio b (R-D): la riga nuova delle varianti tutta grigia, non a pezzi (prima: celle grigie con buchi bianchi fra l'una e l'altra) */
+  .acc-tabella.acc-var tr.acc-nuova { background: var(--bg); border-top: 2px solid var(--border); }
+  .acc-tabella.acc-var tr.acc-nuova td { border-top: 0; }
 }
+/* gennaio b (R-B): nei campi numero vuoti della scheda del cantiere il testo d'esempio («es. …») è grigio chiaro, non sembra un numero scritto */
+#cant-dettaglio input::placeholder { color: #a3a9b0; opacity: 1; }

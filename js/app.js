@@ -33841,7 +33841,7 @@ function rigaNuovaRataHtml(c, prossimo) {
       campiScontoRataHtml('acc-r-sc', null, 'onScontoNuovaRata()') +   // 91
       '<div id="acc-r-avviso" class="rata-avviso">' + (p.avviso ? '⚠️ ' + esc(p.avviso) : '') + '</div>' +
     '</td>' +
-    '<td data-et="Importo"><input type="text" inputmode="decimal" id="acc-r-imp" class="cell-input num" step="0.01" min="0" placeholder="0.00" ondblclick="this.select()" oninput="onScontoNuovaRata()"></td>' +   // 106.0 (R3)
+    '<td data-et="Importo"><input type="text" inputmode="decimal" id="acc-r-imp" class="cell-input num" step="0.01" min="0" placeholder="es. 15000" ondblclick="this.select()" oninput="onScontoNuovaRata()"></td>' +   // 106.0 (R3); gennaio b: «es. …»
     '<td></td>' +
     '<td class="cell-azioni"><button type="button" class="icon-btn classify" data-salva="rata-' + esc(c.id) + '" onclick="aggiungiAcconto(\'' + esc(c.id) + '\')">➕ Aggiungi</button></td>' +
   '</tr>'
@@ -35016,9 +35016,9 @@ function campiScontoRataHtml(pre, a, onchange) {
   var val = c ? (c.pct != null ? c.pct : c.importo) : ''
   return '<div class="rata-sconto">Sconto di cassa: entro ' +
     '<input type="number" id="' + pre + '-g" class="cell-input num rata-giorni" min="1" max="365" step="1"' +
-      ' value="' + esc(c ? String(c.giorni) : '') + '" placeholder="—" aria-label="Sconto di cassa: giorni"' + (onchange ? ' onchange="' + onchange + '"' : '') + '> giorni, ' +
+      ' value="' + esc(c ? String(c.giorni) : '') + '" placeholder="es. 10" ondblclick="this.select()" aria-label="Sconto di cassa: giorni"' + (onchange ? ' onchange="' + onchange + '"' : '') + '> giorni, ' +
     '<input type="text" inputmode="decimal" id="' + pre + '-v" class="cell-input num rata-sconto-val" min="0" step="0.01"' +
-      ' value="' + esc(String(val)) + '" placeholder="—" aria-label="Sconto di cassa: valore"' + (onchange ? ' onchange="' + onchange + '"' : '') + '> ' +
+      ' value="' + esc(String(val)) + '" placeholder="es. 2" ondblclick="this.select()" aria-label="Sconto di cassa: valore"' + (onchange ? ' onchange="' + onchange + '"' : '') + '> ' +
     '<select id="' + pre + '-t" class="cell-input rata-sconto-tipo" aria-label="Percentuale o importo"' + (onchange ? ' onchange="' + onchange + '"' : '') + '>' +
       '<option value="pct"' + (tipo === 'pct' ? ' selected' : '') + '>%</option>' +
       '<option value="chf"' + (tipo === 'chf' ? ' selected' : '') + '>CHF</option></select> ' +
@@ -35612,30 +35612,30 @@ function formContrattoHtml(c, cantiereId) {
         '<label for="acc-c-listino" class="form-label">Totale listino offerta ' + IVA_ESCL +
           ' <span class="dim">(facoltativo)</span></label>' +
         '<input type="text" inputmode="decimal" id="acc-c-listino" class="form-input num" step="0.01" min="0"' +
-          ' placeholder="somma dei prezzi di listino"' +
+          ' placeholder="es. 52000"' +
           ' value="' + (c && c.totale_listino != null ? esc(String(c.totale_listino)) : '') + '"' +
-          ' onfocus="this.select()" oninput="onListinoContrattoInput()"></div>' +
+          ' ondblclick="this.select()" oninput="onListinoContrattoInput()"></div>' +   // gennaio b (R-B): 1 clic = cursore dove clicchi, 2 clic = tutto; vuoto = «es. …» grigio chiaro
       '<div class="form-group" style="flex:0 0 110px; margin-bottom:0">' +
         '<label for="acc-c-ribasso" class="form-label">Ribasso %</label>' +
         '<input type="text" inputmode="decimal" id="acc-c-ribasso" class="form-input num" step="0.01" min="0" max="100"' +
-          ' placeholder="—" onfocus="this.select()" oninput="onScontiContrattoInput()"' +
+          ' placeholder="es. 5" ondblclick="this.select()" oninput="onScontiContrattoInput()"' +   // gennaio b (R-B): 1 clic = cursore dove clicchi, 2 clic = tutto; vuoto = «es. …» grigio chiaro
           // 67·6 — riaperto, si rivede quello che era stato scritto.
           ' value="' + (c && c.ribasso_pct != null ? esc(String(c.ribasso_pct)) : '') + '"></div>' +
       '<div class="form-group" style="flex:0 0 110px; margin-bottom:0">' +
         '<label for="acc-c-sconto" class="form-label">Sconto %</label>' +
         '<input type="text" inputmode="decimal" id="acc-c-sconto" class="form-input num" step="0.01" min="0" max="100"' +
-          ' placeholder="—" onfocus="this.select()" oninput="onScontiContrattoInput()"' +
+          ' placeholder="es. 3" ondblclick="this.select()" oninput="onScontiContrattoInput()"' +   // gennaio b (R-B): 1 clic = cursore dove clicchi, 2 clic = tutto; vuoto = «es. …» grigio chiaro
           ' value="' + (c ? esc(valorePctContratto(c)) : '') + '"></div>' +   // 67·6: lo sconto salvato, se c'e'
       '<div class="form-group" style="flex:1; margin-bottom:0">' +
         '<label for="acc-c-importo" class="form-label">Totale firmato ' + IVA_ESCL + '</label>' +
-        '<input type="text" inputmode="decimal" id="acc-c-importo" class="form-input num forte" step="0.01" min="0"' +
+        '<input type="text" inputmode="decimal" id="acc-c-importo" class="form-input num forte" step="0.01" min="0" placeholder="es. 48000"' +
           ' value="' + (c && c.importo_contratto != null ? esc(String(c.importo_contratto)) : '') + '"' +
-          ' onfocus="this.select()" oninput="onFirmatoContrattoInput()"></div>' +
+          ' ondblclick="this.select()" oninput="onFirmatoContrattoInput()"></div>' +   // gennaio b (R-B): 1 clic = cursore dove clicchi, 2 clic = tutto; vuoto = «es. …» grigio chiaro
     '</div>' +
     '<div class="form-group" style="margin-top:10px">' +
       '<label for="acc-c-arrot" class="form-label">Totale offerta arrotondato, IVA inclusa <span class="dim">(solo offerte nuove)</span></label>' +
-      '<input type="text" inputmode="decimal" id="acc-c-arrot" class="form-input num" placeholder="—"' +
-        ' value="' + (c && c.totale_offerta_arrotondato != null ? esc(fmtNumIt(safeNum(c.totale_offerta_arrotondato))) : '') + '" onfocus="this.select()">' +
+      '<input type="text" inputmode="decimal" id="acc-c-arrot" class="form-input num" placeholder="es. 51700"' +
+        ' value="' + (c && c.totale_offerta_arrotondato != null ? esc(fmtNumIt(safeNum(c.totale_offerta_arrotondato))) : '') + '" ondblclick="this.select()">' +   // gennaio b (R-B): 1 clic = cursore dove clicchi, 2 clic = tutto; vuoto = «es. …» grigio chiaro
       '<div class="form-hint">Per difetto al franco intero, come sull\'offerta. Scritto qui, il saldo diventa questo totale meno le fatture già emesse. Vuoto: il saldo non si arrotonda.</div>' +
     '</div>' +   // 104
     '<div class="form-hint conto-sconto" id="acc-c-nota-sconto">' +
@@ -35678,7 +35678,7 @@ function variantiHtml(c) {
       '<tr class="acc-nuova">' +
         '<td><input type="date" id="acc-v-data" class="cell-input" value="' + esc(oggiISO()) + '"></td>' +
         '<td><input type="text" id="acc-v-desc" class="cell-input" maxlength="200" placeholder="Descrizione della variante"></td>' +
-        '<td><input type="text" inputmode="decimal" id="acc-v-imp" class="cell-input num" step="0.01" placeholder="+ / −" onfocus="this.select()"></td>' +
+        '<td><input type="text" inputmode="decimal" id="acc-v-imp" class="cell-input num" step="0.01" placeholder="es. 1200 o -800" ondblclick="this.select()"></td>' +   // gennaio b (R-B): 1 clic = cursore dove clicchi, 2 clic = tutto; vuoto = «es. …» grigio chiaro
         '<td class="cell-azioni"><button type="button" class="icon-btn classify" data-salva="variante-' + esc(c.id) + '" onclick="aggiungiVariante(\'' + esc(c.id) + '\')">➕ Aggiungi</button></td>' +
       '</tr></tbody></table></div>' +
     '<div class="cant-sub">Importo negativo = riduzione. Una variante cambia il totale aggiornato, non le rate. ' +
@@ -36010,14 +36010,14 @@ function bloccoCoefficienteHtml(c) {
       '<div class="coef-calc">' +
         '<div class="coef-campo">' +
           '<label for="coef-listino" class="form-label">Prezzo di listino</label>' +
-          '<input type="text" inputmode="decimal" id="coef-listino" class="form-input num" step="0.01" placeholder="0.00"' +
-            ' onfocus="this.select()" oninput="calcolaDaListino()">' +
+          '<input type="text" inputmode="decimal" id="coef-listino" class="form-input num" step="0.01" placeholder="es. 100"' +
+            ' ondblclick="this.select()" oninput="calcolaDaListino()">' +   // gennaio b (R-B): 1 clic = cursore dove clicchi, 2 clic = tutto; vuoto = «es. …» grigio chiaro
         '</div>' +
         '<div class="coef-freccia" aria-hidden="true">×&nbsp;' + esc(fmtCoefficiente(coef)) + '&nbsp;⇄</div>' +
         '<div class="coef-campo">' +
           '<label for="coef-effettivo" class="form-label">Prezzo effettivo</label>' +
-          '<input type="text" inputmode="decimal" id="coef-effettivo" class="form-input num" step="0.01" placeholder="0.00"' +
-            ' onfocus="this.select()" oninput="calcolaDaEffettivo()">' +
+          '<input type="text" inputmode="decimal" id="coef-effettivo" class="form-input num" step="0.01" placeholder="es. 92"' +
+            ' ondblclick="this.select()" oninput="calcolaDaEffettivo()">' +   // gennaio b (R-B): 1 clic = cursore dove clicchi, 2 clic = tutto; vuoto = «es. …» grigio chiaro
         '</div>' +
       '</div>' +
       '<div class="cant-sub">I due campi si aggiornano a vicenda: scrivi da una parte o dall\'altra. ' +
