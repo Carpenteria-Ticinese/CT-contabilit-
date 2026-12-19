@@ -3204,7 +3204,7 @@ tr.riga-fuori-cantiere td {
 .acc-wrap { container-type: inline-size; }
 @supports (width: 1cqw) { .acc-wrap .avviso-rata { max-width: calc(100cqw - 20px); } }
 /* 105.6 (sesto giro): uscire dalla scheda con rate non salvate — i tre tasti per decidere, grandi */
-.avviso-uscita-scheda { margin: 8px 0; }
+.avviso-uscita-scheda { margin: 8px 0; scroll-margin: 24px; }   /* 106.0 (R4): portato in vista con un po' di margine, mai attaccato al fondo */
 .avviso-uscita-scheda-tasti { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 100%; }
 .avviso-uscita-scheda-tasti button { min-height: 40px; font-size: 15px; }
 .icon-btn.cambia-tipo { font-size: 11.5px; }
@@ -4136,4 +4136,37 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
   #acquisti-table .acq-azioni { gap: 6px; }
   #acquisti-table .acq-azioni .icon-btn { min-height: 44px; }
   .nota-corta-tasto { min-height: 40px; }
+}
+
+/* == 106.0 — le rate su iPad e telefono: niente scorrimento di lato ==========================================
+   R2 della 105.6 (controllo in più, 19.12): a 768 la tabella delle rate scorreva ancora di lato («🔗 Collega…» e «✕» fuori a destra).
+   Sotto 1100 px (iPad verticale e orizzontale, telefono) ogni rata diventa una scheda: «Rata n.», poi Importo e Stato,
+   poi testo, tipo, termine, sconto e «💾 Salva rata», poi i tasti, che vanno a capo. Sopra 1100 px la tabella resta com'era.
+   Media query (non @container): vale anche sugli iPad con Safari vecchio. */
+@media (max-width: 1100px) {
+  .acc-tabella.acc-rate thead { display: none; }
+  .acc-tabella.acc-rate, .acc-tabella.acc-rate tbody { display: block; width: 100%; }
+  .acc-tabella.acc-rate tr { display: flex; flex-wrap: wrap; align-items: flex-start; column-gap: 16px; border-bottom: 1px solid var(--border); padding: 6px 0; }
+  .acc-tabella.acc-rate td { display: block; border: none; min-width: 0; box-sizing: border-box; }
+  .acc-tabella.acc-rate td[colspan] { flex: 1 1 100%; }
+  .acc-tabella.acc-rate td.acc-n { flex: 1 1 100%; order: 0; color: var(--text); font-weight: 700; padding-bottom: 0; }
+  .acc-tabella.acc-rate td.acc-n::before { content: attr(data-n) " "; }
+  .acc-tabella.acc-rate td[data-et] { order: 1; flex: 0 1 auto; }
+  .acc-tabella.acc-rate td[data-et="Stato"] { flex: 1 1 200px; }
+  .acc-tabella.acc-rate td[data-et]::before { content: attr(data-et); display: block; font-size: 11px; font-weight: 600; color: var(--text2); text-transform: uppercase; letter-spacing: .03em; margin-bottom: 2px; }
+  .acc-tabella.acc-rate td:nth-child(2):not([colspan]) { order: 2; flex: 1 1 100%; }
+  .acc-tabella.acc-rate td:nth-child(4):empty { display: none; }
+  .acc-tabella.acc-rate td.cell-azioni { order: 3; flex: 1 1 100%; white-space: normal; text-align: left; }
+  .acc-tabella.acc-rate td.cell-azioni .icon-btn { margin: 2px 6px 2px 0; }
+  .acc-tabella.acc-rate td.num { text-align: left; }
+  .acc-tabella.acc-rate tr.acc-collega .form-row { flex-wrap: wrap; }
+  .acc-tabella.acc-rate tr.acc-collega select { min-width: 0; max-width: 100%; }
+}
+/* varianti e note di credito: a schede solo sul telefono (fino a 700 px), sopra stanno nella larghezza */
+@media (max-width: 700px) {
+  .acc-tabella.acc-var thead, .acc-tabella.acc-nc thead { display: none; }
+  .acc-tabella.acc-var, .acc-tabella.acc-var tbody, .acc-tabella.acc-nc, .acc-tabella.acc-nc tbody { display: block; width: 100%; }
+  .acc-tabella.acc-var tr, .acc-tabella.acc-nc tr { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; border-bottom: 1px solid var(--border); padding: 4px 0; }
+  .acc-tabella.acc-var td, .acc-tabella.acc-nc td { display: block; border: none; min-width: 0; box-sizing: border-box; }
+  .acc-tabella.acc-var td:nth-child(2), .acc-tabella.acc-nc td:nth-child(3), .acc-tabella.acc-var td[colspan] { flex: 1 1 100%; }
 }

@@ -32497,7 +32497,7 @@ window.addEventListener('beforeunload', function (ev) {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '105.7'
+var VERSIONE = '106.0'
 
 function controllaVersionePagina() {
   try {
@@ -33827,7 +33827,7 @@ function rigaNuovaRataHtml(c, prossimo) {
   var p = testoRataProposto(c, tipo, prossimo)
   var giorni = termineRataProposto(tipo)
   return '<tr class="acc-nuova">' +
-    '<td class="dim">' + prossimo + '</td>' +
+    '<td class="dim acc-n" data-n="Nuova rata n.">' + prossimo + '</td>' +   // 106.0 — l'etichetta si vede solo a schede (iPad, telefono)
     '<td>' +
       // Il testo su una riga sua, intero; sotto tipo e termine, come nelle rate già scritte.
       '<input type="text" id="acc-r-desc" class="cell-input" maxlength="200" value="' + esc(p.testo) + '"' +
@@ -33836,12 +33836,12 @@ function rigaNuovaRataHtml(c, prossimo) {
         '<select id="acc-r-tipo" class="cell-input rata-tipo" aria-label="Tipo di rata" onchange="onTipoNuovaRata(\'' + esc(c.id) + '\', ' + prossimo + ')">' +
           opzioniTipoRata(tipo) + '</select>' +
         ' · Termine <input type="number" id="acc-r-giorni" class="cell-input num rata-giorni" min="0" max="365" step="1"' +
-        ' value="' + giorni + '" onfocus="this.select()" oninput="onGiorniNuovaRata()"> giorni ' +
+        ' value="' + giorni + '" ondblclick="this.select()" oninput="onGiorniNuovaRata()"> giorni ' +   // 106.0 (R3): 1 clic = cursore, 2 clic = tutto
         '<span id="acc-r-scad" class="dim">' + esc(testoScadenzaRata(giorni)) + '</span></div>' +
       campiScontoRataHtml('acc-r-sc', null, 'onScontoNuovaRata()') +   // 91
       '<div id="acc-r-avviso" class="rata-avviso">' + (p.avviso ? '⚠️ ' + esc(p.avviso) : '') + '</div>' +
     '</td>' +
-    '<td><input type="text" inputmode="decimal" id="acc-r-imp" class="cell-input num" step="0.01" min="0" placeholder="0.00" onfocus="this.select()" oninput="onScontoNuovaRata()"></td>' +
+    '<td data-et="Importo"><input type="text" inputmode="decimal" id="acc-r-imp" class="cell-input num" step="0.01" min="0" placeholder="0.00" ondblclick="this.select()" oninput="onScontoNuovaRata()"></td>' +   // 106.0 (R3)
     '<td></td>' +
     '<td class="cell-azioni"><button type="button" class="icon-btn classify" data-salva="rata-' + esc(c.id) + '" onclick="aggiungiAcconto(\'' + esc(c.id) + '\')">➕ Aggiungi</button></td>' +
   '</tr>'
@@ -33879,7 +33879,7 @@ function cellaRataHtml(c, a, libera) {
     '<select id="acc-e-' + esc(a.id) + '-tipo" class="cell-input rata-tipo" aria-label="Tipo di rata">' +
       opzioniTipoRata(tipo) + '</select>' + (a.tipo ? '' : ' <span class="dim">(dall\'ordine: sceglilo)</span>') +
     ' · Termine <input type="number" id="acc-e-' + esc(a.id) + '-giorni" class="cell-input num rata-giorni" min="0" max="365" step="1" value="' + esc(String(giorni)) + '"' +
-      ' onfocus="this.select()" oninput="onGiorniRataScritta(\'' + esc(a.id) + '\')"> giorni ' +
+      ' ondblclick="this.select()" oninput="onGiorniRataScritta(\'' + esc(a.id) + '\')"> giorni ' +   // 106.0 (R3): 1 clic = cursore, 2 clic = tutto
     '<span id="acc-e-' + esc(a.id) + '-scad" class="dim">' + esc(testoScadenzaRata(giorni)) + '</span></div>' +
     campiScontoRataHtml('acc-sc-' + a.id, a, '')   // 91 — 105.6 (quinto giro): si salva con «💾 Salva rata», non uscendo
 }
@@ -35672,7 +35672,7 @@ function variantiHtml(c) {
   var sommaVar = c.varianti.reduce(function (t, v) { return t + (safeNum(v.importo) || 0) }, 0)
   return '<div class="card-title" style="margin-top:6px">➕➖ Varianti ' +
       titoloConto(c.varianti.length, sommaVar) + ' <span class="dim">(' + IVA_ESCL + ')</span></div>' +
-    '<div class="table-wrap acc-wrap"><table class="acc-tabella">' +
+    '<div class="table-wrap acc-wrap"><table class="acc-tabella acc-var">' +   // 106.0 — a schede sul telefono
       '<thead><tr><th>Data</th><th>Descrizione</th><th class="num">Importo ±</th><th></th></tr></thead>' +
       '<tbody>' + (righe || '<tr><td colspan="4" class="dim">Nessuna variante.</td></tr>') +
       '<tr class="acc-nuova">' +
@@ -35717,7 +35717,7 @@ function accontiHtml(c, t) {
     : ''
   return '<div class="card-title" style="margin-top:16px">🧾 Rate d\'acconto ' +
       conto + ' <span class="dim">(' + IVA_ESCL + ')</span></div>' +
-    '<div class="table-wrap acc-wrap"><table class="acc-tabella">' +
+    '<div class="table-wrap acc-wrap"><table class="acc-tabella acc-rate">' +   // 106.0 — a schede sotto 1100 px
       '<thead><tr><th>N.</th><th>Descrizione</th><th class="num">Importo</th><th>Stato</th><th></th></tr></thead>' +
       '<tbody>' + (righe || '<tr><td colspan="5" class="dim">Nessuna rata scritta.</td></tr>') +
       rigaNuovaRataHtml(c, prossimo) +   // 90 — tipo, testo proposto, termine con la data
@@ -35804,15 +35804,15 @@ function rigaAccontoHtml(c, a) {
   // la rata e' da fatturare. Su una fatturata si legge quello che sta sulla
   // fattura, e il trigger lo difende comunque.
   var riga = '<tr' + (annullata ? ' class="acc-annullata"' : '') + '>' +
-    '<td class="dim">' + esc(String(a.ordine)) + '</td>' +
+    '<td class="dim acc-n" data-n="Rata n.">' + esc(String(a.ordine)) + '</td>' +   // 106.0 — l'etichetta si vede solo a schede
     '<td><input type="text" id="acc-e-' + esc(a.id) + '-desc" class="cell-input" maxlength="200" value="' + esc(a.descrizione || '') + '"' +
       ' aria-label="Testo della rata ' + esc(String(a.ordine)) + '">' +
       cellaRataHtml(c, a, libera && !annullata) + tastoSalva + '</td>' +   // 90 — tipo e termine; quinto giro: il tasto sotto i campi, visibile anche al telefono
-    '<td class="num">' + (libera
+    '<td class="num" data-et="Importo">' + (libera
       ? '<input type="text" inputmode="decimal" id="acc-e-' + esc(a.id) + '-imp" class="cell-input num" step="0.01" min="0" value="' + esc(String(a.importo)) + '"' +
-        ' aria-label="Importo della rata ' + esc(String(a.ordine)) + '" onfocus="this.select()">'
+        ' aria-label="Importo della rata ' + esc(String(a.ordine)) + '" ondblclick="this.select()">'   // 106.0 (R3): 1 clic = cursore, 2 clic = tutto
       : '<strong>' + esc(fmtNumIt(a.importo)) + '</strong>') + '</td>' +
-    '<td>' + stato + '</td>' +
+    '<td data-et="Stato">' + stato + '</td>' +
     '<td class="cell-azioni">' + azioni + '</td>' +
   '</tr>'
   if (accontoDaCollegare === a.id) riga += rigaCollegaHtml(c, a)
@@ -36442,7 +36442,7 @@ function bloccoNoteCreditoHtml(c) {
   }).join('')
   return '<div class="card-title" style="margin-top:16px">↩️ Note di credito emesse ' +
       titoloConto(lista.length, -stornoContratto(c)) + ' <span class="dim">(' + IVA_ESCL + ')</span></div>' +
-    '<div class="table-wrap acc-wrap"><table class="acc-tabella">' +
+    '<div class="table-wrap acc-wrap"><table class="acc-tabella acc-nc">' +   // 106.0 — a schede sul telefono
       '<thead><tr><th>Numero</th><th>Data</th><th>Storna</th><th class="num">Importo</th></tr></thead>' +
       '<tbody>' + righe + '</tbody></table></div>' +
     '<div class="cant-sub">Una nota di credito abbassa il <strong>già fatturato</strong>: è il motivo per cui ' +
