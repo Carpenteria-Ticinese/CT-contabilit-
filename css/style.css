@@ -650,6 +650,10 @@ tr.riga-orig-ai > td:first-child { box-shadow: inset 4px 0 0 #7c3aed; }
 .avviso-conto-tasti { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 100%; }
 .avviso-conto-tasti button { min-height: 44px; }
 .conto-fattura-box > span:nth-child(2), .avviso-conto-fattura > span:nth-child(2) { flex: 1 1 0; min-width: 0; }   /* l'icona resta accanto al testo, anche a 375 */
+/* 105.6 R2 — fattura emessa e già pagata: la frase del conto in una riga grigia (icona + testo), non gialla. */
+.avviso-conto-grigio { display: flex; gap: 8px; align-items: flex-start; font-size: 15px; line-height: 1.45; color: #374151; background: #f3f4f6;
+  border: 1px solid #d1d5db; border-radius: 8px; padding: 6px 12px; margin-bottom: 8px; overflow-wrap: anywhere; }
+.avviso-conto-grigio > span:nth-child(2) { flex: 1 1 0; min-width: 0; }
 
 /* 84 — lo stralcio come perdita, nella scheda e nell'anteprima dell'export. */
 .stralcio-box { border-left: 4px solid #b45309; }
