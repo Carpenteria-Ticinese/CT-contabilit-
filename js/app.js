@@ -8531,7 +8531,8 @@ async function newFattura(tipo) {
   showFattureView('edit')
   await ensureContiIva()
   await loadAziendaInfo()
-  await loadIbanRubrica()
+  contoTenutoModulo = null   // 105.6 (Skinner)
+  await loadIbanRubrica(true)   // 105.6 (Skinner) — conti e commesse riletti: un conto appena dato alla commessa si propone subito
   populateEditorIban(null)
   applyIvaModeEditor()
   // FASE 27 — il termine si propone (nessun cliente ancora: vale l'aziendale),
@@ -8662,7 +8663,8 @@ async function editFattura(id, correzione) {
     showFattureView('edit')
     await ensureContiIva()
     await loadAziendaInfo()
-    await loadIbanRubrica()
+    contoTenutoModulo = null   // 105.6 (Skinner)
+    await loadIbanRubrica(true)   // 105.6 (Skinner) — come nella fattura nuova
     populateEditorIban(f.iban || null)
     applyIvaModeEditor()
     await caricaRateEditor(f, inCorrezione)   // 105.5 — le rate salvate della bozza tornano nel modulo
@@ -9949,7 +9951,7 @@ async function emettiFatturaCorrente() {
     // l'IBAN si legge per intero, a gruppi di 4.
     var ibanConf = resolveEditorIban() || (aziendaInfo && aziendaInfo.iban) || ''
     sumRows.push(['IBAN', ibanConf ? contoConIban(ibanConf) : '— predefinito —'])
-    sumRows = sumRows.concat(righeAvvisoEmissione(ibanConf, valoreCantiere('v')))   // 104
+    sumRows = sumRows.concat(righeAvvisoEmissione(ibanConf, valoreCantiere('v'), getVal('f-cli-contatto-id') || null))   // 104; 105.6 (Skinner) anche il cliente
     var avvSc = avvisoScontoAlto(fatturaRighe, el('f-fat-note') ? el('f-fat-note').value : '', recalcFatturaTotals().totale)   // 104.4 R3
     if (avvSc) sumRows.push(['⚠️ Sconto', avvSc])
     sumRows.push(['✂️ Sconto per pagamento rapido', ckSc.riga])   // 104.9f5 — sempre: lo sconto che resta salvato, oppure «nessuno»
@@ -10406,7 +10408,7 @@ async function emettiFatturaById(id) {
   if (f.tipo !== 'nota_credito') {
     var ibanConfId = (f.iban && String(f.iban).trim()) ? f.iban : ((aziendaInfo && aziendaInfo.iban) || '')
     sumRows.push(['IBAN', ibanConfId ? contoConIban(ibanConfId) : '— predefinito —'])
-    sumRows = sumRows.concat(righeAvvisoEmissione(ibanConfId, f.cantiere_id))   // 104
+    sumRows = sumRows.concat(righeAvvisoEmissione(ibanConfId, f.cantiere_id, f.contatto_id))   // 104; 105.6 (Skinner) anche il cliente
     var avvScId = avvisoScontoAlto(righeF, f.note, f.totale)   // 104.4 R3
     if (avvScId) sumRows.push(['⚠️ Sconto', avvScId])
     sumRows.push(['✂️ Sconto per pagamento rapido', ck.riga])   // 104.9f5 — sempre, come nel modulo
@@ -10720,10 +10722,9 @@ function proponiIbanDaCommessa(cantiereId) {
   if (!sel) return
   var conto = cantiereId ? contoAssegnatoA(cantiereId) : null
   if (ibanFatturaToccato) {
-    var scelto = ibanNudo(resolveEditorIban() || '')
-    var atteso = conto ? ibanNudo(conto.iban) : ''
-    html('f-fat-iban-conto', (atteso && scelto !== atteso)
-      ? '<div class="pag-nota">⚠️ Questa commessa incassa su «' + esc(conto.nome) + '» — ' + esc(ibanLeggibile(conto.iban)) + '. Sulla fattura è scelto un altro IBAN.</div>' : '')
+    // 105.6 (Skinner) — conto scelto prima: non si cambia da solo. L'avviso giallo coi tasti «✅ Usa …» / «Tieni …» lo mette
+    // aggiornaContoFattura, qui sotto la tendina e accanto ai tasti (prima qui c'era solo una riga grigia, senza tasti).
+    html('f-fat-iban-conto', '')
     return
   }
   sel.value = conto ? conto.iban : ''
@@ -10733,15 +10734,168 @@ function proponiIbanDaCommessa(cantiereId) {
 }
 
 // Le righe d'avviso nella conferma di emissione. L'uscita è il punto in cui l'errore diventa definitivo.
-function righeAvvisoEmissione(iban, cantiereId) {
+function righeAvvisoEmissione(iban, cantiereId, contattoId) {
   var fuori = []
   if (!ibanNudo(iban)) fuori.push(['⚠️ IBAN', 'Manca: sulla fattura non si stampa nessun conto.'])
   else if (!ibanCifraGiusta(iban)) fuori.push(['⚠️ IBAN', 'La cifra di controllo non torna: rileggilo prima di emettere.'])
   var conto = cantiereId ? contoAssegnatoA(cantiereId) : null
   if (conto && ibanNudo(iban) !== ibanNudo(conto.iban)) fuori.push(['⚠️ Conto', 'Questa commessa incassa su «' + conto.nome + '» — ' + ibanLeggibile(conto.iban) + ', la fattura va su un altro IBAN.'])
+  // 105.6 (Skinner, 20.12) — commessa senza conto suo (o nessuna commessa): il conto del cliente, se le sue commesse ne hanno uno solo.
+  var attCli = conto ? null : contoAttesoFattura(cantiereId, contattoId)
+  if (attCli && attCli.da === 'cliente' && ibanNudo(iban) !== ibanNudo(attCli.conto.iban)) {
+    fuori.push(['⚠️ Conto', 'Questo cliente incassa su «' + attCli.conto.nome + '» — ' + ibanLeggibile(attCli.conto.iban) +
+      ' (commessa «' + nomeCantiereDaId(attCli.cantiereId) + '»), la fattura va su un altro IBAN.'])
+  }
   var scelto = contoPerIban(iban)
   if (scelto && !scelto.banca) fuori.push(['⚠️ Banca', 'Il conto «' + scelto.nome + '» non ha la banca: al cliente escono solo IBAN e intestatario. Scrivila in «Conti della ditta».'])
   return fuori
+}
+
+// ══ 105.6 (Skinner, 20.12.2026) — IL CONTO DELLA FATTURA SI VEDE, QUELLO DELLA COMMESSA (O DEL CLIENTE) SI PROPONE ══════════════
+// Due fatture Skinner sono uscite col conto preferito, non col conto dedicato. Prima la commessa proponeva il suo conto solo se
+// scelta a mano nel modulo e solo su una fattura con l'IBAN mai salvato: una bozza salvata prima di scegliere la commessa, una
+// bozza riaperta, una fattura senza commessa restavano sul preferito in silenzio (solo una riga nella conferma di «Emetti»).
+// Ora, accanto ai tasti (modulo e scheda): il riquadro «🏦 Conto: nome (…1234)» e, se la commessa ha un conto diverso (o, senza
+// conto della commessa, il cliente: quando le sue commesse con un conto hanno tutte lo stesso), l'avviso giallo con i tasti
+// «✅ Usa …» e «Tieni …». Il programma propone, Umberto decide. Una fattura emessa non cambia: lì l'avviso dice e basta.
+function ultime4Iban(iban) { var s = ibanNudo(iban); return s ? s.slice(-4) : '' }
+// Il conto della commessa, attivo e con un IBAN che può andare sulla fattura (mai una carta, mai un IBAN non valido).
+function contoFatturabile(c) { return !!(c && c.attivo && !eCarta(c) && ibanCifraGiusta(c.iban)) }
+// I conti delle commesse di questo cliente (cantieri.cliente_id = il contatto della fattura). Mai dal nome.
+function contiDelCliente(contattoId) {
+  if (!contattoId) return []
+  var visti = {}, fuori = []
+  ;(cantieriCache || []).forEach(function (k) {
+    if (!k || k.cliente_id !== contattoId) return
+    var c = contoAssegnatoA(k.id)
+    if (!contoFatturabile(c) || visti[c.id]) return
+    visti[c.id] = true
+    fuori.push({ conto: c, cantiereId: k.id })
+  })
+  return fuori
+}
+// Il conto che questa fattura dovrebbe avere: quello della commessa; se la commessa non ne ha uno (o non c'è), quello del
+// cliente quando è uno solo. Null = vale il conto preferito, niente da proporre.
+function contoAttesoFattura(cantiereId, contattoId) {
+  var c = cantiereId ? contoAssegnatoA(cantiereId) : null
+  if (c) return contoFatturabile(c) ? { conto: c, da: 'commessa', cantiereId: cantiereId } : null
+  var cl = contiDelCliente(contattoId)
+  return cl.length === 1 ? { conto: cl[0].conto, da: 'cliente', cantiereId: cl[0].cantiereId } : null
+}
+// «🏦 Conto: Incassi (…1234)» — il conto che va sulla fattura e nel QR, in grande. Il nome lo vede solo Umberto (in stampa no).
+function riquadroContoFatturaHtml(iban) {
+  var n = ibanNudo(iban)
+  var c = n ? contoPerIban(n) : null
+  var testo = !n ? '<strong>nessuno</strong> — sulla fattura non si stampa nessun conto'
+    : c ? '<strong>' + esc(c.nome) + '</strong> <span class="cf-4">(…' + esc(ultime4Iban(n)) + ')</span>'
+    : '<strong>IBAN che non è fra i «Conti della ditta»</strong> <span class="cf-4">(…' + esc(ultime4Iban(n)) + ')</span>'
+  return '<div class="conto-fattura-box"><span aria-hidden="true">🏦</span> <span>Conto: ' + testo + '</span>' +
+    (ibanRubricaErrore ? '<div class="conto-fattura-nota">«🏦 Conti della ditta» non letti: il nome del conto può mancare. Ricarica la pagina.</div>' : '') +
+    '</div>'
+}
+function testoContoAtteso(att) {
+  return (att.da === 'commessa' ? 'Questa commessa ha il conto' : 'Questo cliente ha il conto') + ' «' + att.conto.nome + '» (…' + ultime4Iban(att.conto.iban) + ')' +
+    (att.da === 'cliente' ? ' sulla commessa «' + nomeCantiereDaId(att.cantiereId) + '»' : '')
+}
+function nomeContoScelto(iban) {
+  var c = contoPerIban(iban)
+  return c ? '«' + c.nome + '»' : (ibanNudo(iban) ? 'questo IBAN' : 'nessun conto')
+}
+// L'avviso giallo vicino ai tasti. dove: 'modulo' (bozza o fattura nuova nel modulo), 'scheda' (scheda di una bozza), 'emessa'.
+function avvisoContoAttesoHtml(att, iban, dove, idFattura, suffisso) {
+  var testo = testoContoAtteso(att)
+  if (dove === 'emessa') {
+    return '<div class="avviso-tasto avviso-conto-fattura" role="status"><span aria-hidden="true">⚠️</span> <span>' + esc(testo) +
+      ', ma questa fattura è già emessa sul conto ' + esc(nomeContoScelto(iban)) + ': la fattura non cambia.</span></div>'
+  }
+  var usa = dove === 'scheda' ? 'usaContoAttesoBozza(\'' + esc(idFattura) + '\')' : 'usaContoAttesoModulo()'
+  var tieni = dove === 'scheda' ? 'tieniContoBozza(\'' + esc(idFattura) + '\')' : 'tieniContoModulo()'
+  return '<div class="avviso-tasto avviso-conto-fattura" role="status"><span aria-hidden="true">⚠️</span> <span>' + esc(testo) + ': vuoi usare quello?' +
+    (dove === 'modulo' && editorCorrezione ? ' Se questa fattura l\'hai già mandata al cliente, tieni il conto di adesso.' : '') + '</span>' +
+    '<span class="avviso-conto-tasti">' +
+      '<button type="button" class="btn-primary" id="' + (dove === 'scheda' ? 'btn-conto-usa-scheda' : 'btn-conto-usa') + (suffisso || '') + '" onclick="' + usa + '">✅ Usa «' + esc(att.conto.nome) + '»</button>' +
+      '<button type="button" class="btn-secondary" id="' + (dove === 'scheda' ? 'btn-conto-tieni-scheda' : 'btn-conto-tieni') + (suffisso || '') + '" onclick="' + tieni + '">Tieni ' + esc(nomeContoScelto(iban)) + '</button>' +
+    '</span></div>'
+}
+
+// ── nel modulo della fattura ──
+var contoTenutoModulo = null   // «Tieni»: la scelta vale finché non cambiano commessa, cliente o conto
+function ibanDelModulo() { return resolveEditorIban() || (aziendaInfo && aziendaInfo.iban) || '' }   // come la stampa e la conferma
+function attesoDelModulo() { return contoAttesoFattura(valoreCantiere('v'), getVal('f-cli-contatto-id') || null) }
+function chiaveContoTenuto(att, iban) { return att.conto.id + '|' + att.cantiereId + '|' + ibanNudo(iban) }
+function aggiornaContoFattura(esito) {
+  var box = el('f-fat-conto-box')
+  if (!box) return
+  var sotto = el('f-fat-iban-conto-avviso')   // lo stesso avviso anche sotto la tendina «IBAN della fattura» (il tasto che l'ha fatto partire)
+  if (editorTipo === 'nota_credito') { box.innerHTML = ''; if (sotto) sotto.innerHTML = ''; return }
+  var iban = ibanDelModulo()
+  var out = riquadroContoFatturaHtml(iban), outSotto = ''
+  var att = attesoDelModulo()
+  if (att && ibanNudo(att.conto.iban) !== ibanNudo(iban)) {
+    if (contoTenutoModulo === chiaveContoTenuto(att, iban)) {
+      out += '<div class="conto-fattura-nota">Hai scelto di tenere ' + esc(nomeContoScelto(iban)) + '. ' + esc(testoContoAtteso(att)) + '.</div>'
+    } else {
+      out += avvisoContoAttesoHtml(att, iban, 'modulo')
+      outSotto = avvisoContoAttesoHtml(att, iban, 'modulo', null, '-sotto')
+    }
+  }
+  var esitoHtml = esito ? '<div class="conto-fattura-esito">' + esc(esito) + '</div>' : ''
+  box.innerHTML = out + esitoHtml
+  if (sotto) sotto.innerHTML = outSotto + esitoHtml   // l'esito di «✅ Usa» si vede accanto a tutti e due i tasti
+}
+function usaContoAttesoModulo() {
+  var att = attesoDelModulo()
+  var sel = el('f-fat-iban-select')
+  if (!att || !sel) return
+  sel.value = att.conto.iban
+  if (ibanNudo(sel.value) !== ibanNudo(att.conto.iban)) {   // non è fra le scelte (es. conto appena cambiato altrove): si dice, non si inventa
+    aggiornaContoFattura('Il conto «' + att.conto.nome + '» non è fra le scelte della tendina «IBAN della fattura»: ricarica la pagina e riprova.')
+    return
+  }
+  onIbanSelectChange(true)   // scelto da Umberto: la commessa non lo cambia più
+  contoTenutoModulo = null
+  moduloModificato('fattura')
+  aggiornaContoFattura('✅ Ora il conto è «' + att.conto.nome + '». Si salva con ' + (editorCorrezione ? '«💾 Salva la correzione»' : '«💾 Salva bozza» o «📨 Emetti»') + '.')
+}
+function tieniContoModulo() {
+  var att = attesoDelModulo()
+  if (!att) return
+  contoTenutoModulo = chiaveContoTenuto(att, ibanDelModulo())
+  aggiornaContoFattura()
+}
+
+// ── nella scheda di una fattura (bozza o emessa) ──
+var contoTenutoScheda = {}   // id fattura → chiave
+function boxContoSchedaHtml(f) {
+  if (!f || f.tipo === 'nota_credito' || f.stato === 'annullata') return ''
+  var iban = (f.iban && String(f.iban).trim()) ? f.iban : ((aziendaInfo && aziendaInfo.iban) || '')
+  var out = riquadroContoFatturaHtml(iban)
+  var att = contoAttesoFattura(f.cantiere_id, f.contatto_id)
+  if (att && ibanNudo(att.conto.iban) !== ibanNudo(iban)) {
+    if (f.stato === 'bozza' && contoTenutoScheda[f.id] === chiaveContoTenuto(att, iban)) {
+      out += '<div class="conto-fattura-nota">Hai scelto di tenere ' + esc(nomeContoScelto(iban)) + '. ' + esc(testoContoAtteso(att)) + '.</div>'
+    } else out += avvisoContoAttesoHtml(att, iban, f.stato === 'bozza' ? 'scheda' : 'emessa', f.id)
+  }
+  return '<div class="no-print" id="fatture-conto-box">' + out + '</div>'
+}
+// «✅ Usa …» sulla scheda di una bozza: si apre la bozza nel modulo col conto già scelto. Si salva solo con il tasto di Umberto.
+async function usaContoAttesoBozza(id) {
+  var f = currentDetailFattura
+  if (!f || f.id !== id || f.stato !== 'bozza') return
+  var att = contoAttesoFattura(f.cantiere_id, f.contatto_id)
+  if (!att) return
+  await editFattura(id)
+  if (editorFatturaId !== id) return   // l'apertura si è fermata: lo dice già il suo avviso
+  usaContoAttesoModulo()
+}
+function tieniContoBozza(id) {
+  var f = currentDetailFattura
+  if (!f || f.id !== id) return
+  var att = contoAttesoFattura(f.cantiere_id, f.contatto_id)
+  var iban = (f.iban && String(f.iban).trim()) ? f.iban : ((aziendaInfo && aziendaInfo.iban) || '')
+  if (att) contoTenutoScheda[id] = chiaveContoTenuto(att, iban)
+  var box = el('fatture-conto-box')
+  if (box) box.outerHTML = boxContoSchedaHtml(f)
 }
 
 // ── I conti nei pagamenti ────────────────────────────────────────────────────
@@ -10853,12 +11007,13 @@ function onIbanSelectChange(aMano) {
   var sel = el('f-fat-iban-select')
   var grp = el('f-fat-iban-new-group')
   if (grp) grp.style.display = (sel && sel.value === '__new__') ? 'block' : 'none'
+  aggiornaContoFattura()   // 105.6 (Skinner) — il riquadro del conto accanto ai tasti
 }
 function onIbanSaveToggle(checked) {
   var lbl = el('f-fat-iban-label')
   if (lbl) lbl.style.display = checked ? 'block' : 'none'
 }
-function updateEditorIbanState() { avvisoIbanManualeFattura() }   // 104.8 — l'avviso mentre si scrive
+function updateEditorIbanState() { avvisoIbanManualeFattura(); aggiornaContoFattura() }   // 104.8 — l'avviso mentre si scrive; 105.6 il riquadro
 
 // IBAN effettivo da salvare in tm_conta_fatture.iban.
 // 104 — '' su una fattura nuova: il principale di oggi, scritto sulla fattura. Su una già salvata senza IBAN resta vuoto.
@@ -11618,6 +11773,7 @@ async function viewFattura(id) {
     await ensureContiIva()
     await loadAziendaInfo()
     await loadIbanRubrica()   // 104 — la banca per la stampa, il nome del conto a schermo
+    try { await loadCantieri() } catch (_) { /* 105.6 (Skinner) — il conto del cliente: senza commesse lette non si propone, il riquadro c'è lo stesso */ }
     html('fatture-conto-schermo', contoSchermoHtml(f))
     // FASE 19 — servono i giorni di pagamento del contatto per l'anteprima
     // della scadenza su una bozza. Cache condivisa: se e' gia' letta non costa
@@ -12561,7 +12717,8 @@ function tastiTitolareDocumento(f) {
 }
 
 function renderDetailActions(f) {
-  var a = '<div class="form-actions" style="margin-top:0">'
+  // 105.6 (Skinner) — prima dei tasti di stampa, PDF ed «📨 Emetti»: il conto della fattura e, se la commessa ne ha un altro, l'avviso.
+  var a = boxContoSchedaHtml(f) + '<div class="form-actions" style="margin-top:0">'
   a += '<button class="btn-primary" onclick="printFattura()">🖨 Stampa</button>'
   // 104.9b — subito dopo «🖨 Stampa», su una riga sua: l'avviso della stampa (es. residuo non più grande dello sconto: niente QR).
   // Vuoto non occupa posto; sul telefono la barra dei tasti è lunga, e così l'avviso resta accanto al tasto premuto.
@@ -20220,6 +20377,7 @@ async function scegliContatto(prefix, id) {
   }
 
   renderContattoLegato(prefix, x, compilati)
+  if (prefix === 'v') aggiornaContoFattura()   // 105.6 (Skinner) — il conto del cliente, se le sue commesse ne hanno uno solo
 }
 
 // FASE 19 — da qui in avanti il Paese lo ha scelto chi scrive, e nessuna
@@ -20260,6 +20418,7 @@ function scollegaContatto(prefix, silenzioso) {
   var c = rubricaCampi(prefix)
   if (el(c.hidden)) el(c.hidden).value = ''
   html(c.legato, '')
+  if (prefix === 'v') aggiornaContoFattura()   // 105.6 (Skinner)
   if (!silenzioso && el(c.testo)) el(c.testo).focus()
 }
 
@@ -23461,6 +23620,7 @@ function scegliCantiere(pfx, id) {
     html(c.scelto,
       '<div class="cantiere-scelto magazzino"><strong>Nessun cantiere (da assegnare)</strong>' +   // 76
       ' <span class="dim">— scelta esplicita</span></div>')
+    if (pfx === 'v') aggiornaContoFattura()   // 105.6 (Skinner)
     return
   }
   var x = (cantieriCache || []).filter(function (k) { return k.id === id })[0]
@@ -23475,6 +23635,7 @@ function scegliCantiere(pfx, id) {
     // 62d — se il cantiere ha uno sconto, si dice QUI: e' il momento in cui si
     // sta per scrivere i prezzi.
     avvisoCoefficienteHtml(pfx, id))
+  if (pfx === 'v') aggiornaContoFattura()   // 105.6 (Skinner) — dopo il campo nascosto: il riquadro legge la commessa scelta
 }
 
 // Da un id salvato al campo: si usa riaprendo un documento.
@@ -23489,6 +23650,7 @@ function impostaCantierePicker(pfx, id) {
     if (el(c.testo))  el(c.testo).value = ''
     if (el(c.hidden)) el(c.hidden).value = ''
     html(c.scelto, '')
+    if (pfx === 'v') aggiornaContoFattura()   // 105.6 (Skinner)
     return
   }
   if (el(c.hidden)) el(c.hidden).value = id
@@ -23506,6 +23668,7 @@ function impostaCantierePicker(pfx, id) {
     html(c.scelto, '<div class="cantiere-scelto">\u26a0\ufe0f Cantiere collegato ma non leggibile' +
       ' <span class="dim">(' + esc(String(id).slice(0, 8)) + '\u2026)</span></div>')
   }
+  if (pfx === 'v') aggiornaContoFattura()   // 105.6 (Skinner)
 }
 
 // 76 — «Magazzino» è un CANTIERE, come «Spese ditta»: si usa per i costi di

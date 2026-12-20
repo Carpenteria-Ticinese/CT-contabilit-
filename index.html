@@ -1777,6 +1777,7 @@
             <label for="f-fat-iban-select" class="form-label">IBAN della fattura</label>
             <select id="f-fat-iban-select" class="form-input" onchange="onIbanSelectChange(true)"></select>
             <div id="f-fat-iban-conto"></div>
+            <div id="f-fat-iban-conto-avviso" role="status" aria-live="polite"></div><!-- 105.6 (Skinner) -->
           </div>
           <div class="form-group" id="f-fat-iban-new-group" style="display:none">
             <input type="text" id="f-fat-iban-manual" class="form-input" maxlength="40" placeholder="CH.. nuovo IBAN" oninput="updateEditorIbanState()" />
@@ -1824,6 +1825,8 @@
             <label for="f-fat-note" class="form-label">Note <span class="dim">(facoltative)</span></label>
             <textarea id="f-fat-note" class="form-input" rows="2" maxlength="500" placeholder="Condizioni di pagamento, riferimenti…"></textarea>
           </div>
+          <!-- 105.6 (Skinner, 20.12) — il conto della fattura, accanto ai tasti; se la commessa ne ha un altro, l'avviso giallo coi tasti -->
+          <div id="f-fat-conto-box" class="no-print" role="status" aria-live="polite"></div>
           <div class="form-actions">
             <button type="button" class="btn-secondary" id="btn-salva-bozza" onclick="saveBozza()">💾 Salva bozza</button>
             <button type="button" class="btn-primary" id="btn-emetti" onclick="emettiFatturaCorrente()">📨 Emetti (assegna numero)</button>
