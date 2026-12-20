@@ -3840,6 +3840,15 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 /* gennaio d (R-E): importo della rata nuova: «es. 5000» intero anche a 1201–1366 px, dove la tabella delle rate è già stretta al minimo
    (con «es. 15000» il campo largo 70 px ne tagliava la fine; più largo = scorrimento di lato). Margine interno 4 px, minimo 74 px. */
 .acc-tabella .cell-input.num#acc-r-imp { min-width: 74px; padding-left: 4px; padding-right: 4px; }
+/* gennaio e (R-G): importo della rata nuova E delle rate già scritte: «999'999.00» intero in tutti i motori (Safari: 78 px di testo monospace a 13 px;
+   prima 70–78 px di campo con 60–68 di spazio, si leggeva «12'500.0»). 92 px meno bordi e margini interni (4 px) = 82 px di spazio, 4 px di riserva. */
+.acc-tabella.acc-rate td[data-et="Importo"] .cell-input.num { min-width: 92px; padding-left: 4px; padding-right: 4px; }
+/* Sopra 1200 px (tabella vera) la colonna dei tasti è larga e non va a capo: per non far scorrere la tabella di lato a 1201 px (Safari),
+   le due colonne strette (N. e Importo) hanno 4 px di margine interno invece di 8 (si guadagnano 16 px, l'importo ne prende 14). */
+@media (min-width: 1201px) {
+  .acc-tabella.acc-rate th:first-child, .acc-tabella.acc-rate td.acc-n,
+  .acc-tabella.acc-rate th.num, .acc-tabella.acc-rate td[data-et="Importo"] { padding-left: 4px; padding-right: 4px; }
+}
 .inv-tot .inv-sconto-cassa { border-top: 1px dashed #9ca3af; margin-top: 6px; padding-top: 6px; font-size: 12px; }
 .inv-tot .inv-sconto-cassa { align-items: flex-start; }
 .inv-tot .inv-sconto-cassa span:first-child { padding-right: 10px; }
