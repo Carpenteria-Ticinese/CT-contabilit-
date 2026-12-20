@@ -35628,13 +35628,13 @@ function formContrattoHtml(c, cantiereId) {
           ' value="' + (c ? esc(valorePctContratto(c)) : '') + '"></div>' +   // 67·6: lo sconto salvato, se c'e'
       '<div class="form-group" style="flex:1; margin-bottom:0">' +
         '<label for="acc-c-importo" class="form-label">Totale firmato ' + IVA_ESCL + '</label>' +
-        '<input type="text" inputmode="decimal" id="acc-c-importo" class="form-input num forte" step="0.01" min="0" placeholder="es. 48000"' +
+        '<input type="text" inputmode="decimal" id="acc-c-importo" class="form-input num forte" step="0.01" min="0" placeholder="es. 47918"' +   // gennaio f: gli esempi tornano — 52000 − 5 % − 3 % = 47918 (firmatoDaSconti)
           ' value="' + (c && c.importo_contratto != null ? esc(String(c.importo_contratto)) : '') + '"' +
           ' ondblclick="this.select()" oninput="onFirmatoContrattoInput()"></div>' +   // gennaio b (R-B): 1 clic = cursore dove clicchi, 2 clic = tutto; vuoto = «es. …» grigio chiaro
     '</div>' +
     '<div class="form-group" style="margin-top:10px">' +
       '<label for="acc-c-arrot" class="form-label">Totale offerta arrotondato, IVA inclusa <span class="dim">(solo offerte nuove)</span></label>' +
-      '<input type="text" inputmode="decimal" id="acc-c-arrot" class="form-input num" placeholder="es. 51700"' +
+      '<input type="text" inputmode="decimal" id="acc-c-arrot" class="form-input num" placeholder="es. 51799"' +   // gennaio f: 47918 + IVA 8.1 % = 51799.36, per difetto al franco intero
         ' value="' + (c && c.totale_offerta_arrotondato != null ? esc(fmtNumIt(safeNum(c.totale_offerta_arrotondato))) : '') + '" ondblclick="this.select()">' +   // gennaio b (R-B): 1 clic = cursore dove clicchi, 2 clic = tutto; vuoto = «es. …» grigio chiaro
       '<div class="form-hint">Per difetto al franco intero, come sull\'offerta. Scritto qui, il saldo diventa questo totale meno le fatture già emesse. Vuoto: il saldo non si arrotonda.</div>' +
     '</div>' +   // 104
