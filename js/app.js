@@ -33841,7 +33841,7 @@ function rigaNuovaRataHtml(c, prossimo) {
       campiScontoRataHtml('acc-r-sc', null, 'onScontoNuovaRata()') +   // 91
       '<div id="acc-r-avviso" class="rata-avviso">' + (p.avviso ? '⚠️ ' + esc(p.avviso) : '') + '</div>' +
     '</td>' +
-    '<td data-et="Importo"><input type="text" inputmode="decimal" id="acc-r-imp" class="cell-input num" step="0.01" min="0" placeholder="es. 15000" ondblclick="this.select()" oninput="onScontoNuovaRata()"></td>' +   // 106.0 (R3); gennaio b: «es. …»
+    '<td data-et="Importo"><input type="text" inputmode="decimal" id="acc-r-imp" class="cell-input num" step="0.01" min="0" placeholder="es. 5000" ondblclick="this.select()" oninput="onScontoNuovaRata()"></td>' +   // 106.0 (R3); gennaio b: «es. …»; gennaio d (R-E): «es. 5000», intero anche a 1201 px
     '<td></td>' +
     '<td class="cell-azioni"><button type="button" class="icon-btn classify" data-salva="rata-' + esc(c.id) + '" onclick="aggiungiAcconto(\'' + esc(c.id) + '\')">➕ Aggiungi</button></td>' +
   '</tr>'
@@ -36016,7 +36016,7 @@ function bloccoCoefficienteHtml(c) {
         '<div class="coef-freccia" aria-hidden="true">×&nbsp;' + esc(fmtCoefficiente(coef)) + '&nbsp;⇄</div>' +
         '<div class="coef-campo">' +
           '<label for="coef-effettivo" class="form-label">Prezzo effettivo</label>' +
-          '<input type="text" inputmode="decimal" id="coef-effettivo" class="form-input num" step="0.01" placeholder="es. 92"' +
+          '<input type="text" inputmode="decimal" id="coef-effettivo" class="form-input num" step="0.01" placeholder="es. ' + esc(String(round2(100 * coef))) + '"' +   // gennaio d (R-F): l'esempio torna con «es. 100» qui sopra: 100 × il coefficiente di questo contratto, come lo calcola calcolaDaListino (1.0000 → «es. 100», 0.92 → «es. 92»)
             ' ondblclick="this.select()" oninput="calcolaDaEffettivo()">' +   // gennaio b (R-B): 1 clic = cursore dove clicchi, 2 clic = tutto; vuoto = «es. …» grigio chiaro
         '</div>' +
       '</div>' +

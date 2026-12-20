@@ -3833,6 +3833,13 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 .rata-sconto { font-size: 12px; margin-top: 4px; }
 .rata-sconto-val { width: 80px !important; display: inline-block; }
 .rata-sconto-tipo { width: auto !important; display: inline-block; }
+/* gennaio d (R-E): i giorni dello sconto di cassa (rata nuova e rate scritte): «es. 10» intero, anche con le frecce del campo numero (64 px: si leggeva solo «es.») */
+.rata-sconto .rata-giorni { width: 84px !important; }
+/* gennaio d (R-E): importo della variante nuova: «es. 1200 o -800» intero anche in Safari (carattere più largo: servono ~118 px di testo, 130 ne davano 112) */
+.acc-tabella .cell-input.num#acc-v-imp { max-width: 140px; min-width: 140px; }
+/* gennaio d (R-E): importo della rata nuova: «es. 5000» intero anche a 1201–1366 px, dove la tabella delle rate è già stretta al minimo
+   (con «es. 15000» il campo largo 70 px ne tagliava la fine; più largo = scorrimento di lato). Margine interno 4 px, minimo 74 px. */
+.acc-tabella .cell-input.num#acc-r-imp { min-width: 74px; padding-left: 4px; padding-right: 4px; }
 .inv-tot .inv-sconto-cassa { border-top: 1px dashed #9ca3af; margin-top: 6px; padding-top: 6px; font-size: 12px; }
 .inv-tot .inv-sconto-cassa { align-items: flex-start; }
 .inv-tot .inv-sconto-cassa span:first-child { padding-right: 10px; }
