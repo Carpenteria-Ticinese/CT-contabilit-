@@ -3841,8 +3841,12 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
    (con «es. 15000» il campo largo 70 px ne tagliava la fine; più largo = scorrimento di lato). Margine interno 4 px, minimo 74 px. */
 .acc-tabella .cell-input.num#acc-r-imp { min-width: 74px; padding-left: 4px; padding-right: 4px; }
 /* gennaio e (R-G): importo della rata nuova E delle rate già scritte: «999'999.00» intero in tutti i motori (Safari: 78 px di testo monospace a 13 px;
-   prima 70–78 px di campo con 60–68 di spazio, si leggeva «12'500.0»). 92 px meno bordi e margini interni (4 px) = 82 px di spazio, 4 px di riserva. */
-.acc-tabella.acc-rate td[data-et="Importo"] .cell-input.num { min-width: 92px; padding-left: 4px; padding-right: 4px; }
+   prima 70–78 px di campo con 60–68 di spazio, si leggeva «12'500.0»). 92 px meno bordi e margini interni (4 px) = 82 px di spazio, 4 px di riserva.
+   gennaio g (R-H): la regola vale a ogni larghezza, ma le regole delle rate stanno solo dentro le @media (prova 9.8): qui la tabella (sopra 1200 px,
+   «not all and (max-width: 1200px)» = il contrario esatto, anche fra 1200 e 1201 px con lo zoom), le schede in fondo al blocco @media (max-width: 1200px). */
+@media not all and (max-width: 1200px) {
+  .acc-tabella.acc-rate td[data-et="Importo"] .cell-input.num { min-width: 92px; padding-left: 4px; padding-right: 4px; }
+}
 /* Sopra 1200 px (tabella vera) la colonna dei tasti è larga e non va a capo: per non far scorrere la tabella di lato a 1201 px (Safari),
    le due colonne strette (N. e Importo) hanno 4 px di margine interno invece di 8 (si guadagnano 16 px, l'importo ne prende 14). */
 @media (min-width: 1201px) {
@@ -4182,6 +4186,8 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
   .acc-tabella.acc-rate tr.acc-nuova { background: var(--bg); border-top: 2px solid var(--border); }
   .acc-tabella.acc-rate tr.acc-collega { background: var(--primary-lt); }
   .acc-tabella.acc-rate tr.acc-nuova td, .acc-tabella.acc-rate tr.acc-collega td { border-top: 0; }
+  /* gennaio e (R-G), spostata qui in gennaio g (R-H): importo delle rate largo 92 px anche a schede (spiegazione sopra, accanto a #acc-r-imp) */
+  .acc-tabella.acc-rate td[data-et="Importo"] .cell-input.num { min-width: 92px; padding-left: 4px; padding-right: 4px; }
 }
 /* varianti e note di credito: a schede solo sul telefono (fino a 700 px), sopra stanno nella larghezza */
 @media (max-width: 700px) {
