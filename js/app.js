@@ -8652,6 +8652,7 @@ async function editFattura(id, correzione) {
     if (inCorrezione) {
       el('fatture-edit-title').textContent = 'Correzione della fattura n. ' + f.numero
       if (correzione) correzione.scontoPrima = scontoCampoDi(f)   // 104.9f3 — lo sconto salvato prima: con le caselle in errore resta com'è
+      if (correzione) { correzione.ibanPrima = f.iban || ''; correzione.pagata = f.stato_pagamento === 'pagato' }   // 105.6 R1/R2 — il conto con cui è uscita
       impostaModoCorrezione(correzione)
     }
     // 104 — una fattura che ha già la sua riga, senza un calcolo da rifare: la tiene.
@@ -9560,6 +9561,7 @@ async function persistBozza() {
     editorFatturaId = fatturaId
   }
   if (!fatturaId) throw new Error('ID fattura non disponibile dopo il salvataggio.')
+  if (contoTenutoModulo) ricordaContoTenuto(fatturaId, contoTenutoModulo)   // 105.6 R4 — «Tieni» su una fattura nuova: ora è una bozza, si ricorda
   _scontoBozza = sc
   // 104.9f4 — cosa è successo allo sconto salvato di prima, detto nell'avviso.
   var vBz = String(header.valuta || 'CHF').toUpperCase(), prBz = _scontoPrimaEditor
@@ -10721,7 +10723,7 @@ function proponiIbanDaCommessa(cantiereId) {
   var sel = el('f-fat-iban-select')
   if (!sel) return
   var conto = cantiereId ? contoAssegnatoA(cantiereId) : null
-  if (ibanFatturaToccato) {
+  if (ibanFatturaToccato || editorCorrezione) {   // 105.6 R1 — in correzione la commessa non cambia il conto di una fattura già emessa
     // 105.6 (Skinner) — conto scelto prima: non si cambia da solo. L'avviso giallo coi tasti «✅ Usa …» / «Tieni …» lo mette
     // aggiornaContoFattura, qui sotto la tendina e accanto ai tasti (prima qui c'era solo una riga grigia, senza tasti).
     html('f-fat-iban-conto', '')
@@ -10801,17 +10803,23 @@ function nomeContoScelto(iban) {
   var c = contoPerIban(iban)
   return c ? '«' + c.nome + '»' : (ibanNudo(iban) ? 'questo IBAN' : 'nessun conto')
 }
+// Frase senza tasti (fattura emessa): gialla, oppure grigia con l'icona se la fattura è già pagata (105.6 R2, Direttore 20.12).
+function fraseContoEmessaHtml(frase, grigia) {
+  return grigia
+    ? '<div class="avviso-conto-grigio" role="status"><span aria-hidden="true">ℹ️</span> <span>' + esc(frase) + '</span></div>'
+    : '<div class="avviso-tasto avviso-conto-fattura" role="status"><span aria-hidden="true">⚠️</span> <span>' + esc(frase) + '</span></div>'
+}
 // L'avviso giallo vicino ai tasti. dove: 'modulo' (bozza o fattura nuova nel modulo), 'scheda' (scheda di una bozza), 'emessa'.
-function avvisoContoAttesoHtml(att, iban, dove, idFattura, suffisso) {
+// Correzione di una emessa: niente tasti, la frase la scrive fraseContoCorrezione (105.6 R1).
+function avvisoContoAttesoHtml(att, iban, dove, idFattura, suffisso, pagata) {
   var testo = testoContoAtteso(att)
   if (dove === 'emessa') {
-    return '<div class="avviso-tasto avviso-conto-fattura" role="status"><span aria-hidden="true">⚠️</span> <span>' + esc(testo) +
-      ', ma questa fattura è già emessa sul conto ' + esc(nomeContoScelto(iban)) + ': la fattura non cambia.</span></div>'
+    return fraseContoEmessaHtml(testo + ', ma questa fattura è già emessa sul conto ' + nomeContoScelto(iban) + (pagata ? ' ed è pagata' : '') +
+      ': la fattura non cambia.', !!pagata)
   }
   var usa = dove === 'scheda' ? 'usaContoAttesoBozza(\'' + esc(idFattura) + '\')' : 'usaContoAttesoModulo()'
   var tieni = dove === 'scheda' ? 'tieniContoBozza(\'' + esc(idFattura) + '\')' : 'tieniContoModulo()'
-  return '<div class="avviso-tasto avviso-conto-fattura" role="status"><span aria-hidden="true">⚠️</span> <span>' + esc(testo) + ': vuoi usare quello?' +
-    (dove === 'modulo' && editorCorrezione ? ' Se questa fattura l\'hai già mandata al cliente, tieni il conto di adesso.' : '') + '</span>' +
+  return '<div class="avviso-tasto avviso-conto-fattura" role="status"><span aria-hidden="true">⚠️</span> <span>' + esc(testo) + ': vuoi usare quello?</span>' +
     '<span class="avviso-conto-tasti">' +
       '<button type="button" class="btn-primary" id="' + (dove === 'scheda' ? 'btn-conto-usa-scheda' : 'btn-conto-usa') + (suffisso || '') + '" onclick="' + usa + '">✅ Usa «' + esc(att.conto.nome) + '»</button>' +
       '<button type="button" class="btn-secondary" id="' + (dove === 'scheda' ? 'btn-conto-tieni-scheda' : 'btn-conto-tieni') + (suffisso || '') + '" onclick="' + tieni + '">Tieni ' + esc(nomeContoScelto(iban)) + '</button>' +
@@ -10819,10 +10827,62 @@ function avvisoContoAttesoHtml(att, iban, dove, idFattura, suffisso) {
 }
 
 // ── nel modulo della fattura ──
-var contoTenutoModulo = null   // «Tieni»: la scelta vale finché non cambiano commessa, cliente o conto
+// 105.6 R4 (Direttore, 20.12) — «Tieni» su una bozza si ricorda in questo browser (localStorage «ct_conto_tenuto»: id della
+// fattura → chiave e giorno). Niente colonna nuova. Nella chiave: la commessa della fattura, il conto proposto (da dove viene,
+// id, commessa, ultime 4 cifre) e il conto tenuto (id, ultime 4 cifre) — mai un IBAN intero. Riaprendo la bozza con la stessa
+// chiave: niente avviso giallo, solo la riga piccola «Conto tenuto: …». Cambia la commessa o il suo conto: la chiave non torna
+// e l'avviso ricompare. La riga ⚠️ Conto nella conferma di «📨 Emetti» resta sempre (righeAvvisoEmissione non guarda qui).
+var CHIAVE_CONTO_TENUTO = 'ct_conto_tenuto'
+function chiaveContoTenuto(att, iban, cantiereFattura) {
+  var t = contoPerIban(iban)
+  return [cantiereFattura || '-', att.da, att.conto.id, att.cantiereId || '-', ultime4Iban(att.conto.iban), t ? t.id : '-', ultime4Iban(iban)].join('|')
+}
+function contiTenutiRicordati() {
+  try { var m = JSON.parse(localStorage.getItem(CHIAVE_CONTO_TENUTO) || '{}'); return (m && typeof m === 'object') ? m : {} } catch (_) { return {} }
+}
+// La scelta ricordata per questa fattura, solo se la chiave è ancora la stessa.
+function contoTenutoRicordato(id, chiave) {
+  if (!id || !chiave) return null
+  var r = contiTenutiRicordati()[id]
+  return (r && r.k === chiave) ? r : null
+}
+function ricordaContoTenuto(id, chiave) {   // chiave null = dimentica
+  if (!id) return
+  try {
+    var m = contiTenutiRicordati()
+    if (chiave) m[id] = { k: chiave, il: oggiISO() }
+    else if (m[id]) delete m[id]
+    else return
+    var ids = Object.keys(m)   // non cresce senza fine: restano le 300 più recenti
+    if (ids.length > 300) ids.sort(function (a, b) { return String(m[a].il).localeCompare(String(m[b].il)) }).slice(0, ids.length - 300).forEach(function (i) { delete m[i] })
+    localStorage.setItem(CHIAVE_CONTO_TENUTO, JSON.stringify(m))
+  } catch (_) { /* il browser non ricorda: la scelta vale finché la pagina è aperta */ }
+}
+// «Conto tenuto: «Incassi» (…1111) — la commessa ha «Skinner» (…2222) · scelto il 20.12.2026.»
+function rigaContoTenutoHtml(att, iban, il) {
+  return '<div class="conto-fattura-nota conto-tenuto-riga">' + esc('Conto tenuto: ' + nomeContoScelto(iban) + ' (…' + ultime4Iban(iban) + ') — ' +
+    (att.da === 'commessa' ? 'la commessa ha' : 'il cliente ha') + ' «' + att.conto.nome + '» (…' + ultime4Iban(att.conto.iban) + ')' +
+    (att.da === 'cliente' ? ' sulla commessa «' + nomeCantiereDaId(att.cantiereId) + '»' : '') + (il ? ' · scelto il ' + fmtDate(il) : '') + '.') + '</div>'
+}
+
+var contoTenutoModulo = null   // «Tieni» nel modulo: la chiave; su una fattura nuova si ricorda quando diventa bozza (persistBozza)
 function ibanDelModulo() { return resolveEditorIban() || (aziendaInfo && aziendaInfo.iban) || '' }   // come la stampa e la conferma
 function attesoDelModulo() { return contoAttesoFattura(valoreCantiere('v'), getVal('f-cli-contatto-id') || null) }
-function chiaveContoTenuto(att, iban) { return att.conto.id + '|' + att.cantiereId + '|' + ibanNudo(iban) }
+// 105.6 R1 (Direttore, 20.12) — correzione di una fattura emessa: nessun «✅ Usa» / «Tieni», solo la frase. Il conto resta quello
+// con cui è uscita (in correzione la commessa non lo cambia: proponiIbanDaCommessa). Se Umberto lo cambia lui nella tendina, la frase lo dice.
+function fraseContoCorrezioneHtml(att, iban) {
+  var c = editorCorrezione || {}
+  var ibanEm = (c.ibanPrima && String(c.ibanPrima).trim()) ? c.ibanPrima : ((aziendaInfo && aziendaInfo.iban) || '')
+  var suUnAltro = ibanNudo(att.conto.iban) !== ibanNudo(ibanEm)
+  var cambiato = ibanNudo(iban) !== ibanNudo(ibanEm)
+  if (!suUnAltro && !cambiato) return ''
+  var frase = testoContoAtteso(att) + (suUnAltro ? ', ma questa fattura è già emessa sul conto ' + nomeContoScelto(ibanEm) : ' e questa fattura è emessa su quel conto') +
+    (c.pagata ? ' ed è pagata' : '')
+  frase += cambiato
+    ? '. Nella tendina «IBAN della fattura» hai scelto ' + nomeContoScelto(iban) + ': «💾 Salva la correzione» la salva con quel conto.'
+    : ': le fatture inviate non cambiano conto.'
+  return fraseContoEmessaHtml(frase, !!c.pagata && !cambiato)
+}
 function aggiornaContoFattura(esito) {
   var box = el('f-fat-conto-box')
   if (!box) return
@@ -10831,9 +10891,14 @@ function aggiornaContoFattura(esito) {
   var iban = ibanDelModulo()
   var out = riquadroContoFatturaHtml(iban), outSotto = ''
   var att = attesoDelModulo()
-  if (att && ibanNudo(att.conto.iban) !== ibanNudo(iban)) {
-    if (contoTenutoModulo === chiaveContoTenuto(att, iban)) {
-      out += '<div class="conto-fattura-nota">Hai scelto di tenere ' + esc(nomeContoScelto(iban)) + '. ' + esc(testoContoAtteso(att)) + '.</div>'
+  if (att && editorCorrezione) {
+    outSotto = fraseContoCorrezioneHtml(att, iban)   // R1 — la frase, nessun tasto (anche sotto la tendina)
+    out += outSotto
+  } else if (att && ibanNudo(att.conto.iban) !== ibanNudo(iban)) {
+    var k = chiaveContoTenuto(att, iban, valoreCantiere('v'))
+    var tenuto = contoTenutoRicordato(editorFatturaId, k) || (contoTenutoModulo === k ? { k: k, il: oggiISO() } : null)
+    if (tenuto) {
+      out += rigaContoTenutoHtml(att, iban, tenuto.il)   // R4 — scelta già fatta: la riga piccola, niente avviso giallo
     } else {
       out += avvisoContoAttesoHtml(att, iban, 'modulo')
       outSotto = avvisoContoAttesoHtml(att, iban, 'modulo', null, '-sotto')
@@ -10844,6 +10909,7 @@ function aggiornaContoFattura(esito) {
   if (sotto) sotto.innerHTML = outSotto + esitoHtml   // l'esito di «✅ Usa» si vede accanto a tutti e due i tasti
 }
 function usaContoAttesoModulo() {
+  if (editorCorrezione) return   // R1 — le fatture inviate non cambiano conto da qui (in correzione questo tasto non c'è)
   var att = attesoDelModulo()
   var sel = el('f-fat-iban-select')
   if (!att || !sel) return
@@ -10854,27 +10920,31 @@ function usaContoAttesoModulo() {
   }
   onIbanSelectChange(true)   // scelto da Umberto: la commessa non lo cambia più
   contoTenutoModulo = null
+  ricordaContoTenuto(editorFatturaId, null)   // R4 — non tiene più l'altro conto
   moduloModificato('fattura')
-  aggiornaContoFattura('✅ Ora il conto è «' + att.conto.nome + '». Si salva con ' + (editorCorrezione ? '«💾 Salva la correzione»' : '«💾 Salva bozza» o «📨 Emetti»') + '.')
+  aggiornaContoFattura('✅ Ora il conto è «' + att.conto.nome + '». Si salva con «💾 Salva bozza» o «📨 Emetti».')
 }
 function tieniContoModulo() {
+  if (editorCorrezione) return   // R1
   var att = attesoDelModulo()
   if (!att) return
-  contoTenutoModulo = chiaveContoTenuto(att, ibanDelModulo())
+  contoTenutoModulo = chiaveContoTenuto(att, ibanDelModulo(), valoreCantiere('v'))
+  if (editorFatturaId) ricordaContoTenuto(editorFatturaId, contoTenutoModulo)   // R4 — bozza già salvata: ricordato subito
   aggiornaContoFattura()
 }
 
 // ── nella scheda di una fattura (bozza o emessa) ──
-var contoTenutoScheda = {}   // id fattura → chiave
+var contoTenutoScheda = {}   // id fattura → chiave (se il browser non ricorda: vale finché la pagina è aperta)
 function boxContoSchedaHtml(f) {
   if (!f || f.tipo === 'nota_credito' || f.stato === 'annullata') return ''
   var iban = (f.iban && String(f.iban).trim()) ? f.iban : ((aziendaInfo && aziendaInfo.iban) || '')
   var out = riquadroContoFatturaHtml(iban)
   var att = contoAttesoFattura(f.cantiere_id, f.contatto_id)
   if (att && ibanNudo(att.conto.iban) !== ibanNudo(iban)) {
-    if (f.stato === 'bozza' && contoTenutoScheda[f.id] === chiaveContoTenuto(att, iban)) {
-      out += '<div class="conto-fattura-nota">Hai scelto di tenere ' + esc(nomeContoScelto(iban)) + '. ' + esc(testoContoAtteso(att)) + '.</div>'
-    } else out += avvisoContoAttesoHtml(att, iban, f.stato === 'bozza' ? 'scheda' : 'emessa', f.id)
+    var k = chiaveContoTenuto(att, iban, f.cantiere_id)
+    var tenuto = f.stato !== 'bozza' ? null : (contoTenutoRicordato(f.id, k) || (contoTenutoScheda[f.id] === k ? { k: k, il: oggiISO() } : null))
+    if (tenuto) out += rigaContoTenutoHtml(att, iban, tenuto.il)   // R4
+    else out += avvisoContoAttesoHtml(att, iban, f.stato === 'bozza' ? 'scheda' : 'emessa', f.id, '', f.stato !== 'bozza' && f.stato_pagamento === 'pagato')   // R2
   }
   return '<div class="no-print" id="fatture-conto-box">' + out + '</div>'
 }
@@ -10893,7 +10963,10 @@ function tieniContoBozza(id) {
   if (!f || f.id !== id) return
   var att = contoAttesoFattura(f.cantiere_id, f.contatto_id)
   var iban = (f.iban && String(f.iban).trim()) ? f.iban : ((aziendaInfo && aziendaInfo.iban) || '')
-  if (att) contoTenutoScheda[id] = chiaveContoTenuto(att, iban)
+  if (f.stato === 'bozza' && att) {
+    contoTenutoScheda[id] = chiaveContoTenuto(att, iban, f.cantiere_id)
+    ricordaContoTenuto(id, contoTenutoScheda[id])   // R4 — riaprendo la bozza l'avviso non ricompare
+  }
   var box = el('fatture-conto-box')
   if (box) box.outerHTML = boxContoSchedaHtml(f)
 }
