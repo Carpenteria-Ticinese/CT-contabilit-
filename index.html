@@ -854,12 +854,12 @@
             <div class="form-group" style="flex:1">
               <label for="busta-pers-l" class="form-label">Larghezza (mm)</label>
               <input type="number" id="busta-pers-l" class="form-input" step="1" min="90" max="353"
-                     ondblclick="this.select()" oninput="disegnaBusta()" />
+                     placeholder="es. 229" ondblclick="this.select()" oninput="disegnaBusta()" />
             </div>
             <div class="form-group" style="flex:1">
               <label for="busta-pers-h" class="form-label">Altezza (mm)</label>
               <input type="number" id="busta-pers-h" class="form-input" step="1" min="90" max="353"
-                     ondblclick="this.select()" oninput="disegnaBusta()" />
+                     placeholder="es. 162" ondblclick="this.select()" oninput="disegnaBusta()" />
             </div>
           </div>
           <div class="form-hint">
@@ -912,12 +912,12 @@
         <div class="form-row">
           <div class="form-group" style="flex:1">
             <label for="busta-off-x" class="form-label">Scostamento orizzontale (mm)</label>
-            <input type="number" id="busta-off-x" class="form-input" step="0.5" value="0"
+            <input type="number" id="busta-off-x" class="form-input" step="0.5" placeholder="es. 0"
                    ondblclick="this.select()" oninput="disegnaBusta()" />
           </div>
           <div class="form-group" style="flex:1">
             <label for="busta-off-y" class="form-label">Scostamento verticale (mm)</label>
-            <input type="number" id="busta-off-y" class="form-input" step="0.5" value="0"
+            <input type="number" id="busta-off-y" class="form-input" step="0.5" placeholder="es. 0"
                    ondblclick="this.select()" oninput="disegnaBusta()" />
           </div>
         </div>
@@ -927,6 +927,8 @@
           <button type="button" class="btn-secondary" onclick="stampaProvaBusta()">
             📄 Stampa di prova su A4</button>
         </div>
+        <!-- 106.0 (busta C4, controllo R2) — l'esito di «Salva la taratura» qui, sotto il suo tasto: in cima alla pagina non si vedeva. -->
+        <div id="busta-taratura-esito" role="status" aria-live="polite"></div>
       </div>
 
       <div class="card no-print">
@@ -944,6 +946,8 @@
           <button type="button" class="btn-primary" onclick="stampaBusta()">
             🖨️ Stampa la busta</button>
         </div>
+        <!-- 106.0 (busta C4, controllo R4) — gli avvisi sull'indirizzo (finestra della C4, bordo della busta) anche qui, sotto il tasto di stampa. -->
+        <div id="busta-avviso-stampa" role="status" aria-live="polite"></div>
       </div>
 
       <div class="card no-print">

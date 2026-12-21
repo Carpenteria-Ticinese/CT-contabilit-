@@ -16358,6 +16358,56 @@ function mostraSceltaFinestra() {
   if (g) g.style.display = formatoBustaCorrente() === 'c4' ? 'block' : 'none'
 }
 
+// 106.0 (busta C4, controllo R4) — LA LARGHEZZA DELLA FINESTRA.
+// Una finestra normale della C4 e' larga circa 100 mm
+// [da verificare con la busta vera]. Si conta dal punto dove comincia
+// l'indirizzo (BUSTA_C4_FINESTRE). Se il blocco del destinatario e' piu' largo,
+// nella busta chiusa una parte resta sotto la carta: e' un AVVISO GIALLO, non
+// un blocco (la scelta e' di Umberto: la stampa parte lo stesso).
+var BUSTA_C4_FINESTRA_LARGA = 100   // mm [da verificare con la busta vera]
+
+function avvisoFinestraBusta() {
+  try {
+    if (formatoBustaCorrente() !== 'c4') return null
+    var fin = BUSTA_C4_FINESTRE[finestraBusta()]
+    if (!fin || fin.left == null) return null
+    var wrap = el('busta-anteprima-wrap')
+    var bustaEl = wrap ? wrap.querySelector('.busta') : null
+    var destEl = bustaEl ? bustaEl.querySelector('.busta-dest') : null
+    if (!bustaEl || !destEl) return null
+    var rb = bustaEl.getBoundingClientRect(), rd = destEl.getBoundingClientRect()
+    if (!rb.width) return null
+    var mmPerPx = formatoBusta().larghezza / rb.width
+    // La larghezza del blocco, non la sua posizione: la taratura corregge la
+    // stampante, non sposta la finestra.
+    var largoMm = rd.width * mmPerPx
+    var fuori = largoMm - BUSTA_C4_FINESTRA_LARGA
+    if (fuori <= 1) return null          // 1 mm di tolleranza, come il controllo di sbordo
+    return 'L’indirizzo è largo ' + mmLeggibili(Math.round(largoMm)) + ' mm ed esce di ' +
+      mmLeggibili(Math.max(1, Math.round(fuori))) + ' mm dalla finestra ' + fin.et +
+      ' (una finestra normale è larga circa ' + BUSTA_C4_FINESTRA_LARGA +
+      ' mm, misura da verificare con la busta vera): nella busta chiusa una parte non si legge. ' +
+      'Puoi stampare lo stesso, oppure scegliere caratteri più piccoli o accorciare il nome.'
+  } catch (e) {
+    console.warn('Controllo finestra busta:', e.message || e)
+    return null
+  }
+}
+
+// Gli avvisi sull'indirizzo anche sotto il tasto «Stampa la busta» (regola
+// «avviso vicino al tasto», 7.12.2026): lo sbordo che ferma la stampa (bordo
+// della busta, zona di codifica) e la finestra della C4, che non la ferma.
+function avvisoStampaBusta(problema) {
+  var parti = []
+  if (problema) parti.push(problema)
+  var fin = avvisoFinestraBusta()
+  if (fin) parti.push(fin)
+  html('busta-avviso-stampa', parti.length
+    ? '<div class="fase-banner warn" style="margin:12px 0 0"><span class="icon" aria-hidden="true">⚠️</span>' +
+      '<div class="msg">' + escRighe(parti.join('\n')) + '</div></div>'
+    : '')
+}
+
 // ══════════════════════════════════════════════════════════════════════════════
 // FASE 23 / P4a — IL MARGINE DI SICUREZZA DAL BORDO
 //
@@ -16863,10 +16913,20 @@ function chiaviTaraturaBusta(formato) {
 // Gli scostamenti sono PER FORMATO: cambiando formato si ricaricano.
 function caricaTaraturaBusta() {
   var k = chiaviTaraturaBusta(formatoBustaCorrente())
-  if (el('busta-off-x')) el('busta-off-x').value = impostazione(k.x, '0')
-  if (el('busta-off-y')) el('busta-off-y').value = impostazione(k.y, '0')
+  // 106.0 (busta C4, controllo R3) — campo vuoto, niente «0» vero: il testo
+  // grigio «es. 0» e' nell'HTML, e un campo vuoto nel calcolo vale 0.
+  if (el('busta-off-x')) el('busta-off-x').value = valoreCampoBusta(impostazione(k.x, ''))
+  if (el('busta-off-y')) el('busta-off-y').value = valoreCampoBusta(impostazione(k.y, ''))
   mostraCampiPersonalizzata()
   mostraSceltaFinestra()      // 106.0 (busta C4)
+}
+
+// 106.0 (busta C4, controllo R3) — come si mostra nel campo un valore salvato:
+// uguale a come e' scritto, tranne 0 (o niente), che lascia il campo vuoto con
+// il suo testo grigio d'esempio. Regola dei campi numero (Umberto, 11.12.2026).
+function valoreCampoBusta(v) {
+  if (v == null || String(v).trim() === '') return ''
+  return safeNum(v) === 0 ? '' : String(v)
 }
 
 // FASE 22 — i corpi dei caratteri e le misure della personalizzata NON sono
@@ -16874,8 +16934,10 @@ function caricaTaraturaBusta() {
 // Rileggerli a ogni cambio di formato cancellerebbe quello che si e' appena
 // scelto senza salvare.
 function caricaPreferenzeBusta() {
-  if (el('busta-pers-l')) el('busta-pers-l').value = impostazione('busta_pers_l', '229')
-  if (el('busta-pers-h')) el('busta-pers-h').value = impostazione('busta_pers_h', '162')
+  // 106.0 (busta C4, controllo R3) — una misura salvata a 0 (campo lasciato
+  // vuoto) torna vuota, non «0»; senza niente di salvato la proposta resta 229 × 162.
+  if (el('busta-pers-l')) el('busta-pers-l').value = valoreCampoBusta(impostazione('busta_pers_l', '229'))
+  if (el('busta-pers-h')) el('busta-pers-h').value = valoreCampoBusta(impostazione('busta_pers_h', '162'))
   if (el('busta-font-dest')) el('busta-font-dest').value = impostazione('busta_font_dest', '12')
   if (el('busta-font-mitt')) el('busta-font-mitt').value = impostazione('busta_font_mitt', '8')
   // FASE 23 — cosa si stampa: vale per tutti i formati, come i caratteri.
@@ -16922,20 +16984,32 @@ async function salvaTaraturaBusta() {
       await salvaImpostazioneConta('busta_finestra', finestraBusta(),
         'Busta C4 verticale: finestra (destra / sinistra / senza)')
     }
-    html('busta-banner',
-      '<div class="fase-banner ok" role="status"><span class="icon" aria-hidden="true">✅</span>' +
+    var ok = '<span class="icon" aria-hidden="true">✅</span>' +
       '<div class="msg">Salvati per il formato ' + esc(f.etichetta) +
         ': taratura, caratteri e il modo «' + esc(etichettaModoBusta()) + '»' +
         (conFinestra ? ', finestra «' + esc(BUSTA_C4_FINESTRE[finestraBusta()].et) + '»' : '') +
-        '.</div></div>')
+        '.</div>'
+    html('busta-banner', '<div class="fase-banner ok" role="status">' + ok + '</div>')
+    esitoTaraturaBusta('<div class="fase-banner ok" style="margin:12px 0 0">' + ok + '</div>')
   } catch (e) {
-    html('busta-banner',
-      '<div class="fase-banner err" role="alert"><span class="icon" aria-hidden="true">❌</span>' +
-      '<div class="msg">Taratura non salvata: ' + esc(e.message || e) + '</div></div>')
+    var ko = '<span class="icon" aria-hidden="true">❌</span>' +
+      '<div class="msg">Taratura non salvata: ' + esc(e.message || e) + '</div>'
+    html('busta-banner', '<div class="fase-banner err" role="alert">' + ko + '</div>')
+    esitoTaraturaBusta('<div class="fase-banner err" role="alert" style="margin:12px 0 0">' + ko + '</div>')
   }
 }
 
+// 106.0 (busta C4, controllo R2) — l'esito del salvataggio sotto il tasto
+// «Salva la taratura» (resta anche in cima alla pagina, dove non si vedeva), e
+// la pagina scorre solo quanto basta perche' si veda.
+function esitoTaraturaBusta(h) {
+  html('busta-taratura-esito', h)
+  var x = el('busta-taratura-esito')
+  if (x && x.scrollIntoView) { try { x.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
+}
+
 function onFormatoBustaChange() {
+  html('busta-taratura-esito', '')   // 106.0 (R2): l'esito era del formato di prima
   caricaTaraturaBusta()      // solo gli scostamenti: sono l'unica cosa per formato
   aggiornaInfoFormatoBusta()
   disegnaBusta()
@@ -17221,6 +17295,7 @@ function disegnaBusta() {
   } else {
     html('busta-avviso-indirizzo', '')
   }
+  avvisoStampaBusta(problema)   // 106.0 (busta C4, R4)
 }
 
 // 92 — L'ANTEPRIMA, A MISURA. Prima la busta si rimpiccioliva col CSS
@@ -17348,8 +17423,13 @@ async function stampaBusta() {
   var problema = verificaIndirizzoBusta()
   if (problema) {
     showFattureBanner('busta-banner', 'err', 'Non stampo: ' + problema)
-    var av = el('busta-avviso-indirizzo')
-    if (av) av.scrollIntoView({ block: 'center' })
+    // 106.0 (busta C4, R4) — il perche' sotto il tasto premuto, non lontano.
+    var fin0 = avvisoFinestraBusta()
+    html('busta-avviso-stampa',
+      '<div class="fase-banner err" role="alert" style="margin:12px 0 0"><span class="icon" aria-hidden="true">❌</span>' +
+      '<div class="msg">' + escRighe('Non stampo: ' + problema + (fin0 ? '\n' + fin0 : '')) + '</div></div>')
+    var av = el('busta-avviso-stampa')
+    if (av && av.scrollIntoView) { try { av.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
     return
   }
   impostaPaginaBusta(false)
