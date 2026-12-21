@@ -1510,9 +1510,10 @@ tr.riga-trovata { outline: 3px solid var(--primary); outline-offset: -3px; }
 }
 /* 106.0b riserve (R3) — «Da classificare» e «Già classificati» al telefono: una scheda per movimento, come Acquisti.
    L'importo si vede senza scorrere la tabella di lato, con la parola «Importo» davanti.
-   _b (Direttore 21.12): fino a 900 px, la soglia della vista telefono — l'iPad in verticale (768) come il telefono, «🏷 Classifica» a schermo.
-   Sopra 900 px la tabella resta com'era. */
-@media (max-width: 900px) {
+   _b (Direttore 21.12): fino a 900 px — l'iPad in verticale (768) come il telefono, «🏷 Classifica» a schermo.
+   _c (Direttore 21.12): fino a 1200 px, come le rate — anche l'iPad in orizzontale (1024, con il menu aperto) ha le schede.
+   Sopra 1200 px la tabella resta com'era. */
+@media (max-width: 1200px) {
   .schede-tel.table-wrap { overflow: visible; }
   .schede-tel table, .schede-tel tbody, .schede-tel tr, .schede-tel td { display: block; width: 100%; box-sizing: border-box; }
   .schede-tel table { min-width: 0; }
