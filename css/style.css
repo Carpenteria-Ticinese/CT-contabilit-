@@ -1131,6 +1131,13 @@ textarea.cell-desc {
 #fatture-righe tr.riga-titolo { background: var(--bg); }
 #fatture-righe textarea.cell-titolo { font-weight: 700; }
 .cell-input.cell-unita { text-align: center; min-width: 84px; }   /* 90 — «a corpo» si legge intero */
+/* 106.0 campi (Umberto 11.12) — i campi numero delle righe (fattura, acquisto, conferma) si leggono interi: il testo grigio «es. …» del campo
+   vuoto e un importo come 1'250.00. Prima, a 1366 px, il prezzo della fattura era largo 46 px. Per far posto senza scorrere di lato, le celle
+   delle righe della fattura hanno 6 px ai lati come quelle dell'acquisto (prima 12 px). */
+#fatture-righe td { padding-left: 6px; padding-right: 6px; }
+#fatture-righe .cell-input.num, #acquisto-righe .cell-input.num, #offerte-righe .cell-input.num { min-width: 92px; }
+#fatture-righe .cell-input.num.cell-sconto, #acquisto-righe .cell-input.num.cell-sconto, #offerte-righe .cell-input.num.cell-sconto,
+#fatture-righe td:nth-child(4) .cell-input.num, #acquisto-righe td:nth-child(3) .cell-input.num, #offerte-righe td:nth-child(3) .cell-input.num { min-width: 64px; }
 
 /* FASE 29 — confronto offerta / fattura, uno accanto all'altro */
 .off-confronto {

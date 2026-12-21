@@ -609,8 +609,8 @@
                 <input
                   type="text" inputmode="decimal" id="f-importo" class="form-input" oninput="onCambioImporto('m')"
                   required min="0.01" step="0.01"
-                  placeholder="0.00"
-                  onfocus="this.select()"
+                  placeholder="es. 1'250.00"
+                  ondblclick="this.select()"
                 />
               </div>
               <div class="form-group" style="flex:1">
@@ -626,11 +626,11 @@
             <div class="form-row cambio-riga" id="f-cambio-riga" style="display:none">
               <div class="form-group" style="flex:1">
                 <label for="f-cambio" class="form-label">Cambio in CHF <span class="dim" id="f-cambio-unita">(franchi per 1 EUR)</span></label>
-                <input type="text" inputmode="decimal" id="f-cambio" class="form-input" placeholder="es. 0.94" autocomplete="off" oninput="onCambioInput('m', 'cambio')" />
+                <input type="text" inputmode="decimal" id="f-cambio" class="form-input" placeholder="es. 0.94" autocomplete="off" ondblclick="this.select()" oninput="onCambioInput('m', 'cambio')" />
               </div>
               <div class="form-group" style="flex:1">
                 <label for="f-cambio-chf" class="form-label">Franchi addebitati <span class="dim">(CHF)</span></label>
-                <input type="text" inputmode="decimal" id="f-cambio-chf" class="form-input" placeholder="0.00" autocomplete="off" oninput="onCambioInput('m', 'chf')" />
+                <input type="text" inputmode="decimal" id="f-cambio-chf" class="form-input" placeholder="es. 1'175.00" autocomplete="off" ondblclick="this.select()" oninput="onCambioInput('m', 'chf')" />
               </div>
             </div>
             <div id="f-cambio-avviso" class="cambio-avviso"></div>
@@ -1266,7 +1266,7 @@
           </div>
           <div class="form-group" style="flex:1; margin-bottom:0">
             <label for="arch-anno" class="form-label">Anno</label>
-            <input type="number" id="arch-anno" class="form-input" placeholder="Tutti" min="2000" max="2100" oninput="onFiltroArchivio()" />
+            <input type="number" id="arch-anno" class="form-input" placeholder="Tutti" min="2000" max="2100" ondblclick="this.select()" oninput="onFiltroArchivio()" />
           </div>
           <div class="form-group" style="flex:1; margin-bottom:0">
             <label for="arch-stato" class="form-label">Stato</label>
@@ -1299,11 +1299,11 @@
         <div class="form-row" style="margin-bottom:12px">
           <div class="form-group" style="flex:1; margin-bottom:0">
             <label for="arch-imp-da" class="form-label">Importo da (CHF)</label>
-            <input type="text" inputmode="decimal" id="arch-imp-da" class="form-input num" placeholder="es. 1'200.50" oninput="onFiltroArchivio()" autocomplete="off" />
+            <input type="text" inputmode="decimal" id="arch-imp-da" class="form-input num" placeholder="es. 1'200.50" ondblclick="this.select()" oninput="onFiltroArchivio()" autocomplete="off" />
           </div>
           <div class="form-group" style="flex:1; margin-bottom:0">
             <label for="arch-imp-a" class="form-label">Importo a (CHF)</label>
-            <input type="text" inputmode="decimal" id="arch-imp-a" class="form-input num" placeholder="es. 1.300" oninput="onFiltroArchivio()" autocomplete="off" />
+            <input type="text" inputmode="decimal" id="arch-imp-a" class="form-input num" placeholder="es. 1.300" ondblclick="this.select()" oninput="onFiltroArchivio()" autocomplete="off" />
           </div>
           <div class="form-group" style="flex:1; margin-bottom:0">
             <label for="arch-modo" class="form-label">Data di</label>
@@ -1529,7 +1529,7 @@
             </div>
             <div class="form-group" style="flex:1; margin-bottom:0">
               <label for="fatture-filtro-anno" class="form-label">Anno</label>
-              <input type="number" id="fatture-filtro-anno" class="form-input" placeholder="Tutti" min="2000" max="2100" oninput="renderFattureTable()" />
+              <input type="number" id="fatture-filtro-anno" class="form-input" placeholder="Tutti" min="2000" max="2100" ondblclick="this.select()" oninput="renderFattureTable()" />
             </div>
           </div>
           <!-- 59·B — quanti documenti, per stato; con filtro: «4 di 6 (filtro attivo)» -->
@@ -1628,11 +1628,11 @@
           <div class="form-row cambio-riga" id="f-fat-cambio-riga" style="display:none">
             <div class="form-group" style="flex:1">
               <label for="f-fat-cambio" class="form-label">Cambio in CHF <span class="dim" id="f-fat-cambio-unita">(franchi per 1 EUR)</span></label>
-              <input type="text" inputmode="decimal" id="f-fat-cambio" class="form-input" placeholder="es. 0.94" autocomplete="off" oninput="onCambioInput('v', 'cambio')" />
+              <input type="text" inputmode="decimal" id="f-fat-cambio" class="form-input" placeholder="es. 0.94" autocomplete="off" ondblclick="this.select()" oninput="onCambioInput('v', 'cambio')" />
             </div>
             <div class="form-group" style="flex:1">
               <label for="f-fat-cambio-chf" class="form-label">Franchi incassati <span class="dim">(CHF)</span></label>
-              <input type="text" inputmode="decimal" id="f-fat-cambio-chf" class="form-input" placeholder="0.00" autocomplete="off" oninput="onCambioInput('v', 'chf')" />
+              <input type="text" inputmode="decimal" id="f-fat-cambio-chf" class="form-input" placeholder="es. 1'175.00" autocomplete="off" ondblclick="this.select()" oninput="onCambioInput('v', 'chf')" />
             </div>
           </div>
           <div id="f-fat-cambio-avviso" class="cambio-avviso"></div>
@@ -1645,7 +1645,7 @@
             <div class="form-group" style="flex:1">
               <label for="f-fat-giorni" class="form-label">Termine di pagamento (giorni)</label>
               <input type="number" id="f-fat-giorni" class="form-input" min="0" max="365" step="1"
-                     onfocus="this.select()" oninput="onGiorniFatturaChange()" />
+                     placeholder="es. 30" ondblclick="this.select()" oninput="onGiorniFatturaChange()" />
               <div class="form-hint">
                 <strong>0 = pagamento alla consegna o anticipato.</strong>
                 Si propone dal cliente collegato; cambiandolo qui non si tocca la sua scheda in Anagrafiche.
@@ -1722,7 +1722,7 @@
               <span class="ft-label">Sconto sul documento <span class="dim">(facoltativo)</span></span>
               <span class="ft-sconto-campi">
                 <input type="text" inputmode="decimal" id="f-sconto-valore" class="form-input" min="0" step="0.01"
-                       placeholder="0" onfocus="this.select()" oninput="onScontoDocumentoInput()" />
+                       placeholder="es. 5" ondblclick="this.select()" oninput="onScontoDocumentoInput()" />
                 <select id="f-sconto-tipo" class="form-input" onchange="onScontoDocumentoInput()">
                   <option value="pct">%</option>
                   <option value="chf">CHF</option>
@@ -1751,18 +1751,18 @@
           <div class="sconto-frase-campi">
             <div class="form-group">
               <label for="f-sc-giorni" class="form-label">Entro quanti giorni</label>
-              <input type="text" inputmode="numeric" id="f-sc-giorni" class="form-input" value="3" maxlength="3"
-                     onfocus="this.select()" oninput="aggiornaFraseSconto()" />
+              <input type="text" inputmode="numeric" id="f-sc-giorni" class="form-input" value="3" maxlength="3" placeholder="es. 10"
+                     ondblclick="this.select()" oninput="aggiornaFraseSconto()" />
             </div>
             <div class="form-group">
               <label for="f-sc-sconto" class="form-label">Sconto <span class="dim sc-valuta">(CHF)</span></label>
               <input type="text" inputmode="decimal" id="f-sc-sconto" class="form-input" placeholder="es. 129.00"
-                     onfocus="this.select()" oninput="onScontoFraseInput('sconto')" />
+                     ondblclick="this.select()" oninput="onScontoFraseInput('sconto')" />
             </div>
             <div class="form-group">
               <label for="f-sc-scontato" class="form-label">Importo scontato <span class="dim sc-valuta">(CHF)</span></label>
               <input type="text" inputmode="decimal" id="f-sc-scontato" class="form-input" placeholder="es. 2'000.00"
-                     onfocus="this.select()" oninput="onScontoFraseInput('scontato')" />
+                     ondblclick="this.select()" oninput="onScontoFraseInput('scontato')" />
             </div>
           </div>
           <div id="f-sc-anteprima" class="sconto-frase-anteprima" role="status" aria-live="polite"></div>
@@ -2110,7 +2110,7 @@
             <div class="form-group" style="flex:1.2;margin-bottom:0">
               <label for="off-tot-stampato" class="form-label">Totale stampato sul documento <span class="dim">(facoltativo)</span></label>
               <input type="text" inputmode="decimal" id="off-tot-stampato" class="form-input num" step="0.01" min="0" placeholder="es. 1352.25"
-                     oninput="avvisoTotaleStampato()" />
+                     ondblclick="this.select()" oninput="avvisoTotaleStampato()" />
             </div>
             <div class="form-group" style="flex:1;margin-bottom:0">
               <label for="off-tot-stampato-iva" class="form-label">Quel totale è</label>
@@ -2121,8 +2121,8 @@
             </div>
             <div class="form-group" id="off-tot-stampato-aliquota-box" style="flex:0.7;margin-bottom:0;display:none">
               <label for="off-tot-stampato-aliquota" class="form-label">Aliquota IVA %</label>
-              <input type="text" inputmode="decimal" id="off-tot-stampato-aliquota" class="form-input num" step="0.1" min="0" max="100" placeholder="8.1"
-                     oninput="avvisoTotaleStampato()" />
+              <input type="text" inputmode="decimal" id="off-tot-stampato-aliquota" class="form-input num" step="0.1" min="0" max="100" placeholder="es. 8.1"
+                     ondblclick="this.select()" oninput="avvisoTotaleStampato()" />
             </div>
           </div>
           <div id="offerte-righe-avviso" role="status" aria-live="polite"></div>
@@ -2204,7 +2204,7 @@
             </div>
             <div class="form-group" style="flex:1; margin-bottom:0">
               <label for="acquisti-filtro-anno" class="form-label">Anno</label>
-              <input type="number" id="acquisti-filtro-anno" class="form-input" placeholder="Tutti" min="2000" max="2100" oninput="renderAcquistiTable()" />
+              <input type="number" id="acquisti-filtro-anno" class="form-input" placeholder="Tutti" min="2000" max="2100" ondblclick="this.select()" oninput="renderAcquistiTable()" />
             </div>
           </div>
           <div class="fid-barra" id="fid-acquisti"></div>   <!-- 85 — importo e data -->
@@ -2356,7 +2356,7 @@
           <div class="form-row">
             <div class="form-group" style="flex:2">
               <label for="a-importo" class="form-label">Importo <span class="req" aria-hidden="true">*</span></label>
-              <input type="text" inputmode="decimal" id="a-importo" class="form-input" min="0.01" step="0.01" placeholder="0.00" onfocus="this.select()" oninput="onAcquistoImportoChange(); avvisoSommaRighe(); onCambioImporto('a')" />
+              <input type="text" inputmode="decimal" id="a-importo" class="form-input" min="0.01" step="0.01" placeholder="es. 1'250.00" ondblclick="this.select()" oninput="onAcquistoImportoChange(); avvisoSommaRighe(); onCambioImporto('a')" />
             </div>
             <div class="form-group" style="flex:1">
               <label for="a-valuta" class="form-label">Valuta</label>
@@ -2371,11 +2371,11 @@
           <div class="form-row cambio-riga" id="a-cambio-riga" style="display:none">
             <div class="form-group" style="flex:1">
               <label for="a-cambio" class="form-label">Cambio in CHF <span class="dim" id="a-cambio-unita">(franchi per 1 EUR)</span></label>
-              <input type="text" inputmode="decimal" id="a-cambio" class="form-input" placeholder="es. 0.94" autocomplete="off" oninput="onCambioInput('a', 'cambio')" />
+              <input type="text" inputmode="decimal" id="a-cambio" class="form-input" placeholder="es. 0.94" autocomplete="off" ondblclick="this.select()" oninput="onCambioInput('a', 'cambio')" />
             </div>
             <div class="form-group" style="flex:1">
               <label for="a-cambio-chf" class="form-label">Franchi addebitati <span class="dim">(CHF)</span></label>
-              <input type="text" inputmode="decimal" id="a-cambio-chf" class="form-input" placeholder="0.00" autocomplete="off" oninput="onCambioInput('a', 'chf')" />
+              <input type="text" inputmode="decimal" id="a-cambio-chf" class="form-input" placeholder="es. 1'175.00" autocomplete="off" ondblclick="this.select()" oninput="onCambioInput('a', 'chf')" />
             </div>
           </div>
           <div id="a-cambio-avviso" class="cambio-avviso"></div>
@@ -2386,15 +2386,15 @@
           <div class="form-row">
             <div class="form-group" style="flex:1">
               <label for="a-imponibile" class="form-label">Imponibile</label>
-              <input type="text" inputmode="decimal" id="a-imponibile" class="form-input" step="0.01" placeholder="—" onfocus="this.select()" oninput="onAcquistoIvaManual()" />
+              <input type="text" inputmode="decimal" id="a-imponibile" class="form-input" step="0.01" placeholder="es. 1'156.34" ondblclick="this.select()" oninput="onAcquistoIvaManual()" />
             </div>
             <div class="form-group" style="flex:1">
               <label for="a-iva" class="form-label">IVA</label>
-              <input type="text" inputmode="decimal" id="a-iva" class="form-input" step="0.01" placeholder="—" oninput="onAcquistoIvaManual()" />
+              <input type="text" inputmode="decimal" id="a-iva" class="form-input" step="0.01" placeholder="es. 93.66" ondblclick="this.select()" oninput="onAcquistoIvaManual()" />
             </div>
             <div class="form-group" style="flex:1">   <!-- 102 — le assicurazioni: non è IVA -->
               <label for="a-tasse-legali" class="form-label">Tasse legali <span class="dim">(non IVA)</span></label>
-              <input type="text" inputmode="decimal" id="a-tasse-legali" class="form-input" step="0.01" placeholder="—" oninput="onAcquistoTasseChange()" />
+              <input type="text" inputmode="decimal" id="a-tasse-legali" class="form-input" step="0.01" placeholder="es. 12.50" ondblclick="this.select()" oninput="onAcquistoTasseChange()" />
             </div>
             <div class="form-group" style="flex:0 0 auto; display:flex; align-items:flex-end">
               <button type="button" class="btn-secondary" id="a-ricalcola-btn" onclick="recalcAcquistoIva()" title="Ricalcola imponibile e IVA dal totale">↻ Ricalcola</button>
@@ -2655,7 +2655,7 @@
         <div class="form-row">
           <div class="form-group" style="flex:1">
             <label for="imp-termini" class="form-label">Termine di pagamento (giorni)</label>
-            <input type="number" id="imp-termini" class="form-input" min="0" max="365" step="1" />
+            <input type="number" id="imp-termini" class="form-input" min="0" max="365" step="1" placeholder="es. 30" ondblclick="this.select()" />
             <div class="form-hint" id="imp-termini-base"></div>
           </div>
           <div class="form-group" style="flex:2">
@@ -2754,14 +2754,14 @@
           <div class="form-group" style="flex:1">
             <label for="imp-iva-ordinaria" class="form-label">Aliquota ordinaria (%)</label>
             <input type="text" inputmode="decimal" id="imp-iva-ordinaria" class="form-input"
-                   min="0" max="100" step="0.1" placeholder="8.1" onfocus="this.select()" />
+                   min="0" max="100" step="0.1" placeholder="es. 8.1" ondblclick="this.select()" />
             <div class="form-hint">Oggi 8.1%. &Egrave; qui e non nel codice perch&eacute; cambia.</div>
           </div>
           <div class="form-group" style="flex:1">
             <label for="imp-iva-saldo" class="form-label">Aliquota saldo (%)</label>
             <input type="text" inputmode="decimal" id="imp-iva-saldo" class="form-input"
                    min="0" max="100" step="0.1" placeholder="lasciala vuota se non la sai"
-                   onfocus="this.select()" />
+                   ondblclick="this.select()" />
             <div class="form-hint">
               La assegna l&rsquo;AFC quando ti registri e dipende dal ramo: <strong>per la
               carpenteria non &egrave; 8,1</strong>. Se la lasci vuota, quel conto non viene
@@ -2782,7 +2782,7 @@
             <div class="form-row">
               <div class="form-group" style="flex:1">
                 <label for="imp-sol-spese" class="form-label">Spese per sollecito (CHF)</label>
-                <input type="text" inputmode="decimal" id="imp-sol-spese" class="form-input" min="0" step="1" placeholder="0" />
+                <input type="text" inputmode="decimal" id="imp-sol-spese" class="form-input" min="0" step="1" placeholder="es. 0" ondblclick="this.select()" />
                 <div class="form-hint">
                   <strong>0 = non si addebitano</strong>, ed è il valore di partenza.
                   Le spese si possono addebitare solo se erano pattuite: il programma
@@ -2791,7 +2791,7 @@
               </div>
               <div class="form-group" style="flex:1">
                 <label for="imp-sol-tasso" class="form-label">Tasso di mora (% all'anno)</label>
-                <input type="text" inputmode="decimal" id="imp-sol-tasso" class="form-input" min="0" max="20" step="0.1" placeholder="5" />
+                <input type="text" inputmode="decimal" id="imp-sol-tasso" class="form-input" min="0" max="20" step="0.1" placeholder="es. 5" ondblclick="this.select()" />
                 <div class="form-hint">
                   Il 5 % è il tasso di legge in Svizzera (CO art. 104) quando non
                   è stato pattuito altro.
@@ -2850,7 +2850,7 @@
           <label for="imp-costo-orario" class="form-label">Costo orario</label>
           <div class="form-row" style="align-items:center; gap:8px">
             <input type="text" inputmode="decimal" id="imp-costo-orario" class="form-input"
-                   min="0" max="500" step="0.01" placeholder="es. 52.00"
+                   min="0" max="500" step="0.01" placeholder="es. 52.00" ondblclick="this.select()"
                    oninput="onCostoOrarioCambiato()" style="flex:1" />
             <span class="dim" style="white-space:nowrap">CHF/h</span>
           </div>
@@ -2885,7 +2885,7 @@
         <div class="form-group" style="max-width:260px; margin-top:12px">
           <label for="imp-giorni-preavviso" class="form-label">Giorni di preavviso</label>
           <input type="number" id="imp-giorni-preavviso" class="form-input"
-                 min="0" max="365" step="1" placeholder="7" />
+                 min="0" max="365" step="1" placeholder="es. 7" ondblclick="this.select()" />
           <div class="form-hint">
             Giorni. Quanto prima della scadenza una fattura entra fra quelle «in scadenza».
           </div>
@@ -2951,15 +2951,15 @@
         <div class="form-row">
           <div class="form-group" style="flex:1">
             <label for="imp-rata-giorni-acconto" class="form-label">Termine acconto (giorni)</label>
-            <input type="number" id="imp-rata-giorni-acconto" class="form-input" min="0" max="365" step="1" />
+            <input type="number" id="imp-rata-giorni-acconto" class="form-input" min="0" max="365" step="1" placeholder="es. 3" ondblclick="this.select()" />
           </div>
           <div class="form-group" style="flex:1">
             <label for="imp-rata-giorni-intermedia" class="form-label">Termine intermedio (giorni)</label>
-            <input type="number" id="imp-rata-giorni-intermedia" class="form-input" min="0" max="365" step="1" />
+            <input type="number" id="imp-rata-giorni-intermedia" class="form-input" min="0" max="365" step="1" placeholder="es. 3" ondblclick="this.select()" />
           </div>
           <div class="form-group" style="flex:1">
             <label for="imp-rata-giorni-saldo" class="form-label">Termine saldo (giorni)</label>
-            <input type="number" id="imp-rata-giorni-saldo" class="form-input" min="0" max="365" step="1" />
+            <input type="number" id="imp-rata-giorni-saldo" class="form-input" min="0" max="365" step="1" placeholder="es. 30" ondblclick="this.select()" />
           </div>
         </div>
         <div class="form-hint">Di partenza 3 giorni per acconti e intermedi; il saldo parte dai giorni di pagamento di base (Impostazioni ditta). Si aggiornano da soli con l&rsquo;ultimo termine che usi su una rata di quel tipo.</div>
@@ -3167,7 +3167,7 @@
           </div>
           <div class="form-group" style="flex:1">
             <label for="pag-importo" class="form-label">Importo <span class="dim">(CHF)</span></label>
-            <input type="text" inputmode="decimal" id="pag-importo" class="form-input" step="0.01" min="0.01"
+            <input type="text" inputmode="decimal" id="pag-importo" class="form-input" step="0.01" min="0.01" placeholder="es. 1'250.00" ondblclick="this.select()"
                    oninput="controllaImportoPagamento()" />
             <div class="form-hint">Proposto: il residuo. Correggilo se stai pagando meno.</div>
           </div>
@@ -3272,7 +3272,7 @@
           <div class="form-group" style="flex:1">
             <label for="rate-numero" class="form-label">Numero di rate</label>
             <input type="number" id="rate-numero" class="form-input" min="1" max="60" step="1"
-                   value="4" oninput="generaAnteprimaRate()" />
+                   value="4" placeholder="es. 4" ondblclick="this.select()" oninput="generaAnteprimaRate()" />
           </div>
           <div class="form-group" style="flex:1">
             <label for="rate-prima" class="form-label">Prima scadenza</label>

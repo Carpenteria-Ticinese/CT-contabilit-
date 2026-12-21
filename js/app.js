@@ -2520,7 +2520,7 @@ function disegnaSceltaImporto() {
       esc(fmtNumIt(dopo96.ora)) + ')</button></div>' : '') +
     '<label for="cls-importo-man" class="form-label">Importo da classificare <span class="dim">(' + esc(m.valuta || 'CHF') + ')</span></label>' +
     '<input type="text" inputmode="decimal" step="0.01" id="cls-importo-man" class="form-input importo-man" value="' +
-      (attuale != null ? round2(attuale).toFixed(2) : '') + '" oninput="scriviImportoClassifica(this.value)" />' +
+      (attuale != null ? round2(attuale).toFixed(2) : '') + '" placeholder="es. 1\'250.00" ondblclick="this.select()" oninput="scriviImportoClassifica(this.value)" />' +   // 106.0 campi: vuoto = «es. …», 2 clic = tutto
     '<div class="importo-app">🏗️ nell\'App Cantieri: <strong>' + esc(operaio != null ? fmtNumIt(operaio) : '—') + '</strong></div>' +
     '<div id="cls-importo-rapide">' + bottoniImportoRapideHtml(m, attuale) + '</div>' +
     '<div id="cls-importo-motivo-box" style="margin-top:8px;display:' + (diverso ? 'block' : 'none') + '">' +
@@ -3908,7 +3908,7 @@ function disegnaDivisione() {
           '<div class="form-group" style="flex:0 0 130px">' +
             '<label class="form-label" for="divimp' + i + '">Importo (CHF)</label>' +
             '<input type="text" inputmode="decimal" step="0.05" class="form-input" id="divimp' + i + '" ' +
-              'value="' + esc(String(r.importo)) + '" onfocus="this.select()" ' +
+              'value="' + esc(String(r.importo)) + '" placeholder="es. 625.00" ondblclick="this.select()" ' +   // 106.0 campi: 1 clic = cursore, 2 clic = tutto
               'oninput="aggiornaRigaDivisione(' + i + ')">' +
           '</div>' +
           '<div class="form-group" style="flex:2">' +
@@ -6939,9 +6939,9 @@ function barraImportoDataHtml(k) {
           '<input type="text" id="' + id('testo') + '" class="form-input" placeholder="🔍 descrizione, fornitore, importo…" oninput="' + on + '" autocomplete="off" /></div>'
       : '') +
     '<div class="fid-campo"><label class="form-label" for="' + id('impda') + '">Importo da</label>' +
-      '<input type="text" inputmode="decimal" id="' + id('impda') + '" class="form-input num" placeholder="es. 1\'200.50" oninput="' + on + '" autocomplete="off" /></div>' +
+      '<input type="text" inputmode="decimal" id="' + id('impda') + '" class="form-input num" placeholder="es. 1\'200.50" ondblclick="this.select()" oninput="' + on + '" autocomplete="off" /></div>' +   // 106.0 campi: 2 clic = tutto
     '<div class="fid-campo"><label class="form-label" for="' + id('impa') + '">Importo a</label>' +
-      '<input type="text" inputmode="decimal" id="' + id('impa') + '" class="form-input num" placeholder="es. 1.300" oninput="' + on + '" autocomplete="off" /></div>' +
+      '<input type="text" inputmode="decimal" id="' + id('impa') + '" class="form-input num" placeholder="es. 1.300" ondblclick="this.select()" oninput="' + on + '" autocomplete="off" /></div>' +   // 106.0 campi: 2 clic = tutto
     '<div class="fid-date-gruppo">' +   // 104.9 — «Data da», «Data a» e «✔️ Applica» restano insieme sulla stessa riga
     '<div class="fid-campo"><label class="form-label" for="' + id('da') + '">Data da</label>' +
       '<input type="date" id="' + id('da') + '" class="form-input" onchange="' + onData + '" oninput="' + onData + '" /></div>' +
@@ -8732,12 +8732,14 @@ function renderRigheEditor() {
           // valore gia' scritto (prezzo). Senza la selezione, la prima cifra si
           // ACCODA invece di sostituire: scrivere 150 sopra 0 dava 1500, ed e'
           // finito su una fattura vera.
-          '<td><input class="cell-input num" type="text" inputmode="decimal" step="0.001" value="' + esc(r.quantita == null ? '' : String(r.quantita)) + '" onfocus="this.select()" oninput="onRigaInput(' + i + ',\'quantita\',this.value)"></td>' +
-          '<td><input class="cell-input num" type="text" inputmode="decimal" step="0.01" value="' + esc(r.prezzo_unitario == null ? '' : String(r.prezzo_unitario)) + '" onfocus="this.select()" oninput="onRigaInput(' + i + ',\'prezzo_unitario\',this.value)"></td>' +
+          // 106.0 campi (Umberto 11.12): il prezzo nuovo è vuoto con «es. …» grigio (niente 0 dentro, quindi niente 1500); 1 clic = cursore
+          // dove clicchi, 2 clic = tutto (ondblclick al posto di onfocus). Il valore della riga (fatturaRighe) non cambia.
+          '<td><input class="cell-input num" type="text" inputmode="decimal" step="0.001" placeholder="es. 1" value="' + esc(r.quantita == null ? '' : String(r.quantita)) + '" ondblclick="this.select()" oninput="onRigaInput(' + i + ',\'quantita\',this.value)"></td>' +
+          '<td><input class="cell-input num" type="text" inputmode="decimal" step="0.01" placeholder="es. 85.00" value="' + esc(r.prezzo_unitario == null ? '' : String(r.prezzo_unitario)) + '" ondblclick="this.select()" oninput="onRigaInput(' + i + ',\'prezzo_unitario\',this.value)"></td>' +
           // FASE 29 — lo sconto di riga, in percentuale. Vuoto = nessuno.
-          '<td><input class="cell-input num cell-sconto" type="text" inputmode="decimal" min="0" max="100" step="0.5" placeholder="—"' +
+          '<td><input class="cell-input num cell-sconto" type="text" inputmode="decimal" min="0" max="100" step="0.5" placeholder="es. 5"' +
             ' value="' + esc(r.sconto_pct == null ? '' : String(r.sconto_pct)) + '"' +
-            ' onfocus="this.select()" oninput="onRigaInput(' + i + ',\'sconto_pct\',this.value)"></td>' +
+            ' ondblclick="this.select()" oninput="onRigaInput(' + i + ',\'sconto_pct\',this.value)"></td>' +
           (ivaOn ? '<td><select class="cell-input" onchange="onRigaInput(' + i + ',\'codice_iva_id\',this.value)">' + buildIvaOptions(r.codice_iva_id) + '</select></td>' : '') +
           '<td class="num" id="imp-cell-' + i + '">' + importoRigaTesto(calc.imponibile) + '</td>' +
           (ivaOn ? '<td class="num" id="iva-cell-' + i + '">' + importoRigaTesto(calc.iva) + '</td>' : '')
@@ -14033,21 +14035,22 @@ function renderRigheDescrittive(ctx) {
         '<td><textarea class="cell-input cell-desc" rows="1" placeholder="Descrizione"' +
           ' oninput="' + on + '\'descrizione\',this.value); autoGrowRiga(this)">' +
           '\n' + esc(r.descrizione || '') + '</textarea></td>' +
-        '<td><input class="cell-input num" type="text" inputmode="decimal" step="0.001" placeholder="—"' +
+        // 106.0 campi (Umberto 11.12): vuoti = «es. …» grigio; 1 clic = cursore dove clicchi, 2 clic = tutto. I valori delle righe non cambiano.
+        '<td><input class="cell-input num" type="text" inputmode="decimal" step="0.001" placeholder="es. 1"' +
           ' value="' + esc(r.quantita == null ? '' : String(r.quantita)) + '"' +
-          ' onfocus="this.select()" oninput="' + on + '\'quantita\',this.value)"></td>' +
+          ' ondblclick="this.select()" oninput="' + on + '\'quantita\',this.value)"></td>' +
         '<td><input class="cell-input cell-unita" list="unita-suggerite" maxlength="16" placeholder="—"' +
           ' value="' + esc(r.unita || '') + '"' +
           ' oninput="' + on + '\'unita\',this.value)"></td>' +
-        '<td><input class="cell-input num" type="text" inputmode="decimal" step="0.01" placeholder="—"' +
+        '<td><input class="cell-input num" type="text" inputmode="decimal" step="0.01" placeholder="es. 85.00"' +
           ' value="' + esc(r.prezzo_listino == null ? '' : String(r.prezzo_listino)) + '"' +
-          ' onfocus="this.select()" oninput="' + on + '\'prezzo_listino\',this.value)"></td>' +
-        '<td><input class="cell-input num cell-sconto" id="' + ctx.pref + '-sconto-' + i + '" type="text" inputmode="decimal" min="0" max="100" step="0.5" placeholder="—"' +
+          ' ondblclick="this.select()" oninput="' + on + '\'prezzo_listino\',this.value)"></td>' +
+        '<td><input class="cell-input num cell-sconto" id="' + ctx.pref + '-sconto-' + i + '" type="text" inputmode="decimal" min="0" max="100" step="0.5" placeholder="es. 5"' +
           ' value="' + esc(r.sconto_pct == null ? '' : String(r.sconto_pct)) + '"' +
-          ' onfocus="this.select()" oninput="' + on + '\'sconto_pct\',this.value)"></td>' +
-        '<td><input class="cell-input num" id="' + ctx.pref + '-netto-' + i + '" type="text" inputmode="decimal" step="0.01" placeholder="—"' +
+          ' ondblclick="this.select()" oninput="' + on + '\'sconto_pct\',this.value)"></td>' +
+        '<td><input class="cell-input num" id="' + ctx.pref + '-netto-' + i + '" type="text" inputmode="decimal" step="0.01" placeholder="es. 80.75"' +   // 85.00 − 5 %
           ' value="' + esc(calc.netto == null ? '' : String(calc.netto)) + '"' +
-          ' onfocus="this.select()" oninput="' + on + '\'netto_unitario\',this.value)"></td>' +
+          ' ondblclick="this.select()" oninput="' + on + '\'netto_unitario\',this.value)"></td>' +
         '<td class="num" id="' + ctx.pref + '-imp-' + i + '">' + importoRigaAcquistoTesto(calc.importo) + '</td>' +
         '<td class="cell-azioni"><button type="button" class="icon-btn danger" title="Rimuovi questa riga"' +
           ' onclick="' + ctx.onRemove + '(' + i + ')">✕ Togli</button></td>' +
@@ -15354,7 +15357,7 @@ function fillImpostazioniForm(a) {
   setVal('imp-iban',     ibanLeggibile(a.iban))   // 104
   setVal('imp-termini',  a.termini_pagamento_giorni == null ? '' : a.termini_pagamento_giorni)
   // 92 — vuoto vale la base del programma: lo dice il campo, col numero di GIORNI_PAGAMENTO_BASE.
-  if (el('imp-termini')) el('imp-termini').placeholder = String(GIORNI_PAGAMENTO_BASE)
+  if (el('imp-termini')) el('imp-termini').placeholder = 'es. ' + GIORNI_PAGAMENTO_BASE   // 106.0 campi: testo d'esempio «es. …»; la riga sotto dice che vuoto vale la base
   html('imp-termini-base', 'Vuoto = ' + GIORNI_PAGAMENTO_BASE + ' giorni, la base del programma. Il termine del cliente in Anagrafiche vince, se c\'è; ' +
     'su ogni fattura resta modificabile.')
   setVal('imp-email',    a.email)
@@ -27232,7 +27235,9 @@ function onRataScelta() {
   var r = rateDi(docPagamentoCorrente.tabella, docPagamentoCorrente.id)
             .filter(function (x) { return x.id === id })[0]
   if (!r) return
-  setVal('pag-importo', (safeNum(r.importo_previsto) || 0).toFixed(2))
+  // 106.0 campi (Umberto 11.12): una rata senza importo lascia il campo vuoto («es. …» grigio), non «0.00» (come il residuo zero, sopra)
+  var ipR = safeNum(r.importo_previsto)
+  setVal('pag-importo', (ipR == null || ipR === 0) ? '' : ipR.toFixed(2))
   // La data resta quella di oggi: la rata dice quando ERA prevista, il
   // pagamento dice quando e' avvenuto davvero. Sono due date diverse.
   controllaImportoPagamento()
@@ -27932,7 +27937,7 @@ function renderAnteprimaRate() {
         'onchange="modificaRata(' + i + ', \'data\', this.value)" aria-label="Data rata ' + r.numero + '" />' +
       '<input type="text" class="form-input rata-testo" value="' + esc(r.testo || '') + '" placeholder="oppure: entro 10 gg prima dell’inizio dei lavori" ' +
         'onchange="modificaRata(' + i + ', \'testo\', this.value)" aria-label="Scadenza scritta, rata ' + r.numero + '" />' +
-      '<input type="text" inputmode="decimal" step="0.01" min="0" class="form-input rata-imp" value="' + esc(r.importo) + '" ' +
+      '<input type="text" inputmode="decimal" step="0.01" min="0" class="form-input rata-imp" value="' + esc(r.importo) + '" placeholder="es. 2\'500.00" ondblclick="this.select()" ' +   // 106.0 campi
         'onchange="modificaRata(' + i + ', \'importo\', this.value)" aria-label="Importo rata ' + r.numero + '" />' +
       '<span class="rata-chf">' + esc(vR) + '</span>' +
       '<span class="rata-pct">' + esc(testoPercentualeRata(r.importo, base)) + '</span>' +
@@ -29260,7 +29265,9 @@ function tabellaFattureScaduteHtml() {
 
 // ── Le impostazioni dei solleciti ───────────────────────────────────────────
 function riempiImpostazioniSolleciti() {
-  setVal('imp-sol-spese', (impostazioniConta || {})[CHIAVI_SOLLECITO.spese] || '')
+  // 106.0 campi (Umberto 11.12): «0» salvato = nessuna spesa = campo vuoto con «es. 0» grigio; salvare il campo vuoto scrive di nuovo «0» (sotto)
+  var speseSol = String((impostazioniConta || {})[CHIAVI_SOLLECITO.spese] || '')
+  setVal('imp-sol-spese', (speseSol.trim() !== '' && safeNum(speseSol) === 0) ? '' : speseSol)
   setVal('imp-sol-tasso', (impostazioniConta || {})[CHIAVI_SOLLECITO.tasso] || '')
   for (var l = 1; l <= 3; l++) setVal('imp-sol-testo-' + l, testoSollecito(l))
 }
@@ -35037,8 +35044,8 @@ function domandaScontoTestoHtml(f, cambia) {
     var imp = (tr.importo > 0 && String(f.valuta || 'CHF').toUpperCase() === 'CHF') ? fmtNumIt(tr.importo) : ''
     return '<div class="avviso-tasto sconto-domanda" id="sconto-domanda"><span aria-hidden="true">⚠️</span> <span>Nel testo c’è uno sconto per pagamento rapido: «' +
       esc(tr.frase) + '». Lo salvo?' + (cambia && scontoCampoDi(f) ? ' Sostituisce lo sconto salvato di ' + v + ' ' + esc(fmtNumIt(scontoCampoDi(f).importo)) + '.' : '') + '</span>' +
-      '<div class="sconto-domanda-campi"><label>Sconto ' + v + ' <input id="sconto-domanda-importo" type="text" inputmode="decimal" autocomplete="off" size="9" value="' + esc(imp) + '"></label> ' +
-      '<label>entro <input id="sconto-domanda-giorni" type="text" inputmode="numeric" autocomplete="off" size="4" value="' + esc(tr.giorni != null ? String(tr.giorni) : '') + '"> giorni</label></div>' +
+      '<div class="sconto-domanda-campi"><label>Sconto ' + v + ' <input id="sconto-domanda-importo" type="text" inputmode="decimal" autocomplete="off" size="9" value="' + esc(imp) + '" placeholder="es. 25.00" ondblclick="this.select()"></label> ' +   // 106.0 campi
+      '<label>entro <input id="sconto-domanda-giorni" type="text" inputmode="numeric" autocomplete="off" size="6" value="' + esc(tr.giorni != null ? String(tr.giorni) : '') + '" placeholder="es. 10" ondblclick="this.select()"> giorni</label></div>' +
       '<div class="sconto-domanda-tasti"><button type="button" class="btn-primary" onclick="salvaScontoDalTesto(&#39;' + id + '&#39;)">💾 Salva</button> ' +
       (cambia ? '<button type="button" class="btn-secondary" onclick="annullaCambioSconto(&#39;' + id + '&#39;)">↩️ Annulla</button>'
               : '<button type="button" class="btn-secondary" onclick="nonEUnoSconto(&#39;' + id + '&#39;)">✖️ Non è uno sconto</button>') + '</div>' +
