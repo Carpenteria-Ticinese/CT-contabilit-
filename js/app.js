@@ -25358,8 +25358,20 @@ function renderElencoCantieri() {
   var percTot = (tot.fatturato > 0) ? (tot.margine / tot.fatturato * 100) : null
   // 104.7 — un avviso solo, sopra la tabella: i documenti in EUR/USD senza cambio di tutti i cantieri e del fuori cantiere.
   var fuoriCambio = nuovoFuoriCambio()
-  righe.map(function (x) { return x.k.fuori }).concat([fuori.fuori]).forEach(function (f) {
-    ;(f && f.righe || []).forEach(function (z) { segnaFuoriCambio(fuoriCambio, z.chiave, z.valuta, z.importo, z.nome, z.data) })
+  var fontiCambio = righe.map(function (x) { return x.k.fuori }).concat([fuori.fuori])
+  // 106.0b riserve _e (R-4) — una spesa dell'App Cantieri ha in ogni cantiere la SUA quota (R-2): qui si sommano le quote dei cantieri
+  // della tabella (+60 / −60 = 0.00; 30 / 70 = 100.00). Prima restava la prima. Le fatture no: ogni cantiere porta già il documento intero.
+  var sommaSpeseCambio = {}
+  fontiCambio.forEach(function (f) {
+    ;(f && f.righe || []).forEach(function (z) {
+      if (/^spesa:/.test(z.chiave)) sommaSpeseCambio[z.chiave] = round2((sommaSpeseCambio[z.chiave] || 0) + (safeNum(z.importo) || 0))
+    })
+  })
+  fontiCambio.forEach(function (f) {
+    ;(f && f.righe || []).forEach(function (z) {
+      var imp = Object.prototype.hasOwnProperty.call(sommaSpeseCambio, z.chiave) ? sommaSpeseCambio[z.chiave] : z.importo
+      segnaFuoriCambio(fuoriCambio, z.chiave, z.valuta, imp, z.nome, z.data)
+    })
   })
 
   function th(campo, testo, extra) {
