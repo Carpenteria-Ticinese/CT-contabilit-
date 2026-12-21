@@ -9935,8 +9935,14 @@ function ecoEsitoAlTastoFattura() {
 }
 // 106.0b gen2 c2b2 (R3) — quello che ecoEsitoAlTastoFattura scrive accanto al tasto, dato il riquadro in cima (per rifarlo uguale).
 function esitoAlTastoHtml(bannerInner) {
-  return (_avvisoRateBozza ? avvisoRateTastoHtml(_avvisoRateBozza) : '') + (bannerInner || '') +
-    (_rigaIvaBozza ? '<div class="stampa-avviso-slot">' + tastoCodiceIvaHtml('modulo', _rigaIvaBozza) + '</div>' : '')   // 106.0b gen2 c2
+  var b = bannerInner || ''
+  if (_rigaIvaBozza) {   // 106.0b gen2 c2
+    // c2b3 (R-b2-4) — il tasto «👉 Vai al codice IVA» DENTRO il riquadro giallo (in fondo alla frase), non sotto.
+    // Il riquadro è quello di fattureBannerHtml: «…<div class="msg">…</div></div>»; se non lo è, il tasto resta sotto come prima.
+    var slot = '<div class="stampa-avviso-slot">' + tastoCodiceIvaHtml('modulo', _rigaIvaBozza) + '</div>'
+    b = /<\/div>\s*<\/div>\s*$/.test(b) ? b.replace(/<\/div>\s*<\/div>\s*$/, function () { return slot + '</div></div>' }) : b + slot
+  }
+  return (_avvisoRateBozza ? avvisoRateTastoHtml(_avvisoRateBozza) : '') + b
 }
 async function saveBozza() {
   html('fatture-edit-banner', '')
