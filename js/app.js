@@ -8788,7 +8788,7 @@ function renderRigheEditor() {
             ' value="' + esc(r.sconto_pct == null ? '' : String(r.sconto_pct)) + '"' +
             ' ondblclick="this.select()" oninput="onRigaInput(' + i + ',\'sconto_pct\',this.value)"></td>' +
           (ivaOn ? '<td><select class="cell-input" onchange="onRigaInput(' + i + ',\'codice_iva_id\',this.value)">' + buildIvaOptions(r.codice_iva_id) + '</select></td>' : '') +
-          '<td class="num" id="imp-cell-' + i + '">' + importoRigaTesto(calc.imponibile) + '</td>' +
+          '<td class="num" id="imp-cell-' + i + '">' + cellaImportoRigaHtml(r, calc) + '</td>' +   // 106.0b gen2 _b
           (ivaOn ? '<td class="num" id="iva-cell-' + i + '">' + importoRigaTesto(calc.iva) + '</td>' : '')
         ) +
         // Il tipo e' una proprieta' della riga, non un altro tipo di riga: si
@@ -8835,9 +8835,27 @@ function onRigaInput(i, field, value) {
   fatturaRighe[i][field] = value
   var calc = calcolaRiga(fatturaRighe[i])
   var impCell = el('imp-cell-' + i), ivaCell = el('iva-cell-' + i)
-  if (impCell) impCell.textContent = importoRigaTesto(calc.imponibile)
+  if (impCell) impCell.innerHTML = cellaImportoRigaHtml(fatturaRighe[i], calc)   // 106.0b gen2 _b
   if (ivaCell) ivaCell.textContent = importoRigaTesto(calc.iva)
   recalcFatturaTotals()
+}
+
+// 106.0b gen2 _b (Direttore, 21.12.2026 — osservazione del controllo, preesistente) — UNA RIGA CHE NON CONTA SI DICE SUBITO.
+// Una riga col prezzo e SENZA descrizione non si salva e non conta nel totale (104.5: rigaSenzaDescrizione). A schermo la riga
+// diceva 600.00 e il totale 0.00, e il perché usciva solo dopo «Salva bozza». Ora lo dice subito, accanto all'importo della riga
+// e sotto il Totale. I conti non cambiano: il totale resta la somma delle righe che vanno nella fattura (e nel PDF).
+function cellaImportoRigaHtml(r, calc) {
+  var t = esc(importoRigaTesto(calc ? calc.imponibile : null))
+  if (r && rigaSenzaDescrizione(r) && importiRiga(r)) t += '<div class="riga-non-conta">⚠️ non conta: manca la descrizione</div>'
+  return t
+}
+function avvisoRigheSenzaDescrizione() {
+  var n = righePrezzoSenzaDescrizione(fatturaRighe)
+  html('fatture-righe-senza-desc', n.length
+    ? '<div class="fase-banner warn" role="status" style="margin:10px 0 0"><span class="icon" aria-hidden="true">⚠️</span><div class="msg">' +
+      (n.length === 1 ? 'La riga ' + n[0] + ' ha' : 'Le righe ' + n.join(', ') + ' hanno') +
+      ' il prezzo ma non la descrizione: non conta nel totale e non va nella fattura. Scrivi la descrizione (o togli il prezzo).</div></div>'
+    : '')
 }
 
 // FASE 21 — la riga-titolo si aggiunge da un bottone suo: trasformare una
@@ -9270,6 +9288,7 @@ function recalcFatturaTotals() {
   if (el('fatture-tot-imponibile')) el('fatture-tot-imponibile').textContent = fmtNum2(t.imponibile)
   if (el('fatture-tot-iva'))        el('fatture-tot-iva').textContent = fmtNum2(t.iva)
   if (el('fatture-tot-totale'))     el('fatture-tot-totale').textContent = fmtNum2(t.totale)
+  avvisoRigheSenzaDescrizione()   // 106.0b gen2 _b — una riga che non conta si dice sotto il Totale
   updateNcRefInfo()
   cambioTotaleFattura = t.totale; onCambioImporto('v')   // 104.8 — i franchi seguono il totale
   onScontoFraseTotale()   // 104.8 C — e anche la frase dello sconto
