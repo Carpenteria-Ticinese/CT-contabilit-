@@ -16290,8 +16290,11 @@ var FORMATI_BUSTA = {
           uso: 'A4 piegato a met\u00e0' },
   b5:   { etichetta: 'B5',        larghezza: 250, altezza: 176, codificaH: 15,
           uso: 'poco pi\u00f9 grande del C5' },
-  c4:   { etichetta: 'C4',        larghezza: 324, altezza: 229, codificaH: 35,
-          uso: 'A4 non piegato' },
+  // 106.0 (busta C4, 21.12.2026) — la C4 che usa Umberto e' VERTICALE: 229 x 324,
+  // A4 intero non piegato. Prima era 324 x 229 (orizzontale). La taratura della
+  // C4 verticale ha chiavi sue (vedi chiaviTaraturaBusta): le vecchie restano.
+  c4:   { etichetta: 'C4',        larghezza: 229, altezza: 324, codificaH: 35,
+          uso: 'A4 non piegato — busta in verticale' },
   // Le misure della personalizzata si leggono dai due campi: qui restano
   // vuote apposta, cosi' non c'e' un secondo posto dove possano divergere.
   pers: { etichetta: 'Personalizzata', larghezza: null, altezza: null, codificaH: null,
@@ -16308,6 +16311,52 @@ var BUSTA_CODIF_W = 140
 // sta, sopra il B4 non e' piu' una busta da lettera.
 var BUSTA_PERS_MIN = 90
 var BUSTA_PERS_MAX = 353
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 106.0 (busta C4, 21.12.2026) — LA FINESTRA DELLA BUSTA C4 VERTICALE
+//
+// Sulla C4 con la finestra l'indirizzo deve cadere DENTRO la finestra. Si
+// sceglie accanto al formato: a destra (proposta di base), a sinistra, o
+// senza finestra (allora vale la regola di tutti gli altri
+// formati: 45 % della larghezza, 8 mm sotto la zona di affrancatura).
+//
+// I NUMERI NON SONO DI UNA FONTE VERIFICATA. Una fonte svizzera (Posta
+// Svizzera, norma SN 010130 della lettera) non e' stata letta: il lavoro e'
+// stato fatto di notte, senza rete. Sono valori di partenza
+// [da verificare con la busta vera]: indirizzo a 118 mm da sinistra e 55 mm
+// dall'alto per la finestra a destra; a 25 mm da sinistra e 55 mm dall'alto
+// per quella a sinistra. Se la busta vera non torna si corregge QUI, e la
+// taratura resta per le piccole differenze della stampante.
+// Le altre buste (C6, DL, C5, B5, personalizzata) non cambiano.
+// ══════════════════════════════════════════════════════════════════════════════
+var BUSTA_C4_FINESTRE = {
+  destra:   { et: 'a destra',       left: 118,  top: 55 },   // [da verificare con la busta vera]
+  sinistra: { et: 'a sinistra',     left: 25,   top: 55 },   // [da verificare con la busta vera]
+  senza:    { et: 'senza finestra', left: null, top: null }  // come gli altri formati
+}
+
+function finestraBusta() {
+  var v = getVal('busta-finestra')
+  return BUSTA_C4_FINESTRE[v] ? v : 'destra'
+}
+
+// Dove comincia il blocco del destinatario, in mm dal bordo. UN posto solo:
+// lo usano il disegno (bustaHtml) e il controllo (verificaIndirizzoBusta).
+function posizioneIndirizzoBusta(f) {
+  if (f && f.chiave === 'c4') {
+    var fin = BUSTA_C4_FINESTRE[finestraBusta()]
+    if (fin.left != null) return { left: fin.left, top: fin.top }
+  }
+  // Sotto l'affrancatura (38 mm dall'alto) e sopra la zona di codifica.
+  return { left: Math.round(f.larghezza * 0.45), top: BUSTA_FRANC_H + 8 }
+}
+
+// La scelta della finestra si vede solo con la C4: per gli altri formati non
+// cambia niente, e un campo che non serve e' un invito a sbagliare.
+function mostraSceltaFinestra() {
+  var g = el('busta-finestra-group')
+  if (g) g.style.display = formatoBustaCorrente() === 'c4' ? 'block' : 'none'
+}
 
 // ══════════════════════════════════════════════════════════════════════════════
 // FASE 23 / P4a — IL MARGINE DI SICUREZZA DAL BORDO
@@ -16803,8 +16852,12 @@ async function initBustaPage() {
 }
 
 // Le due chiavi della taratura, una coppia per formato.
+// 106.0 (busta C4) — la C4 adesso e' verticale: la taratura salvata per la C4
+// orizzontale (busta_off_x_c4 / _y_c4) non vale piu' e si lascia dov'e'. La
+// verticale ha chiavi nuove, busta_off_x_c4v / busta_off_y_c4v.
 function chiaviTaraturaBusta(formato) {
-  return { x: 'busta_off_x_' + formato, y: 'busta_off_y_' + formato }
+  var k = formato === 'c4' ? 'c4v' : formato
+  return { x: 'busta_off_x_' + k, y: 'busta_off_y_' + k }
 }
 
 // Gli scostamenti sono PER FORMATO: cambiando formato si ricaricano.
@@ -16813,6 +16866,7 @@ function caricaTaraturaBusta() {
   if (el('busta-off-x')) el('busta-off-x').value = impostazione(k.x, '0')
   if (el('busta-off-y')) el('busta-off-y').value = impostazione(k.y, '0')
   mostraCampiPersonalizzata()
+  mostraSceltaFinestra()      // 106.0 (busta C4)
 }
 
 // FASE 22 — i corpi dei caratteri e le misure della personalizzata NON sono
@@ -16826,6 +16880,11 @@ function caricaPreferenzeBusta() {
   if (el('busta-font-mitt')) el('busta-font-mitt').value = impostazione('busta_font_mitt', '8')
   // FASE 23 — cosa si stampa: vale per tutti i formati, come i caratteri.
   if (el('busta-modo')) el('busta-modo').value = impostazione('busta_modo', 'tutto')
+  // 106.0 (busta C4) — la finestra della C4, ricordata come il modo.
+  if (el('busta-finestra')) {
+    var fin = impostazione('busta_finestra', 'destra')
+    el('busta-finestra').value = BUSTA_C4_FINESTRE[fin] ? fin : 'destra'
+  }
   onModoBustaChange()
 }
 
@@ -16857,10 +16916,18 @@ async function salvaTaraturaBusta() {
       await salvaImpostazioneConta('busta_pers_h', safeNum(getVal('busta-pers-h')) || 0,
         'Busta personalizzata: altezza in mm')
     }
+    // 106.0 (busta C4) — la finestra si salva solo quando la scelta si vede.
+    var conFinestra = formatoBustaCorrente() === 'c4'
+    if (conFinestra) {
+      await salvaImpostazioneConta('busta_finestra', finestraBusta(),
+        'Busta C4 verticale: finestra (destra / sinistra / senza)')
+    }
     html('busta-banner',
       '<div class="fase-banner ok" role="status"><span class="icon" aria-hidden="true">✅</span>' +
       '<div class="msg">Salvati per il formato ' + esc(f.etichetta) +
-        ': taratura, caratteri e il modo «' + esc(etichettaModoBusta()) + '».</div></div>')
+        ': taratura, caratteri e il modo «' + esc(etichettaModoBusta()) + '»' +
+        (conFinestra ? ', finestra «' + esc(BUSTA_C4_FINESTRE[finestraBusta()].et) + '»' : '') +
+        '.</div></div>')
   } catch (e) {
     html('busta-banner',
       '<div class="fase-banner err" role="alert"><span class="icon" aria-hidden="true">❌</span>' +
@@ -16959,9 +17026,11 @@ function bustaHtml(conGuide) {
   var codice = getVal('busta-digital')
 
   // Il blocco indirizzo sta dentro la zona di lettura: sotto l'affrancatura
-  // (38 mm dall'alto) e sopra la zona di codifica.
-  var indTop  = BUSTA_FRANC_H + 8
-  var indLeft = Math.round(f.larghezza * 0.45)
+  // (38 mm dall'alto) e sopra la zona di codifica. 106.0 (busta C4): sulla C4
+  // con finestra cade nella finestra (posizioneIndirizzoBusta).
+  var pos = posizioneIndirizzoBusta(f)
+  var indTop  = pos.top
+  var indLeft = pos.left
   var indMaxH = f.altezza - indTop - f.codificaH - 4
 
   var guide = conGuide
@@ -17057,7 +17126,7 @@ function verificaIndirizzoBusta() {
     var f = formatoBusta()
     var mmPerPx = f.larghezza / rb.width          // la scala, qualunque sia
 
-    var indTop   = BUSTA_FRANC_H + 8
+    var indTop   = posizioneIndirizzoBusta(f).top   // 106.0 (busta C4): lo stesso punto del disegno
     var altezzaMm = rd.height * mmPerPx
     var bassoMm   = indTop + altezzaMm            // dove finisce, dall'alto
     var limiteMm  = f.altezza - f.codificaH - 4   // dove comincia il vietato

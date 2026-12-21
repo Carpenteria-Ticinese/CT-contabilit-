@@ -806,11 +806,22 @@
               <option value="c56">C5/6 (DL) &mdash; 220 &times; 110 mm &mdash; A4 piegato in tre</option>
               <option value="c5">C5 &mdash; 229 &times; 162 mm &mdash; A4 piegato in due</option>
               <option value="b5">B5 &mdash; 250 &times; 176 mm</option>
-              <option value="c4">C4 &mdash; 324 &times; 229 mm &mdash; A4 non piegato</option>
+              <option value="c4">C4 &mdash; 229 &times; 324 mm &mdash; A4 non piegato</option>
               <option value="pers">Personalizzata &mdash; misure mie</option>
             </select>
             <!-- FASE 28 — misure e uso del formato scelto, prima di stampare. -->
             <div id="busta-formato-info" role="status" aria-live="polite"></div>
+            <!-- 106.0 (busta C4, 21.12.2026) — la finestra della C4 verticale, sotto il formato (stessa colonna: la riga resta
+                 di due colonne e le voci della tendina del formato si leggono intere). Si vede solo con la C4. -->
+            <div class="form-group" style="display:none;margin-top:12px;margin-bottom:0" id="busta-finestra-group">
+              <label for="busta-finestra" class="form-label">Finestra della busta</label>
+              <select id="busta-finestra" class="form-input" onchange="disegnaBusta()">
+                <option value="destra" selected>Finestra a destra</option>
+                <option value="sinistra">Finestra a sinistra</option>
+                <option value="senza">Senza finestra</option>
+              </select>
+              <div class="form-hint">L&rsquo;indirizzo cade dentro la finestra. Si salva con &laquo;Salva la taratura&raquo;.</div>
+            </div>
           </div>
           <div class="form-group" style="flex:1" id="busta-affrancatura-group">
             <label for="busta-affrancatura" class="form-label">Affrancatura</label>
@@ -843,12 +854,12 @@
             <div class="form-group" style="flex:1">
               <label for="busta-pers-l" class="form-label">Larghezza (mm)</label>
               <input type="number" id="busta-pers-l" class="form-input" step="1" min="90" max="353"
-                     onfocus="this.select()" oninput="disegnaBusta()" />
+                     ondblclick="this.select()" oninput="disegnaBusta()" />
             </div>
             <div class="form-group" style="flex:1">
               <label for="busta-pers-h" class="form-label">Altezza (mm)</label>
               <input type="number" id="busta-pers-h" class="form-input" step="1" min="90" max="353"
-                     onfocus="this.select()" oninput="disegnaBusta()" />
+                     ondblclick="this.select()" oninput="disegnaBusta()" />
             </div>
           </div>
           <div class="form-hint">
@@ -902,12 +913,12 @@
           <div class="form-group" style="flex:1">
             <label for="busta-off-x" class="form-label">Scostamento orizzontale (mm)</label>
             <input type="number" id="busta-off-x" class="form-input" step="0.5" value="0"
-                   onfocus="this.select()" oninput="disegnaBusta()" />
+                   ondblclick="this.select()" oninput="disegnaBusta()" />
           </div>
           <div class="form-group" style="flex:1">
             <label for="busta-off-y" class="form-label">Scostamento verticale (mm)</label>
             <input type="number" id="busta-off-y" class="form-input" step="0.5" value="0"
-                   onfocus="this.select()" oninput="disegnaBusta()" />
+                   ondblclick="this.select()" oninput="disegnaBusta()" />
           </div>
         </div>
         <div class="form-actions" style="margin-top:0">
