@@ -8096,11 +8096,13 @@ async function salvaCorrezione() {
     // 106.0b gen2 c2b2 (R7 del controllo c2) — la riga AGGIUNTA nella correzione è una riga nuova: con importo e senza codice IVA
     // fa come «📨 Emetti» (frase e tasto accanto a «💾 Salva la correzione» e in cima). Le righe lette dal database restano come sono.
     var nIvaCorr = righeSenzaCodiceIvaCorrezione()
-    if (nIvaCorr.length) {
+    if (nIvaCorr.length && rigaSenzaCodiceIvaFerma()) {   // c2b2: blocco o avviso
       mostraBloccoEmissione('modulo', { blocco: testoSenzaCodiceIva(nIvaCorr, true), senzaIva: nIvaCorr, fine: ' La correzione non è salvata.',
                                         perCorrezione: true, qualiIva: righeSenzaCodiceIvaCorrezione })
       return
     }
+    // con 'avviso': non ferma, la domanda di conferma lo dice (riga «⚠️ Codice IVA»)
+    var avvIvaCorr = nIvaCorr.length ? testoSenzaCodiceIva(nIvaCorr, true) : ''
     var dopo = safeNum(header.totale) || 0
     // 93 — la rata collegata segue l'imponibile: lo si dice prima di salvare.
     var impDopo = round2(safeNum(header.totale_imponibile) || 0)
@@ -8109,14 +8111,17 @@ async function salvaCorrezione() {
     // 104.9f8 (Fable P3) — il testo dice uno sconto diverso da quello salvato (o un'altra frase dello sconto accanto): avviso giallo
     // accanto a «💾 Salva la correzione», e nella domanda. Non blocca: è una correzione, e resta nello storico.
     var avvScCorr = avvisoScontoCorrezione(c, header, scCorr, scPrimaCorr, vCorr, dopo)
-    html('f-fat-salva-esito', avvScCorr ? '<div class="avviso-tasto avviso-emetti-sconto avviso-correzione-sconto" role="status"><span aria-hidden="true">⚠️</span> <span>' +
-      esc(avvScCorr + ' Non blocca: puoi salvare lo stesso.') + '</span></div>' : '')
-    if (avvScCorr) {
+    html('f-fat-salva-esito', (avvScCorr ? '<div class="avviso-tasto avviso-emetti-sconto avviso-correzione-sconto" role="status"><span aria-hidden="true">⚠️</span> <span>' +
+      esc(avvScCorr + ' Non blocca: puoi salvare lo stesso.') + '</span></div>' : '') +
+      (avvIvaCorr ? '<div class="avviso-tasto avviso-emetti-sconto" role="status"><span aria-hidden="true">⚠️</span> <span>' +   // c2b2 — solo con 'avviso'
+        esc(avvIvaCorr + ' Non blocca: puoi salvare lo stesso.') + '</span> ' + tastoCodiceIvaHtml('modulo', nIvaCorr[0]) + '</div>' : ''))
+    if (avvScCorr || avvIvaCorr) {
       var xEs = el('f-fat-salva-esito'); if (xEs && xEs.scrollIntoView) { try { xEs.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
       await new Promise(function (r) { setTimeout(r, 80) })   // il riquadro si disegna prima della domanda
     }
     if (!window.confirm('Salvare la correzione della fattura n. ' + c.numero + '?\n\n' +
         (avvScCorr ? '⚠️ ' + avvScCorr + '\n\n' : '') +
+        (avvIvaCorr ? '⚠️ Codice IVA: ' + avvIvaCorr + '\n\n' : '') +   // 106.0b gen2 c2b2 — solo con 'avviso'
         rigaContoCambiatoCorrezione(c, header.iban) +   // 105.6 B3 — il conto cambiato a mano nella tendina si dice anche qui
         'Totale: ' + fmtNumIt(c.totalePrima) + ' → ' + fmtNumIt(dopo) + ' ' + (header.valuta || 'CHF') + '\n' +
         (rataCambia ? 'Rata «' + c.rata.descrizione + '»: ' + fmtNumIt(c.rata.importo) + ' → ' + fmtNumIt(impDopo) +
@@ -9175,6 +9180,14 @@ function ivaSuOgniFattura(giorno) {
   if (!dal) return true   // 106.0b: la data non c'è ancora, vale «Soggetto IVA»
   return String(giorno || oggiISO()).slice(0, 10) >= dal
 }
+// ▶ c2b2 — UNICO PUNTO «BLOCCO O AVVISO GIALLO» per la riga con importo e senza codice IVA (Umberto deve ancora decidere).
+//   Vale all'uscita: «📨 Emetti» dal modulo, ultima porta (modulo, scheda, riuso del numero), «💾 Salva la correzione».
+//   'blocco' (OGGI) = si ferma, «La fattura non è emessa.» / «La correzione non è salvata.»;
+//   'avviso' = non ferma: avviso giallo accanto al tasto (modulo, correzione), riga «⚠️ Codice IVA» nella conferma (modulo, scheda,
+//   correzione) e nella finestra del riuso; «💾 Salva bozza» dice «📨 Emetti» lo ricorda nella conferma.
+//   La costante la legge SOLO rigaSenzaCodiceIvaFerma(): per cambiare si cambia la riga qui sotto e basta.
+var RIGA_SENZA_CODICE_IVA = 'blocco'
+function rigaSenzaCodiceIvaFerma() { return RIGA_SENZA_CODICE_IVA !== 'avviso' }
 // Il codice dell'aliquota ordinaria (Impostazioni ditta, «Aliquota IVA ordinaria»). Mai l'imposta sull'acquisto (CH_AC, «reverse charge»),
 // che ha la stessa aliquota ma vale per gli acquisti dall'estero.
 function codiceIvaDAcquisto(c) {
@@ -9990,7 +10003,7 @@ async function saveBozza() {
 }
 // 106.0b gen2 c2 — la frase del codice IVA dentro l'avviso di «💾 Salva bozza» (c2b2: in una funzione, la usa anche il rifacimento)
 function fraseCodiceIvaBozza(n) {
-  return testoSenzaCodiceIva(n) + ' Senza, «📨 Emetti» si ferma.'
+  return testoSenzaCodiceIva(n) + (rigaSenzaCodiceIvaFerma() ? ' Senza, «📨 Emetti» si ferma.' : ' «📨 Emetti» lo ricorda nella conferma.')   // c2b2: blocco o avviso
 }
 
 // ══ 72·3 — LA NOTA DI CREDITO NASCE CLASSIFICATA COME LA FATTURA CHE STORNA ══
@@ -10230,7 +10243,7 @@ async function emettiFatturaCorrente() {
   }
   // 106.0b gen2 c2 — regola fissa 11.12: dalla data attivazione IVA ogni riga con importo ha il suo codice IVA. Si ferma, frase accanto al tasto.
   var senzaIvaMod = righeSenzaCodiceIva(fatturaRighe, editorTipo, getVal('f-fat-data'))
-  if (senzaIvaMod.length) { mostraBloccoEmissione('modulo', { blocco: testoSenzaCodiceIva(senzaIvaMod), senzaIva: senzaIvaMod }); return }
+  if (senzaIvaMod.length && rigaSenzaCodiceIvaFerma()) { mostraBloccoEmissione('modulo', { blocco: testoSenzaCodiceIva(senzaIvaMod), senzaIva: senzaIvaMod }); return }   // c2b2: blocco o avviso
   // 104.4 — il testo dello sconto senza la cifra non esce (RISPOSTE_1925).
   if (mancaImportoSconto(fatturaRighe, el('f-fat-note') ? el('f-fat-note').value : '')) {
     showFattureBanner('fatture-edit-banner', 'err', 'Manca l\'importo dello sconto: nel testo dello sconto scrivi la cifra dopo «CHF» (o togli il testo). La fattura non è emessa.')
@@ -10292,6 +10305,11 @@ async function emettiFatturaCorrente() {
     sumRows.push(['✂️ Sconto per pagamento rapido', ckSc.riga])   // 104.9f5 — sempre: lo sconto che resta salvato, oppure «nessuno»
     var rigaRate = rigaRateConferma()   // 105.5 — a rate: quante e la prima, nella conferma
     if (rigaRate) sumRows.push(['📅 Pagamento', rigaRate])
+  }
+  // 106.0b gen2 c2b2 — con 'avviso' (RIGA_SENZA_CODICE_IVA) la riga senza codice non ferma: avviso giallo accanto al tasto e riga nella conferma
+  if (senzaIvaMod.length) {
+    mostraBloccoEmissione('modulo', { blocco: testoSenzaCodiceIva(senzaIvaMod), senzaIva: senzaIvaMod, fine: ' Puoi emettere lo stesso: è scritto nella conferma.' })
+    sumRows.push(['⚠️ Codice IVA', testoSenzaCodiceIva(senzaIvaMod)])
   }
   sumRows.push(['Totale', fmtNum2(tot) + ' ' + valuta, true])
   // 104.9f8 (Fable P2) — quello che la conferma mostra: dopo il salvataggio, all'ultima porta, i dati riletti devono dire lo stesso.
@@ -10590,7 +10608,10 @@ async function controlliPrimaDelNumero(id, firmaMostrata) {
   }
   // 106.0b gen2 c2 — regola fissa 11.12 (vale per le 3 strade): ogni riga con importo ha il codice IVA. Note di credito escluse.
   var senzaIvaS = righeSenzaCodiceIva(righe, fs.tipo, fs.data_emissione)
-  if (senzaIvaS.length) { out.senzaIva = senzaIvaS; return ferma('iva', testoSenzaCodiceIva(senzaIvaS)) }
+  if (senzaIvaS.length) {
+    if (rigaSenzaCodiceIvaFerma()) { out.senzaIva = senzaIvaS; return ferma('iva', testoSenzaCodiceIva(senzaIvaS)) }   // c2b2: blocco o avviso
+    out.avvisoIva = testoSenzaCodiceIva(senzaIvaS)   // 'avviso': non ferma (e niente tasto del codice su altri blocchi), la conferma lo dice
+  }
   if (!indirizzoCompletoCliente(fs.cliente_indirizzo, fs.cliente_paese)) {
     return ferma('indirizzo', 'Manca l\'indirizzo completo del cliente (NPA e località). Completa la scheda del cliente in Anagrafiche, ' +
       'poi apri la bozza con «✏️ Modifica bozza» e riprendi l\'indirizzo (o scrivi NPA e località nel campo «Indirizzo»).')
@@ -10772,6 +10793,7 @@ async function emettiFatturaById(id) {
     var rigaRateS = testoRigaRate(ck.rate || [], f.valuta)   // 105.5 (Fable riserva 4) — come nel modulo
     if (rigaRateS) sumRows.push(['📅 Pagamento', rigaRateS])
   }
+  if (ck.avvisoIva) sumRows.push(['⚠️ Codice IVA', ck.avvisoIva])   // 106.0b gen2 c2b2 — solo con 'avviso' (RIGA_SENZA_CODICE_IVA)
   sumRows.push(['Totale', fmtNum2(safeNum(f.totale)) + ' ' + (f.valuta || 'CHF'), true])
   var firma = ck.firma
   openEmitConfirm(emitSummaryRows(sumRows), function () { doEmitById(id, firma) })
@@ -13073,7 +13095,8 @@ async function aggiornaRiusoSconto() {
     var opt = el('riuso-bozza') && el('riuso-bozza').selectedOptions ? el('riuso-bozza').selectedOptions[0] : null
     if (opt && ck.fs) opt.textContent = (ck.fs.cliente_nome || '—') + ' · ' + fmtImporto(ck.fs.totale, ck.fs.valuta)
     html('riuso-sconto', '<div class="riuso-sconto-riga"><strong>✂️ Sconto per pagamento rapido:</strong> ' +
-      esc(ck.tipo === 'sconto' ? 'la fattura nuova non si può emettere così (vedi il riquadro giallo qui sotto).' : (ck.riga || 'nessuno')) + '</div>')
+      esc(ck.tipo === 'sconto' ? 'la fattura nuova non si può emettere così (vedi il riquadro giallo qui sotto).' : (ck.riga || 'nessuno')) + '</div>' +
+      (ck.avvisoIva ? '<div class="riuso-sconto-riga">⚠️ ' + esc(ck.avvisoIva) + '</div>' : ''))   // 106.0b gen2 c2b2 — solo con 'avviso'
     html('riuso-errore', ck.blocco ? bloccoEmissioneHtml('riuso', ck, id) : '')
   } catch (e) {
     if (getVal('riuso-bozza') !== id) return
