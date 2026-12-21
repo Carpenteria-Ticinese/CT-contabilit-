@@ -4302,6 +4302,9 @@ async function saveClassificazione() {
     classCantiereMap = null
     exportDataset = null
     var eraModo = classifyMode, primo = bersagliOk[0]   // 88 — per il messaggio dopo
+    // 106.0b (controllo D-R1/D-R1b) — il documento si legge PRIMA di chiudere: closeClassifyPanel() svuota
+    // classifyTargets, e il blocco qui sotto non rifaceva mai il riquadro della scheda (restava il conto vecchio).
+    var t0 = classifyTargets && classifyTargets[0]
     closeClassifyPanel()
     if (currentPage === 'movimenti') await loadDaClassificare()
     await refreshDaClassificareCount()
@@ -4312,12 +4315,13 @@ async function saveClassificazione() {
       showFattureBanner('acquisti-list-banner', 'ok', 'Classificato alle ' + oraAdesso() + '.')
     }
     // Se si stava riclassificando da una scheda, il riquadro si rifa' subito:
-    // altrimenti mostrerebbe ancora il conto vecchio.
-    var t0 = classifyTargets && classifyTargets[0]
+    // altrimenti mostrerebbe ancora il conto vecchio. (t0 letto prima di chiudere: 106.0b)
+    // 106.0b — solo se la scheda è a schermo: da «Da classificare» il riquadro nascosto non si rifà.
+    var aSchermo = function (id) { var e = el(id); return !!e && e.offsetParent !== null }
     if (t0) {
-      if (t0.origine_tipo === 'fattura' && el('fatture-classificazione'))
+      if (t0.origine_tipo === 'fattura' && aSchermo('fatture-classificazione'))
         await aggiornaBoxClassificazione('tm_conta_fatture', t0.origine_id, 'fatture-classificazione')
-      if (t0.origine_tipo === 'acquisto' && el('acquisti-classificazione'))
+      if (t0.origine_tipo === 'acquisto' && aSchermo('acquisti-classificazione'))
         await aggiornaBoxClassificazione('tm_conta_fatture_acquisto', t0.origine_id, 'acquisti-classificazione')
       if (t0.origine_tipo === 'proprio' && currentPage === 'inserimento')
         await loadRecentiInseriti()
@@ -21793,7 +21797,7 @@ function avvisoGruppoNonScrittoHtml(m, tasto) {
   return '<div class="fase-banner warn gruppo-non-scritto" role="alert" data-chiave="' + esc(k) + '">' +
     '<span class="icon" aria-hidden="true">⚠️</span><div class="msg">' +
       'Classificazione salvata, ma il gruppo del cruscotto non si è scritto: «' + esc(a.descrizione || (m && m.descrizione) || '') + '».' +
-      '<small>Conto e IVA sono salvati; nel cruscotto il documento ha ancora il gruppo di prima. ' +
+      '<small>Conto e IVA sono salvati; nel cruscotto il documento non ha il gruppo che hai scelto. ' +   // 106.0b (D-R2)
         'Apri «' + esc(tasto) + '» qui sotto, controlla il gruppo e premi «✅ Conferma classificazione». Errore: ' + esc(a.errore) + '</small>' +
       '<div class="conto-tasti"><button type="button" class="btn-secondary" onclick="chiudiGruppoNonScritto(\'' + esc(k) + '\')">✕ Chiudi l\'avviso</button></div>' +
     '</div></div>'
@@ -33113,7 +33117,7 @@ window.addEventListener('beforeunload', function (ev) {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '106.0'
+var VERSIONE = '106.0b'
 
 function controllaVersionePagina() {
   try {
