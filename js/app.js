@@ -9188,6 +9188,24 @@ function righeSenzaCodiceIva(righe, tipo, giorno) {
   })
   return out
 }
+// 106.0b gen2 c2b2 (R1) — dalle righe SALVATE (n[k].i = indice nella lista riletta dal database) alle righe del MODULO.
+// La riga salvata porta `ordine` = indice nel modulo (righeFatturaPayload); le righe senza descrizione non si salvano, quindi
+// gli indici delle due liste possono essere diversi. Torna [{ i: indice nel modulo, pos: il numero a schermo }].
+// Se una riga non si ritrova uguale nel modulo (ordine mancante, descrizione diversa): le righe senza codice del modulo stesso
+// (subito dopo il salvataggio il modulo e il salvato sono la stessa cosa); se non ce ne sono, null (frase di prima, senza tasto).
+function righeSalvateNelModulo(n, righeSalvate) {
+  if (!n || !n.length) return null
+  var pos = posizioniRighe(fatturaRighe), out = []
+  for (var k = 0; k < n.length; k++) {
+    var s = (righeSalvate || [])[n[k].i], j = s && s.ordine != null ? Number(s.ordine) : NaN
+    var m = (j >= 0 && Math.floor(j) === j) ? fatturaRighe[j] : null
+    if (!m || String(m.descrizione || '').trim() !== String(s.descrizione || '').trim()) { out = null; break }
+    out.push({ i: j, pos: pos[j] })
+  }
+  if (out) return out
+  var dalModulo = righeSenzaCodiceIva(fatturaRighe, editorTipo, getVal('f-fat-data'))
+  return dalModulo.length ? dalModulo : null
+}
 function testoSenzaCodiceIva(n) {
   return n.length === 1
     ? 'La riga ' + n[0].pos + ' non ha il codice IVA: sceglilo prima di emettere.'
@@ -10583,7 +10601,11 @@ async function doEmitCorrente(firmaMostrata) {
     await controllaRigheSalvate(editorFatturaId, hdrSalv.totale, hdrSalv.arrotondamento)
     var ckNum = await controlliPrimaDelNumero(editorFatturaId, firmaMostrata)   // 104.9f5/f7/f8 — l'ultima porta, sui dati salvati, uguale per le 3 strade
     if (ckNum.blocco) {
-      mostraBloccoEmissione('modulo', { blocco: (ckNum.tipo === 'cambiata' ? 'La bozza è salvata. ' : 'La bozza è salvata, ma: ') + ckNum.blocco, cambia: ckNum.cambia, senzaIva: ckNum.senzaIva })   // 106.0b gen2 c2: senzaIva
+      // 106.0b gen2 c2b2 (R1) — il blocco del codice IVA parla delle righe SALVATE (la riga vuota non si salva): frase e tasto vanno
+      // sulla riga del MODULO, quella che si vede a schermo (righeSalvateNelModulo).
+      var senzaIvaNum = ckNum.tipo === 'iva' ? righeSalvateNelModulo(ckNum.senzaIva, ckNum.righe) : null
+      var bloccoNum = senzaIvaNum ? testoSenzaCodiceIva(senzaIvaNum) : ckNum.blocco
+      mostraBloccoEmissione('modulo', { blocco: (ckNum.tipo === 'cambiata' ? 'La bozza è salvata. ' : 'La bozza è salvata, ma: ') + bloccoNum, cambia: ckNum.cambia, senzaIva: senzaIvaNum })   // 106.0b gen2 c2: senzaIva
       return
     }
     const { data, error } = await sb.rpc('tm_conta_emetti_fattura', { p_fattura_id: editorFatturaId })
