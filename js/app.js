@@ -8723,6 +8723,10 @@ async function editFattura(id, correzione) {
       el('fatture-edit-title').textContent = 'Correzione della fattura n. ' + f.numero
       if (correzione) correzione.scontoPrima = scontoCampoDi(f)   // 104.9f3 — lo sconto salvato prima: con le caselle in errore resta com'è
       if (correzione) { correzione.ibanPrima = f.iban || ''; correzione.pagata = f.stato_pagamento === 'pagato' }   // 105.6 R1/R2 — il conto con cui è uscita
+      // 106.0b gen2 c2b3 (R-b2-2, regola fissa di Umberto: le fatture emesse prima dell'iscrizione IVA non hanno IVA, mai) —
+      // la emessa «ha l'IVA» se una sua riga salvata ha un codice IVA o se la sua IVA non è zero. Senza: la riga aggiunta nasce
+      // senza codice e «💾 Salva la correzione» non si ferma per il codice.
+      if (correzione) correzione.conIva = fatturaEmessaConIva(f, righe)
       impostaModoCorrezione(correzione)
     }
     // 104 — una fattura che ha già la sua riga, senza un calcolo da rifare: la tiene.
@@ -9205,9 +9209,11 @@ function codiceIvaOrdinaria() {
   })
   return stessi.filter(function (c) { return /ordinari|normal/i.test(String(c.descrizione || '')) })[0] || stessi[0] || null
 }
-// Il codice di una riga NUOVA nel modulo ('' = nessuno, come prima). c2b2 (R7): anche nella correzione di una emessa.
+// Il codice di una riga NUOVA nel modulo ('' = nessuno, come prima). c2b2 (R7): anche nella correzione di una emessa;
+// c2b3 (R-b2-2): solo se la emessa ha già l'IVA (fatturaEmessaConIva). Una emessa senza IVA (prima dell'iscrizione) non la prende mai.
 function codiceIvaRigaNuova() {
   if (editorTipo === 'nota_credito') return ''
+  if (editorCorrezione && editorCorrezione.conIva !== true) return ''
   if (!ivaSuOgniFattura(getVal('f-fat-data'))) return ''
   var c = codiceIvaOrdinaria()
   return c ? c.id : ''
@@ -9231,7 +9237,13 @@ function rigaLettaDalDb(r) {
 }
 // c2b2 (R7) — all'uscita della correzione contano solo le righe AGGIUNTE (le lette restano come sono).
 function righeSenzaCodiceIvaCorrezione() {
+  if (!editorCorrezione || editorCorrezione.conIva !== true) return []   // c2b3 (R-b2-2) — emessa senza IVA: nessuna IVA, mai
   return righeSenzaCodiceIvaModulo().filter(function (n) { return !rigaLettaDalDb(fatturaRighe[n.i]) })
+}
+// c2b3 (R-b2-2) — una fattura emessa ha l'IVA se una riga salvata ha il codice IVA, o se la sua IVA salvata non è zero.
+function fatturaEmessaConIva(f, righe) {
+  if (Math.abs(safeNum(f && f.totale_iva) || 0) >= 0.005) return true
+  return (righe || []).some(function (r) { return !!(r && r.codice_iva_id) })
 }
 // Le righe che all'uscita non possono restare senza codice: voce con descrizione e importo, codice vuoto.
 // Torna [{ i: indice nella lista, pos: il numero che la riga ha a schermo e in stampa }]. Nota di credito o IVA non dovuta: [].
