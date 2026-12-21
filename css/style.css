@@ -4260,3 +4260,8 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 .cls-avviso-tasto .fase-banner { margin: 0 0 8px; }
 #cls-banner-tasto { flex-basis: 100%; }
 #cls-banner-tasto .fase-banner { margin: 0; }
+
+/* 106.0 gennaio dopo e — il gruppo del cruscotto non scritto: riquadro giallo sulla pagina, segno sulla riga */
+.gruppo-non-scritto { margin: 8px 0 12px; }
+.gruppo-non-scritto .conto-tasti { margin-top: 8px; }
+.gns-segno { margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--warn); }

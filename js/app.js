@@ -1705,6 +1705,7 @@ function renderListeDaClassificare() {
             avvisoCorrettaDopoHtml(cm, j) +   // 96
             avvisoClassificatoDiversoHtml(cm, cm._totClassConImporto ? cm._totClass : null, '✏️ Riclassifica', cc.stato === 'bloccato') +   // 105.3 · 105.3b (R3)
             avvisoSenzaFornitoreHtml(cm) +   // 105.3
+            segnoGruppoNonScrittoHtml(cm) +   // 106.0 gennaio dopo e
           '</td>' +
           '<td class="num">' + importoRigaDaClassHtml(cm) + importoAppCantieriHtml(cm) + '</td>' +   // 106.0 gennaio dopo b
           '<td><span class="cod">' + esc(contoLabel(cc.conto_id)) + '</span></td>' +
@@ -1717,6 +1718,7 @@ function renderListeDaClassificare() {
     sezioneClassificati =
       '<div class="card">' +
         '<div class="card-title">✅ Già classificati ' + badge('ok', classificati.length + ' totali') + '</div>' +
+        classificati.map(function (x) { return avvisoGruppoNonScrittoHtml(x, '✏️ Riclassifica') }).join('') +   // 106.0 gennaio dopo e
         '<div class="form-group" style="max-width:320px">' +
           '<label for="gia-ordine" class="form-label">Ordina per</label>' +
           '<select id="gia-ordine" class="form-input" onchange="cambiaOrdineGia(this.value)">' +
@@ -4292,7 +4294,7 @@ async function saveClassificazione() {
 
     // L'override del gruppo si scrive DOPO: la classificazione e' gia' salvata,
     // e un errore qui non deve farla perdere.
-    await salvaOverrideGruppo(classifyMode === 'single' ? [classifyTargets[0]] : bersagliOk)
+    var gnsNuovi = await salvaOverrideGruppo(classifyMode === 'single' ? [classifyTargets[0]] : bersagliOk)   // 106.0 gennaio dopo e
 
     // FASE 25 — le mappe delle classificazioni sono cambiate: chi le tiene in
     // cache deve rileggerle, altrimenti la pagina Cantieri mostra i costi di
@@ -4323,6 +4325,7 @@ async function saveClassificazione() {
         await aggiornaRigaClassificazioneForm('tm_conta_fatture_acquisto', t0.origine_id,
                                               'a-classificazione-riga')
     }
+    if (gnsNuovi) mostraGruppoNonScritto()   // 106.0 gennaio dopo e — il riquadro giallo, dentro lo schermo
   } catch (e) {
     console.error('Salvataggio classificazione:', e)
     // FASE 25 — 23505 vuol dire che il vincolo UNIQUE c'e' ancora, cioe' che
@@ -16061,6 +16064,7 @@ function renderMovimentiPropri() {
           (m.ente_fornitore ? '<div class="dim" style="font-size:11px">' + esc(m.ente_fornitore) + '</div>' : '') +
           '<div class="recent-amount">' + importoStr + '</div>' +
           classRiga +
+          avvisoGruppoNonScrittoHtml({ origine_tipo: 'proprio', origine_id: m.id, descrizione: m.descrizione }, '🏷 Riclassifica') +   // 106.0 gennaio dopo e
           '<div class="row-actions" style="margin-top:6px">' + azioni + '</div>' +
         '</div>'
       )
@@ -21746,7 +21750,8 @@ function renderNotaGruppo() {
 // torna a seguire il conto e un domani cambiare conto cambia anche il gruppo.
 async function salvaOverrideGruppo(movimenti) {
   var sel = el('cls-gruppo')
-  if (!sel) return
+  if (!sel) return 0
+  var nonScritti = 0   // 106.0 gennaio dopo e
   var scelto   = sel.value || null
   var dalConto = gruppoDelContoSelezionato()
   var override = (scelto && scelto !== dalConto) ? scelto : null
@@ -21762,13 +21767,49 @@ async function salvaOverrideGruppo(movimenti) {
         .eq('azienda_id', currentAziendaId)
         .select()
       if (error) throw error
+      delete gruppoNonScritto[chiaveGruppoNonScritto(m)]   // 106.0 gennaio dopo e — riscritto: l'avviso vecchio non serve più
     } catch (e) {
       // Non blocca la classificazione, che e' gia' salvata: avvisa e basta.
       console.warn('Override gruppo non salvato per ' + m.origine_id + ':', e.message || e)
       showClsBanner('warn', 'Classificazione salvata, ma il gruppo forzato non è stato scritto: ' + (e.message || e))
+      // 106.0 gennaio dopo e — la finestra si chiude subito dopo: l'avviso va sulla pagina, vicino alla riga, finché non si chiude.
+      gruppoNonScritto[chiaveGruppoNonScritto(m)] = { descrizione: m.descrizione || '', errore: String(e.message || e) }
+      nonScritti++
     }
   }
   flussiCache = null   // il cruscotto dovra' rileggere
+  return nonScritti
+}
+
+// 106.0 gennaio dopo e — IL GRUPPO NON SCRITTO, DETTO SULLA PAGINA. Prima l'avviso usciva nella finestra
+// «Classifica» mentre si chiudeva: non si vedeva mai. Ora un riquadro giallo vicino alla riga classificata
+// (Da classificare → «Già classificati», scheda del documento, movimenti propri), che resta finché
+// l'utente non lo chiude o non ricarica la pagina. Cosa si salva non cambia.
+var gruppoNonScritto = {}   // 'tipo:id' → { descrizione, errore }
+function chiaveGruppoNonScritto(m) { return (m && m.origine_tipo) + ':' + (m && m.origine_id) }
+function avvisoGruppoNonScrittoHtml(m, tasto) {
+  var k = chiaveGruppoNonScritto(m), a = gruppoNonScritto[k]
+  if (!a) return ''
+  return '<div class="fase-banner warn gruppo-non-scritto" role="alert" data-chiave="' + esc(k) + '">' +
+    '<span class="icon" aria-hidden="true">⚠️</span><div class="msg">' +
+      'Classificazione salvata, ma il gruppo del cruscotto non si è scritto: «' + esc(a.descrizione || (m && m.descrizione) || '') + '».' +
+      '<small>Conto e IVA sono salvati; nel cruscotto il documento ha ancora il gruppo di prima. ' +
+        'Apri «' + esc(tasto) + '» qui sotto, controlla il gruppo e premi «✅ Conferma classificazione». Errore: ' + esc(a.errore) + '</small>' +
+      '<div class="conto-tasti"><button type="button" class="btn-secondary" onclick="chiudiGruppoNonScritto(\'' + esc(k) + '\')">✕ Chiudi l\'avviso</button></div>' +
+    '</div></div>'
+}
+function segnoGruppoNonScrittoHtml(m) {
+  var k = chiaveGruppoNonScritto(m)
+  return gruppoNonScritto[k] ? '<div class="gns-segno" data-chiave="' + esc(k) + '">⚠️ gruppo del cruscotto non scritto</div>' : ''
+}
+function chiudiGruppoNonScritto(k) {
+  delete gruppoNonScritto[k]
+  document.querySelectorAll('.gruppo-non-scritto').forEach(function (e) { if (e.getAttribute('data-chiave') === k) e.remove() })
+  document.querySelectorAll('.gns-segno[data-chiave]').forEach(function (e) { if (e.getAttribute('data-chiave') === k) e.remove() })
+}
+function mostraGruppoNonScritto() {
+  var e = Array.from(document.querySelectorAll('.gruppo-non-scritto')).filter(function (x) { return x.offsetParent !== null })[0]
+  if (e && e.scrollIntoView) e.scrollIntoView({ block: 'center' })
 }
 
 // Prepara il campo gruppo all'apertura della modale di classificazione.
@@ -30167,7 +30208,7 @@ async function aggiornaBoxClassificazione(tabella, idDoc, idContenitore, doc) {
     // passato: cercarlo li' e' quello che faceva sparire il riquadro sui
     // documenti fuori dall'elenco corrente.
     var d = doc || await trovaDocumento(tabella, idDoc)
-    if (d) { html(idContenitore, boxClassificazioneHtml(tabella, d)); return }
+    if (d) { html(idContenitore, avvisoGruppoNonScrittoHtml(movimentoPerClassificare(tabella, d), '🏷 Riclassifica') + boxClassificazioneHtml(tabella, d)); return }   // 106.0 gennaio dopo e
     throw new Error('documento non trovato in memoria')
   } catch (e) {
     // Un riquadro vuoto e senza spiegazione e' come se la funzione non ci
