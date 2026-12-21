@@ -25481,11 +25481,13 @@ function renderSchedaCantiere() {
         '<span class="cant-n">' + (n == null ? '' : esc(n + (n === 1 ? ' documento' : ' documenti'))) + '</span>' +
       '</div>' + (extra || '')
   }
-  function rigaClic(chiave, etichetta, importo, n) {
+  // 106.0b riserve (R4) — parole = [una, tante]: le giornate si contano «giornate», non «documenti».
+  function rigaClic(chiave, etichetta, importo, n, parole) {
+    var pw = parole || ['documento', 'documenti']
     return '<button type="button" class="cant-riga cliccabile" onclick="apriElencoCantiere(\'' + chiave + '\')">' +
         '<span class="cant-et">' + esc(etichetta) + '</span>' +
         '<span class="cant-imp">' + esc(fmtNumIt(importo)) + ' CHF</span>' +
-        '<span class="cant-n">' + esc(n + (n === 1 ? ' documento' : ' documenti')) + '</span>' +
+        '<span class="cant-n">' + esc(n + ' ' + (n === 1 ? pw[0] : pw[1])) + '</span>' +
       '</button>'
   }
 
@@ -25566,7 +25568,7 @@ function renderSchedaCantiere() {
 
   // ── MANODOPERA
   var manodopera = '<div class="card cant-blocco"><div class="card-title">👷 Manodopera</div>' +
-    rigaClic('ore', 'Ore registrate', k.ore, k.giornate.length).replace(' CHF', ' ore') +
+    rigaClic('ore', 'Ore registrate', k.ore, k.giornate.length, ['giornata', 'giornate']).replace(' CHF', ' ore') +   // 106.0b riserve (R4)
     (oreLette() ? '' : avvisoOreNonLetteHtml()) +   // 105.6 — «0 ore» non è vero se le ore non si sono lette
     (k.costoOrario != null
       ? riga('Costo orario', k.costoOrario, null) .replace('</span><span class="cant-n">', ' /h</span><span class="cant-n">') +
@@ -25652,7 +25654,7 @@ function apriElencoCantiere(chiave) {
 
   if (el('cant-elenco-titolo')) el('cant-elenco-titolo').textContent = titolo
   if (!righe.length) {
-    html('cant-elenco', '<div class="cru-vuoto">Nessun documento in questo elenco.</div>')
+    html('cant-elenco', '<div class="cru-vuoto">' + (tipo === 'giornata' ? 'Nessuna giornata in questo elenco.' : 'Nessun documento in questo elenco.') + '</div>')   // 106.0b riserve (R4)
   } else {
     html('cant-elenco', righe.map(function (r) {
       if (tipo === 'spesa') {
