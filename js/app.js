@@ -2530,9 +2530,12 @@ function disegnaSceltaImporto() {
     '<div class="importo-app">🏗️ nell\'App Cantieri: <strong>' + esc(operaio != null ? fmtNumIt(operaio) : '—') + '</strong></div>' +
     '<div id="cls-importo-rapide">' + bottoniImportoRapideHtml(m, attuale) + '</div>' +
     '<div id="cls-importo-motivo-box" style="margin-top:8px;display:' + (diverso ? 'block' : 'none') + '">' +
-      '<label for="cls-importo-motivo" class="form-label">Motivo <span class="dim">(obbligatorio: la cifra è diversa da quella dell\'operaio)</span></label>' +
+      // 106.0 gennaio dopo c (R1) — spesa senza cifra nell'App Cantieri: l'operaio non ha scritto niente, il motivo è facoltativo.
+      (operaio == null
+        ? '<label for="cls-importo-motivo" class="form-label">Motivo <span class="dim">(facoltativo: nell\'App Cantieri la spesa è senza importo)</span></label>'
+        : '<label for="cls-importo-motivo" class="form-label">Motivo <span class="dim">(obbligatorio: la cifra è diversa da quella dell\'operaio)</span></label>') +
       '<input type="text" id="cls-importo-motivo" class="form-input" data-spesa="' + esc(String(m.origine_id)) + '" value="' + esc(motivo || '') + '" ' +
-        'placeholder="es. l\'operaio ha scritto 1000 invece di 100; scontrino controllato" />' +
+        'placeholder="' + (operaio == null ? 'es. scontrino controllato' : 'es. l\'operaio ha scritto 1000 invece di 100; scontrino controllato') + '" />' +
     '</div>' +
     '<div class="form-hint">' + esc(testoDoveSiCorregge(giaClass)) + '</div>' +
   '</div>'
@@ -4107,7 +4110,14 @@ async function saveClassificazione() {
     if (n96 == null || Math.abs(n96) < 0.005) { showClsBanner('err', 'Scrivi l\'importo da classificare.'); return }
     scriviImportoClassifica(el('cls-importo-man').value)
     note = notaSenzaImporto(note)
-    if (importoSceltoClassifica != null) {
+    if (importoSceltoClassifica != null && safeNum(m96.importo) == null) {
+      // 106.0 gennaio dopo c (R1, Direttore) — spesa SENZA cifra nell'App Cantieri: l'operaio non ha scritto 0,
+      // quindi niente «diversa da quella dell'operaio» e il motivo è facoltativo. La nota dice la verità;
+      // il motivo va in fondo solo se scritto. Le note già salvate non si toccano.
+      var motSenza = el('cls-importo-motivo') ? el('cls-importo-motivo').value.trim() : ''
+      note = [PREFISSO_NOTA_IMPORTO + fmtNumIt(importoSceltoClassifica) + ' (nell\'App Cantieri senza importo)' +
+        (motSenza ? ': ' + motSenza.replace(/ · /g, ', ') : '')].concat(note ? [note] : []).join(' · ')
+    } else if (importoSceltoClassifica != null) {
       var mot96 = el('cls-importo-motivo') ? el('cls-importo-motivo').value.trim() : ''
       if (!mot96) {
         showClsBanner('err', 'La cifra ' + fmtNumIt(importoSceltoClassifica) + ' è diversa da quella dell\'operaio nell\'App Cantieri (' +
