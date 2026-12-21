@@ -3589,7 +3589,9 @@ async function openBulkPanel() {
   var bDiv = el('cls-dividi-btn'); if (bDiv) bDiv.style.display = 'none'
 
   var listHtml = classifyTargets.map(function (m) {
-    return '<div class="cls-sum-list-item"><span>' + esc(fmtDate(m.data) + ' · ' + m.descrizione) + '</span><span>' + fmtImporto(m.importo, m.valuta) + '</span></div>'
+    // 106.0 gennaio dopo c (R2) — la spesa dell'App Cantieri senza cifra: «⚠️ senza importo», come in «Da classificare» (non «n/d»).
+    var impB = (m.origine_tipo === 'spesa' && spesaSenzaImporto(m)) ? importoRigaDaClassHtml(m) : fmtImporto(m.importo, m.valuta)
+    return '<div class="cls-sum-list-item"><span>' + esc(fmtDate(m.data) + ' · ' + m.descrizione) + '</span><span>' + impB + '</span></div>'
   }).join('')
   el('cls-summary').innerHTML =
     '<div class="cls-sum-desc">' + classifyTargets.length + ' movimenti selezionati</div>' +
