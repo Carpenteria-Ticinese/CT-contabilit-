@@ -15405,6 +15405,7 @@ async function initImpostazioniPage() {
     riempiImpostazioniSolleciti()
     riempiImpostazioniRate()   // 90
     riempiImpostazioniMail()   // 104.4
+    riempiBustaC4Impostazioni()   // 106.0b gen2
   } catch (_) { /* i dati della ditta si caricano lo stesso */ }
   html('impostazioni-banner', loadingRow('Caricamento dati azienda…'))
   try {
@@ -16661,9 +16662,9 @@ var BUSTA_PERS_MAX = 353
 // 106.0 (busta C4, 21.12.2026) — LA FINESTRA DELLA BUSTA C4 VERTICALE
 //
 // Sulla C4 con la finestra l'indirizzo deve cadere DENTRO la finestra. Si
-// sceglie accanto al formato: a destra (proposta di base), a sinistra, o
-// senza finestra (allora vale la regola di tutti gli altri
-// formati: 45 % della larghezza, 8 mm sotto la zona di affrancatura).
+// sceglie accanto al formato: senza finestra (proposta di base dalla 106.0b
+// gen2, vedi sotto), a destra o a sinistra. Prima, «senza» seguiva la regola
+// degli altri formati (45 % della larghezza, 8 mm sotto l'affrancatura).
 //
 // I NUMERI NON SONO DI UNA FONTE VERIFICATA. Una fonte svizzera (Posta
 // Svizzera, norma SN 010130 della lettera) non e' stata letta: il lavoro e'
@@ -16673,16 +16674,27 @@ var BUSTA_PERS_MAX = 353
 // per quella a sinistra. Se la busta vera non torna si corregge QUI, e la
 // taratura resta per le piccole differenze della stampante.
 // Le altre buste (C6, DL, C5, B5, personalizzata) non cambiano.
+//
+// 106.0b gen2 (Umberto, 21.12.2026 — RISPOSTE_DIRETTORE_21-12_1925 punto 3) — LA C4 SENZA FINESTRA.
+// Umberto comprera' buste C4 SENZA finestra: e' la proposta di base (BUSTA_C4_FINESTRA_BASE), e la
+// scelta si cambia in «⚙️ Impostazioni ditta» (riquadro «✉️ Busta C4») o qui con «Salva la taratura».
+// Senza finestra l'indirizzo del cliente si stampa sulla busta, A DESTRA, nello stesso punto della
+// finestra a destra: e' dove l'indirizzo della fattura di oggi si vede nella busta a finestra (sul foglio
+// A4 il nome del cliente sta a 108 mm dal bordo sinistro e a 61 mm dall'alto; la C4 e' larga 229,
+// circa 9.5 mm per parte in piu'). POSIZIONE [da verificare con la busta vera]: si sposta SOLO qui,
+// nella riga «senza» (left = mm da sinistra, top = mm dall'alto). La taratura resta per la stampante.
 // ══════════════════════════════════════════════════════════════════════════════
 var BUSTA_C4_FINESTRE = {
-  destra:   { et: 'a destra',       left: 118,  top: 55 },   // [da verificare con la busta vera]
-  sinistra: { et: 'a sinistra',     left: 25,   top: 55 },   // [da verificare con la busta vera]
-  senza:    { et: 'senza finestra', left: null, top: null }  // come gli altri formati
+  senza:    { et: 'senza finestra', left: 118,  top: 55, finestra: false },  // [da verificare con la busta vera] — indirizzo stampato a destra
+  destra:   { et: 'a destra',       left: 118,  top: 55, finestra: true },   // [da verificare con la busta vera]
+  sinistra: { et: 'a sinistra',     left: 25,   top: 55, finestra: true }    // [da verificare con la busta vera]
 }
+var BUSTA_C4_FINESTRA_BASE = 'senza'   // 106.0b gen2 — Umberto: buste senza finestra
+
+function scelteFinestraBusta(v) { return BUSTA_C4_FINESTRE[v] ? v : BUSTA_C4_FINESTRA_BASE }
 
 function finestraBusta() {
-  var v = getVal('busta-finestra')
-  return BUSTA_C4_FINESTRE[v] ? v : 'destra'
+  return scelteFinestraBusta(getVal('busta-finestra'))
 }
 
 // Dove comincia il blocco del destinatario, in mm dal bordo. UN posto solo:
@@ -16715,7 +16727,7 @@ function avvisoFinestraBusta() {
   try {
     if (formatoBustaCorrente() !== 'c4') return null
     var fin = BUSTA_C4_FINESTRE[finestraBusta()]
-    if (!fin || fin.left == null) return null
+    if (!fin || !fin.finestra) return null   // 106.0b gen2 — senza finestra: niente finestra da cui uscire
     var wrap = el('busta-anteprima-wrap')
     var bustaEl = wrap ? wrap.querySelector('.busta') : null
     var destEl = bustaEl ? bustaEl.querySelector('.busta-dest') : null
@@ -17289,10 +17301,33 @@ function caricaPreferenzeBusta() {
   if (el('busta-modo')) el('busta-modo').value = impostazione('busta_modo', 'tutto')
   // 106.0 (busta C4) — la finestra della C4, ricordata come il modo.
   if (el('busta-finestra')) {
-    var fin = impostazione('busta_finestra', 'destra')
-    el('busta-finestra').value = BUSTA_C4_FINESTRE[fin] ? fin : 'destra'
+    // 106.0b gen2 — niente di salvato (o un valore sconosciuto) = senza finestra, la proposta di base
+    el('busta-finestra').value = scelteFinestraBusta(impostazione('busta_finestra', BUSTA_C4_FINESTRA_BASE))
   }
   onModoBustaChange()
+}
+
+// 106.0b gen2 (Umberto, 21.12.2026) — la scelta della busta C4 in «⚙️ Impostazioni ditta». La stessa chiave
+// (busta_finestra) che salva «Salva la taratura» in Stampa busta: una scelta sola, due posti dove cambiarla.
+function riempiBustaC4Impostazioni() {
+  if (el('imp-busta-finestra')) el('imp-busta-finestra').value = scelteFinestraBusta(impostazione('busta_finestra', BUSTA_C4_FINESTRA_BASE))
+  html('imp-busta-esito', '')
+}
+async function salvaBustaC4Impostazioni() {
+  var v = scelteFinestraBusta(getVal('imp-busta-finestra'))
+  var esito = function (cls, icona, testo) {
+    html('imp-busta-esito', '<div class="fase-banner ' + cls + '" role="' + (cls === 'err' ? 'alert' : 'status') + '" style="margin:12px 0 0">' +
+      '<span class="icon" aria-hidden="true">' + icona + '</span><div class="msg">' + esc(testo) + '</div></div>')
+    var e = el('imp-busta-esito')
+    if (e && e.scrollIntoView) { try { e.scrollIntoView({ block: 'nearest' }) } catch (_) { e.scrollIntoView(false) } }
+  }
+  try {
+    await salvaImpostazioneConta('busta_finestra', v, 'Busta C4 verticale: finestra (destra / sinistra / senza)')
+    esito('ok', '✅', 'Salvato alle ' + oraAdesso() + ': busta C4 ' + (BUSTA_C4_FINESTRE[v].finestra ? 'con finestra ' + BUSTA_C4_FINESTRE[v].et : 'senza finestra, indirizzo stampato a destra') +
+      '. Vale per «✉️ Stampa busta» con il formato C4.')
+  } catch (e) {
+    esito('err', '❌', 'Scelta della busta non salvata: ' + (e.message || e))
+  }
 }
 
 // I due campi delle misure si vedono solo quando servono.

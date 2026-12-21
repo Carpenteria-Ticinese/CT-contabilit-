@@ -817,12 +817,13 @@
                  di due colonne e le voci della tendina del formato si leggono intere). Si vede solo con la C4. -->
             <div class="form-group" style="display:none;margin-top:12px;margin-bottom:0" id="busta-finestra-group">
               <label for="busta-finestra" class="form-label">Finestra della busta</label>
+              <!-- 106.0b gen2 (Umberto, 21.12.2026) — di base SENZA finestra: l'indirizzo si stampa a destra. Scelta di base in Impostazioni ditta. -->
               <select id="busta-finestra" class="form-input" onchange="disegnaBusta()">
-                <option value="destra" selected>Finestra a destra</option>
+                <option value="senza" selected>Senza finestra</option>
+                <option value="destra">Finestra a destra</option>
                 <option value="sinistra">Finestra a sinistra</option>
-                <option value="senza">Senza finestra</option>
               </select>
-              <div class="form-hint">L&rsquo;indirizzo cade dentro la finestra. Si salva con &laquo;Salva la taratura&raquo;.</div>
+              <div class="form-hint">Senza finestra l&rsquo;indirizzo si stampa a destra; con la finestra cade dentro la finestra. La scelta di base sta in &laquo;⚙️ Impostazioni ditta&raquo;; qui si salva con &laquo;Salva la taratura&raquo;.</div>
             </div>
           </div>
           <div class="form-group" style="flex:1" id="busta-affrancatura-group">
@@ -2898,6 +2899,29 @@
             Giorni. Quanto prima della scadenza una fattura entra fra quelle «in scadenza».
           </div>
         </div>
+      </div>
+
+      <!-- 106.0b gen2 (Umberto, 21.12.2026 — RISPOSTE_DIRETTORE_21-12_1925 punto 3) — la busta C4: di base SENZA finestra,
+           indirizzo del cliente stampato a destra. Stessa chiave (busta_finestra) di «Salva la taratura» in Stampa busta.
+           Ha il suo tasto (data-salva-a-parte): il Salva della ditta non cambia. -->
+      <div class="card" data-salva-a-parte>
+        <div class="card-title">✉️ Busta C4 <span class="dim">(A4 non piegato)</span></div>
+        <div class="form-group" style="max-width:420px">
+          <label for="imp-busta-finestra" class="form-label">Le tue buste C4</label>
+          <select id="imp-busta-finestra" class="form-input">
+            <option value="senza">Senza finestra</option>
+            <option value="destra">Finestra a destra</option>
+            <option value="sinistra">Finestra a sinistra</option>
+          </select>
+          <div class="form-hint">
+            Vale per «✉️ Stampa busta» con il formato C4. Senza finestra l&rsquo;indirizzo del cliente si stampa sulla busta, a destra
+            (posizione da verificare con la busta vera). Con la finestra l&rsquo;indirizzo cade dentro la finestra.
+          </div>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn-primary" onclick="salvaBustaC4Impostazioni()">💾 Salva la busta</button>
+        </div>
+        <div id="imp-busta-esito" role="status" aria-live="polite"></div>
       </div>
 
       <!-- 104.4 — il testo e-mail della fattura (per la ditta) e la firma (per chi è entrato) -->
