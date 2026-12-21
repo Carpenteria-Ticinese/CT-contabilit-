@@ -9103,10 +9103,15 @@ function qta1DaSelezionare(r) { return !!(righeQta1Nuove && r && righeQta1Nuove.
 // non ci si entra la prima volta. Col mouse e col dito il clic, finito il focus, rimetterebbe il cursore dove si
 // è cliccato: solo per quel primo clic il mouseup non lo fa (preventDefault). Con Tab non c'è clic: niente da fermare.
 var qta1Puntatore = { el: null, t: 0 }
+var qta1ClicCampo = null   // 106.0b gen2 _b — il campo che aspetta il suo primo mouseup (uno solo alla volta)
 function installaQta1() {
   if (installaQta1.fatto || typeof document === 'undefined') return
   installaQta1.fatto = true
-  document.addEventListener('mousedown', function (e) { qta1Puntatore = { el: e.target, t: Date.now() } }, true)
+  document.addEventListener('mousedown', function (e) {
+    // 106.0b gen2 _b — un clic NUOVO: il primo è finito (anche se il suo mouseup non è arrivato, come in un trascinamento)
+    if (qta1ClicCampo) { qta1ClicCampo._qta1Clic = false; qta1ClicCampo = null }
+    qta1Puntatore = { el: e.target, t: Date.now() }
+  }, true)
   document.addEventListener('focusin', function (e) {
     var t = e.target
     if (!t || !t.hasAttribute || !t.hasAttribute('data-qta1')) return
@@ -9115,13 +9120,23 @@ function installaQta1() {
     if (r && righeQta1Nuove) righeQta1Nuove.delete(r)   // una volta sola: poi la regola normale
     if (String(t.value).trim() !== '1') return
     t.select()
-    if (qta1Puntatore.el === t && Date.now() - qta1Puntatore.t < 1500) t._qta1Clic = true
+    if (qta1Puntatore.el === t && Date.now() - qta1Puntatore.t < 1500) { t._qta1Clic = true; qta1ClicCampo = t }
   }, true)
+  // 106.0b gen2 _b (controllo R1) — il primo mouseup, DOVUNQUE cada, spegne il segno; e anche un trascinamento (dragstart:
+  // il «1» selezionato trascinato fuori non manda mouseup), l'uscita dal campo e il clic dopo (mousedown, sopra). Così il clic
+  // dopo nel campo mette il cursore.
   document.addEventListener('mouseup', function (e) {
-    var t = e.target
-    if (!t || !t._qta1Clic) return
+    var t = qta1ClicCampo
+    if (!t) return
+    qta1ClicCampo = null
     t._qta1Clic = false
-    if (document.activeElement === t) { e.preventDefault(); t.select() }
+    if (e.target === t && document.activeElement === t) { e.preventDefault(); t.select() }
+  }, true)
+  document.addEventListener('focusout', function (e) {
+    if (qta1ClicCampo && e.target === qta1ClicCampo) { qta1ClicCampo._qta1Clic = false; qta1ClicCampo = null }
+  }, true)
+  document.addEventListener('dragstart', function () {
+    if (qta1ClicCampo) { qta1ClicCampo._qta1Clic = false; qta1ClicCampo = null }
   }, true)
 }
 
