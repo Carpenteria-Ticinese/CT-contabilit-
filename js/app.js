@@ -1655,7 +1655,7 @@ function renderListeDaClassificare() {
         '<div class="card-title">' +
           '📋 Movimenti da classificare ' + badge('warn', daClass.length + ' totali') +
         '</div>' +
-        '<div class="table-wrap"><table>' +
+        '<div class="table-wrap schede-tel schede-daclass"><table>' +   // 106.0b riserve (R3) — al telefono una scheda per movimento: l'importo senza scorrere di lato
           '<thead><tr>' +
             '<th style="width:34px"></th>' +
             '<th style="width:100px">Data</th>' +
@@ -1726,7 +1726,7 @@ function renderListeDaClassificare() {
             '<option value="documento"' + (ordineGiaClassificati === 'documento' ? ' selected' : '') + '>Data del documento</option>' +
           '</select>' +
         '</div>' +
-        '<div class="table-wrap"><table>' +
+        '<div class="table-wrap schede-tel schede-gia"><table>' +   // 106.0b riserve (R3) — come «Da classificare»
           '<thead><tr>' +
             '<th style="width:100px">Data</th>' +
             '<th>Descrizione</th>' +

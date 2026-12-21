@@ -1508,6 +1508,26 @@ tr.riga-trovata { outline: 3px solid var(--primary); outline-offset: -3px; }
   #acquisti-table td.row-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
   #acquisti-table .icon-btn { min-height: 44px; }
 }
+/* 106.0b riserve (R3) — «Da classificare» e «Già classificati» al telefono: una scheda per movimento, come Acquisti.
+   L'importo si vede senza scorrere la tabella di lato, con la parola «Importo» davanti. Sopra 700 px la tabella resta com'era. */
+@media (max-width: 700px) {
+  .schede-tel.table-wrap { overflow: visible; }
+  .schede-tel table, .schede-tel tbody, .schede-tel tr, .schede-tel td { display: block; width: 100%; box-sizing: border-box; }
+  .schede-tel table { min-width: 0; }
+  .schede-tel thead { display: none; }
+  .schede-tel tbody tr, .schede-tel tbody tr:last-child { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; padding: 8px 6px; }
+  .schede-tel td { padding: 3px 6px; border: 0; text-align: left; white-space: normal; }
+  .schede-tel td.num:not(.dim) { font-family: inherit; font-size: 16px; font-weight: 700; }
+  .schede-tel td.num:not(.dim)::before { content: 'Importo: '; font-size: 14px; font-weight: 400; color: var(--text2); }
+  .schede-tel td.row-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; white-space: normal; }
+  .schede-tel .icon-btn { min-height: 44px; }
+  .schede-tel .mov-desc { white-space: normal; max-width: none; overflow-wrap: anywhere; font-size: 15px; }   /* nella scheda la descrizione si legge intera */
+  /* la spunta e la data sulla stessa riga, in cima alla scheda; la spunta grande, per il dito */
+  .schede-daclass td:first-child, .schede-daclass td:nth-child(2) { display: inline-block; width: auto; vertical-align: middle; }
+  .schede-daclass input.row-check { width: 24px; height: 24px; }
+  .schede-gia td:nth-child(4)::before { content: 'Conto: '; color: var(--text2); font-size: 14px; }
+  .schede-gia td:nth-child(5)::before { content: 'Codice IVA: '; color: var(--text2); font-size: 14px; }
+}
 .conto-preferito { border: 2px solid var(--primary); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
 .conto-preferito-nome { font-size: 18px; font-weight: 700; }
 .conto-preferito .iban-mask { font-size: 16px; overflow-wrap: anywhere; }
