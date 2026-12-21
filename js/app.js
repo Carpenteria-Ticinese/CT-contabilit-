@@ -1637,7 +1637,7 @@ function renderListeDaClassificare() {
             avvisoSenzaFornitoreHtml(m) +   // 105.3
             giustificativoRigaHtml(m, false) +   // 88
           '</td>' +
-          '<td class="num">' + fmtImporto(importoRiga(m), m.valuta) + '</td>' +
+          '<td class="num">' + importoRigaDaClassHtml(m) + '</td>' +   // 106.0 gennaio dopo b
           '<td>' + etichettaOrigineHtml(m) + '</td>' +   // 86 — la provenienza, scritta
           '<td class="row-actions">' + azioni + '</td>' +
         '</tr>'
@@ -1706,7 +1706,7 @@ function renderListeDaClassificare() {
             avvisoClassificatoDiversoHtml(cm, cm._totClassConImporto ? cm._totClass : null, '✏️ Riclassifica', cc.stato === 'bloccato') +   // 105.3 · 105.3b (R3)
             avvisoSenzaFornitoreHtml(cm) +   // 105.3
           '</td>' +
-          '<td class="num">' + fmtImporto(importoRiga(cm), cm.valuta) + importoAppCantieriHtml(cm) + '</td>' +
+          '<td class="num">' + importoRigaDaClassHtml(cm) + importoAppCantieriHtml(cm) + '</td>' +   // 106.0 gennaio dopo b
           '<td><span class="cod">' + esc(contoLabel(cc.conto_id)) + '</span></td>' +
           '<td>' + esc(ivaLabel(cc.codice_iva_id)) + '</td>' +
           '<td>' + statoBadge(cc.stato) + '</td>' +
@@ -2271,6 +2271,12 @@ function giustificativoRigaHtml(m, classificata) {
 }
 // Sotto l'importo di una spesa classificata (che è quello della classificazione,
 // 88·3), la cifra dell'App Cantieri se è un'altra: si vede perché non coincidono.
+// 106.0 gennaio dopo b — in «Da classificare» una spesa dell'App Cantieri senza cifra (e senza cifra della classificazione)
+// si legge «⚠️ senza importo», non «0.00 CHF». Solo come si vede: quello che si salva e la classificazione in blocco non cambiano.
+function importoRigaDaClassHtml(m) {
+  if (m && m.origine_tipo === 'spesa' && spesaSenzaImporto(m)) return '<span class="spese-senza-imp"><span aria-hidden="true">⚠️</span> senza importo</span>'
+  return fmtImporto(importoRiga(m), m.valuta)
+}
 function importoAppCantieriHtml(m) {
   if (m.origine_tipo !== 'spesa' || !spesaClassificata(m) || m.importo == null) return ''
   if (Math.abs(importoSpesa(m) - (safeNum(m.importo) || 0)) < 0.005) return ''
@@ -3486,7 +3492,7 @@ async function openSingleClassify(m, prefill, opzioni) {
     '<div class="cls-sum-desc">' + esc(m.descrizione) + '</div>' +
     '<div class="cls-sum-meta">' +
       '<span>📅 ' + esc(fmtDate(m.data)) + '</span>' +
-      '<span class="cls-sum-amount">' + fmtImporto(m.origine_tipo === 'spesa' ? importoRiga(m) : m.importo, m.valuta) + '</span>' +
+      '<span class="cls-sum-amount">' + (m.origine_tipo === 'spesa' ? importoRigaDaClassHtml(m) : fmtImporto(m.importo, m.valuta)) + '</span>' +   // 106.0 gennaio dopo b
       // 96 — le due cifre, se sono diverse
       (m.origine_tipo === 'spesa' && testoDueCifreSpesa(importoRiga(m), m.importo)
         ? '<span class="importo-classificato">🏗️ ' + esc(testoDueCifreSpesa(importoRiga(m), m.importo)) + '</span>' : '') +
