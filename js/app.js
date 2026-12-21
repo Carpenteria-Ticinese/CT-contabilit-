@@ -8550,7 +8550,7 @@ async function newFattura(tipo) {
   editorRifId = null
   editorRifTotale = null
   editorRifInfo = null
-  fatturaRighe = [{ descrizione: '', quantita: 1, prezzo_unitario: '', codice_iva_id: '', unita: '', tipo_riga: 'voce', sconto_pct: '' }]
+  fatturaRighe = [rigaVoceNuova()]   // 106.0b gen2 — riga nuova: il primo clic nella quantità seleziona il «1»
   el('fatture-edit-title').textContent = editorTipo === 'nota_credito' ? 'Nuova nota di credito' : 'Nuova fattura'
   el('f-cli-nome').value = ''
   // FASE 17 — collegamento alla rubrica: si azzera con il resto dell'intestazione,
@@ -8653,7 +8653,7 @@ async function editFattura(id, correzione) {
                sconto_pct: r.sconto_pct == null ? '' : r.sconto_pct,   // FASE 29
                _ordineSalvato: r.ordine == null ? null : r.ordine }   // 104.5 giro 3 — per riconoscere le righe doppie
     })
-    if (!fatturaRighe.length) fatturaRighe = [{ descrizione: '', quantita: 1, prezzo_unitario: '', codice_iva_id: '', unita: '', tipo_riga: 'voce', sconto_pct: '' }]
+    if (!fatturaRighe.length) fatturaRighe = [rigaVoceNuova()]   // 106.0b gen2 — bozza senza righe: la riga è nuova
     // 104.5 giro 4 — correggendo una emessa: lo stesso arrotondamento con cui è stata calcolata (gli importi non cambiano da soli).
     if (inCorrezione) arrotondamentoVecchio = arrotondamentoDellaFattura(f, righe)
     modoArrotondaDoc = { id: f.id, vecchio: arrotondamentoVecchio === true }   // C1 — il modo resta legato a QUESTO documento
@@ -8738,6 +8738,7 @@ async function editFattura(id, correzione) {
 function renderRigheEditor() {
   var tb = el('fatture-righe')
   if (!tb) return
+  installaQta1()   // 106.0b gen2 — una volta sola
   var ivaOn = isSoggettoIva()
   // Lo stesso numero che si vedra' in anteprima e sul PDF: stessa funzione.
   var posizioni = posizioniRighe(fatturaRighe)
@@ -8778,7 +8779,9 @@ function renderRigheEditor() {
           // finito su una fattura vera.
           // 106.0 campi (Umberto 11.12): il prezzo nuovo è vuoto con «es. …» grigio (niente 0 dentro, quindi niente 1500); 1 clic = cursore
           // dove clicchi, 2 clic = tutto (ondblclick al posto di onfocus). Il valore della riga (fatturaRighe) non cambia.
-          '<td><input class="cell-input num" type="text" inputmode="decimal" step="0.001" placeholder="es. 1" value="' + esc(r.quantita == null ? '' : String(r.quantita)) + '" ondblclick="this.select()" oninput="onRigaInput(' + i + ',\'quantita\',this.value)"></td>' +
+          // 106.0b gen2 — riga nuova: data-qta1 finché non ci si entra la prima volta (installaQta1).
+          '<td><input class="cell-input num" type="text" inputmode="decimal" step="0.001" placeholder="es. 1" value="' + esc(r.quantita == null ? '' : String(r.quantita)) + '"' +
+            (qta1DaSelezionare(r) ? ' data-qta1="1" data-riga="' + i + '"' : '') + ' ondblclick="this.select()" oninput="onRigaInput(' + i + ',\'quantita\',this.value)"></td>' +
           '<td><input class="cell-input num" type="text" inputmode="decimal" step="0.01" placeholder="es. 85.00" value="' + esc(r.prezzo_unitario == null ? '' : String(r.prezzo_unitario)) + '" ondblclick="this.select()" oninput="onRigaInput(' + i + ',\'prezzo_unitario\',this.value)"></td>' +
           // FASE 29 — lo sconto di riga, in percentuale. Vuoto = nessuno.
           '<td><input class="cell-input num cell-sconto" type="text" inputmode="decimal" min="0" max="100" step="0.5" placeholder="es. 5"' +
@@ -9084,8 +9087,46 @@ function spostaRiga(i, d) {
   renderRigheEditor()
 }
 
+// ══ 106.0b gen2 (Umberto, 21.12.2026 — RISPOSTE_DIRETTORE_21-12_2005 punto 2 = a) — IL «1» DELLA RIGA NUOVA ══
+// In una riga NUOVA la quantità parte da «1». Alla PRIMA entrata nel campo (clic, Tab o dito) il «1» è già
+// selezionato: la prima cifra lo sostituisce (scrivi 5 → 5, non 15 o 51). Dopo vale la regola dei campi numero
+// (11.12): 1 clic = cursore dove clicchi, 2 clic = tutto (ondblclick). Una riga letta dal database non è nuova.
+// Il segno «nuova» sta qui fuori, non dentro la riga: nella riga non c'è niente di nuovo, al database va quello di prima.
+var righeQta1Nuove = (typeof WeakSet === 'function') ? new WeakSet() : null
+function rigaVoceNuova() {
+  var r = { descrizione: '', quantita: 1, prezzo_unitario: '', codice_iva_id: '', unita: '', tipo_riga: 'voce', sconto_pct: '' }
+  if (righeQta1Nuove) righeQta1Nuove.add(r)
+  return r
+}
+function qta1DaSelezionare(r) { return !!(righeQta1Nuove && r && righeQta1Nuove.has(r)) }
+// Senza onfocus nel campo (regola 11.12): ascolta il documento, una volta sola. Il campo porta data-qta1 finché
+// non ci si entra la prima volta. Col mouse e col dito il clic, finito il focus, rimetterebbe il cursore dove si
+// è cliccato: solo per quel primo clic il mouseup non lo fa (preventDefault). Con Tab non c'è clic: niente da fermare.
+var qta1Puntatore = { el: null, t: 0 }
+function installaQta1() {
+  if (installaQta1.fatto || typeof document === 'undefined') return
+  installaQta1.fatto = true
+  document.addEventListener('mousedown', function (e) { qta1Puntatore = { el: e.target, t: Date.now() } }, true)
+  document.addEventListener('focusin', function (e) {
+    var t = e.target
+    if (!t || !t.hasAttribute || !t.hasAttribute('data-qta1')) return
+    t.removeAttribute('data-qta1')
+    var r = fatturaRighe[Number(t.getAttribute('data-riga'))]
+    if (r && righeQta1Nuove) righeQta1Nuove.delete(r)   // una volta sola: poi la regola normale
+    if (String(t.value).trim() !== '1') return
+    t.select()
+    if (qta1Puntatore.el === t && Date.now() - qta1Puntatore.t < 1500) t._qta1Clic = true
+  }, true)
+  document.addEventListener('mouseup', function (e) {
+    var t = e.target
+    if (!t || !t._qta1Clic) return
+    t._qta1Clic = false
+    if (document.activeElement === t) { e.preventDefault(); t.select() }
+  }, true)
+}
+
 function addRiga() {
-  fatturaRighe.push({ descrizione: '', quantita: 1, prezzo_unitario: '', codice_iva_id: '', unita: '', tipo_riga: 'voce', sconto_pct: '' })
+  fatturaRighe.push(rigaVoceNuova())
   renderRigheEditor()
 }
 
@@ -9103,7 +9144,10 @@ function cambiaTipoRiga(i) {
     r.tipo_riga = 'voce'
     // Una riga nata titolo non ha mai avuto una quantita': parte da 1, come
     // una riga nuova. Se ce l'aveva, la ritrova.
-    if (r.quantita === '' || r.quantita == null || safeNum(r.quantita) === 0) r.quantita = 1
+    if (r.quantita === '' || r.quantita == null || safeNum(r.quantita) === 0) {
+      r.quantita = 1
+      if (righeQta1Nuove) righeQta1Nuove.add(r)   // 106.0b gen2 — parte da 1 come una riga nuova: il primo clic seleziona il «1»
+    }
   } else {
     r.tipo_riga = 'titolo'
   }
@@ -9111,7 +9155,7 @@ function cambiaTipoRiga(i) {
 }
 function removeRiga(i) {
   fatturaRighe.splice(i, 1)
-  if (!fatturaRighe.length) fatturaRighe.push({ descrizione: '', quantita: 1, prezzo_unitario: '', codice_iva_id: '', unita: '', tipo_riga: 'voce', sconto_pct: '' })
+  if (!fatturaRighe.length) fatturaRighe.push(rigaVoceNuova())   // 106.0b gen2
   renderRigheEditor()
 }
 
