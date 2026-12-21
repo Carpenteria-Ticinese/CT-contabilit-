@@ -802,11 +802,13 @@
           <div class="form-group" style="flex:1">
             <label for="busta-formato" class="form-label">Formato busta</label>
             <select id="busta-formato" class="form-input" onchange="onFormatoBustaChange()">
-              <option value="c6">C6 &mdash; 162 &times; 114 mm &mdash; A4 piegato in quattro</option>
-              <option value="c56">C5/6 (DL) &mdash; 220 &times; 110 mm &mdash; A4 piegato in tre</option>
-              <option value="c5">C5 &mdash; 229 &times; 162 mm &mdash; A4 piegato in due</option>
+              <!-- 106.0 gennaio dopo (21.12.2026) — a 375 px «C6 — 162 × 114 mm — A4 piegato in quattro» si tagliava: nelle scelte
+                   il nome e l'uso; le misure in mm sono scritte subito sotto (busta-formato-info). -->
+              <option value="c6">C6 &mdash; A4 piegato in quattro</option>
+              <option value="c56">C5/6 (DL) &mdash; A4 piegato in tre</option>
+              <option value="c5">C5 &mdash; A4 piegato in due</option>
               <option value="b5">B5 &mdash; 250 &times; 176 mm</option>
-              <option value="c4">C4 &mdash; 229 &times; 324 mm &mdash; A4 non piegato</option>
+              <option value="c4">C4 &mdash; A4 non piegato</option>
               <option value="pers">Personalizzata &mdash; misure mie</option>
             </select>
             <!-- FASE 28 — misure e uso del formato scelto, prima di stampare. -->
@@ -826,9 +828,15 @@
           <div class="form-group" style="flex:1" id="busta-affrancatura-group">
             <label for="busta-affrancatura" class="form-label">Affrancatura</label>
             <select id="busta-affrancatura" class="form-input" onchange="onAffrancaturaChange()">
-              <option value="francobollo">Francobollo fisico &mdash; lascia lo spazio vuoto</option>
-              <option value="digital">Codice DigitalStamp &mdash; lo stampo io</option>
+              <option value="francobollo">Francobollo fisico</option>
+              <option value="digital">Codice DigitalStamp</option>
             </select>
+            <!-- 106.0 gennaio dopo (21.12.2026) — la spiegazione stava nelle scelte e a 375 px si tagliava
+                 («Francobollo fisico — lascia lo spazio vuoto»): ora le scelte sono corte e la spiegazione sta qui, sempre. -->
+            <div class="form-hint" id="busta-affrancatura-hint">
+              <strong>Francobollo fisico</strong>: lascia lo spazio vuoto, il francobollo lo incolli tu.
+              <strong>Codice DigitalStamp</strong>: il codice si stampa sulla busta.
+            </div>
           </div>
         </div>
 
