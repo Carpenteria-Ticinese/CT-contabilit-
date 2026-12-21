@@ -1697,7 +1697,7 @@
             <option value="a corpo"></option>
           </datalist>
           <div class="table-wrap">
-            <table>
+            <table class="tab-righe-fattura">
               <thead><tr>
                 <th style="width:48px" title="Numero di posizione: si calcola da solo dall'ordine delle righe">N.</th>
                 <th>Descrizione</th>
@@ -3169,7 +3169,7 @@
             <label for="pag-importo" class="form-label">Importo <span class="dim">(CHF)</span></label>
             <input type="text" inputmode="decimal" id="pag-importo" class="form-input" step="0.01" min="0.01" placeholder="es. 1'250.00" ondblclick="this.select()"
                    oninput="controllaImportoPagamento()" />
-            <div class="form-hint">Proposto: il residuo. Correggilo se stai pagando meno.</div>
+            <div class="form-hint" id="pag-importo-nota">Proposto: il residuo. Correggilo se stai pagando meno.</div>   <!-- 106.0 campi R3: la frase la cambia notaImportoPagamento() -->
           </div>
         </div>
 

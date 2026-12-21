@@ -1138,6 +1138,15 @@ textarea.cell-desc {
 #fatture-righe .cell-input.num, #acquisto-righe .cell-input.num, #offerte-righe .cell-input.num { min-width: 92px; }
 #fatture-righe .cell-input.num.cell-sconto, #acquisto-righe .cell-input.num.cell-sconto, #offerte-righe .cell-input.num.cell-sconto,
 #fatture-righe td:nth-child(4) .cell-input.num, #acquisto-righe td:nth-child(3) .cell-input.num, #offerte-righe td:nth-child(3) .cell-input.num { min-width: 64px; }
+/* 106.0 campi R2 (controllo 21.12) — il codice IVA della riga si legge intero («N81», non «N8») e, con un codice scelto e importi
+   fino a 6 cifre, a 1366 px la tabella non scorre di lato. La tendina ha più posto (almeno 60 px, 4/2 px dentro); il posto si prende dai margini:
+   intestazioni a 6 px ai lati come le celle (prima 12 px: «Quantità» e «Imponibile» tenevano larga la colonna), U.M. con 4 px dentro,
+   tasti della riga (Titolo, Su, Giù, ✕) 6 px dentro invece di 8, stessa altezza e stesse scritte. */
+.tab-righe-fattura thead th { padding-left: 6px; padding-right: 6px; }
+#fatture-righe select.cell-input { min-width: 60px; padding-left: 4px; padding-right: 2px; }
+#fatture-righe .cell-input.cell-unita { min-width: 68px; padding-left: 4px; padding-right: 4px; }
+#fatture-righe .cell-azioni .icon-btn { padding-left: 6px; padding-right: 6px; }
+#fatture-righe .cell-azioni .icon-btn:last-child { margin-right: 0; }
 
 /* FASE 29 — confronto offerta / fattura, uno accanto all'altro */
 .off-confronto {

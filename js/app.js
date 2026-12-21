@@ -27028,6 +27028,8 @@ async function apriModificaPagamento(idPagamento) {
     setVal('pag-riferimento', pg.riferimento || '')
     riempiTendinaConti('pag-conto', pg.conto_id || '', verso)   // 104 · 104.8 (carta solo in uscita)
     vestiFinestraPagamento(true, rimborso)
+    notaImportoPagamento('modifica')   // 106.0 campi R3 — in correzione l'importo è quello registrato, non una proposta
+    if (docPagamentoCorrente) docPagamentoCorrente.importoDaRata = null
 
     // La rata: se questo pagamento ne salda una, il collegamento resta com'e'.
     // Non si cambia da qui — spostare un pagamento da una rata all'altra e'
@@ -27172,6 +27174,14 @@ async function apriRegistraPagamento(tabella, id, importoDoc, verso, nome, opzio
       }).join('')
     if (opzioni && opzioni.rata) sel.value = opzioni.rata   // 94 — dalle Scadenze: la rata che si salda
   }
+  // 106.0 campi R3 — la frase sotto «Importo»: la rata già scelta (dalle Scadenze), l'eccedenza (rimborso) o il residuo.
+  // Si ricorda il residuo proposto, per rimetterlo se si torna a «nessuna rata».
+  docPagamentoCorrente.importoResiduo = rimborso ? null : (proposta > 0 ? proposta.toFixed(2) : '')
+  docPagamentoCorrente.importoDaRata = null
+  var idRataScelta = sel ? sel.value : ''
+  var rataScelta = idRataScelta ? nonPagate.filter(function (r) { return r.id === idRataScelta })[0] : null
+  if (rataScelta) docPagamentoCorrente.importoDaRata = getVal('pag-importo')
+  notaImportoPagamento(rimborso ? 'rimborso' : (rataScelta ? 'rata' : 'residuo'), rataScelta)
 
   var ov = el('pagamento-overlay')
   if (ov) ov.style.display = 'flex'
@@ -27231,16 +27241,43 @@ function chiudiRegistraPagamento() {
 // sbagliarli.
 function onRataScelta() {
   var id = getVal('pag-rata')
-  if (!id || !docPagamentoCorrente) return
+  if (!docPagamentoCorrente) return
+  if (!id) {
+    // 106.0 campi R3 — tornati a «nessuna rata»: se l'importo è ancora quello proposto dalla rata, torna il residuo proposto
+    // all'apertura; se l'utente l'ha cambiato, resta il suo. La frase torna «il residuo».
+    if (docPagamentoCorrente.importoDaRata != null && getVal('pag-importo') === docPagamentoCorrente.importoDaRata &&
+        docPagamentoCorrente.importoResiduo != null) setVal('pag-importo', docPagamentoCorrente.importoResiduo)
+    docPagamentoCorrente.importoDaRata = null
+    notaImportoPagamento('residuo')
+    controllaImportoPagamento()
+    return
+  }
   var r = rateDi(docPagamentoCorrente.tabella, docPagamentoCorrente.id)
             .filter(function (x) { return x.id === id })[0]
   if (!r) return
   // 106.0 campi (Umberto 11.12): una rata senza importo lascia il campo vuoto («es. …» grigio), non «0.00» (come il residuo zero, sopra)
   var ipR = safeNum(r.importo_previsto)
   setVal('pag-importo', (ipR == null || ipR === 0) ? '' : ipR.toFixed(2))
+  docPagamentoCorrente.importoDaRata = getVal('pag-importo')
+  notaImportoPagamento('rata', r)   // 106.0 campi R3 — la frase dice la rata, non «il residuo»
   // La data resta quella di oggi: la rata dice quando ERA prevista, il
   // pagamento dice quando e' avvenuto davvero. Sono due date diverse.
   controllaImportoPagamento()
+}
+
+// 106.0 campi R3 (controllo 21.12) — la frase sotto «Importo» dice da dove viene la cifra proposta. Prima diceva sempre
+// «Proposto: il residuo», anche con una rata scelta (cifra della rata), su un rimborso (l'eccedenza) e in correzione (l'importo registrato).
+function notaImportoPagamento(caso, rata) {
+  var t = 'Proposto: il residuo. Correggilo se stai pagando meno.'
+  if (caso === 'modifica') t = 'Importo già registrato. Correggilo se era diverso.'
+  else if (caso === 'rimborso') t = 'Proposto: l\'eccedenza da rimborsare. Correggilo se restituisci meno.'
+  else if (caso === 'rata' && rata) {
+    var ip = safeNum(rata.importo_previsto)
+    t = (ip == null || ip === 0) ? 'La rata ' + rata.numero_rata + ' non ha un importo: scrivi quello pagato.'
+      : 'Proposto: l\'importo della rata ' + rata.numero_rata + '. Correggilo se stai pagando meno.'
+  }
+  var n = el('pag-importo-nota')
+  if (n) n.textContent = t
 }
 
 // Avviso NON bloccante se si versa piu' del residuo: capita davvero, con
