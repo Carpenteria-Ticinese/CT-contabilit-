@@ -27305,7 +27305,11 @@ function onRataScelta() {
     if (docPagamentoCorrente.importoDaRata != null && getVal('pag-importo') === docPagamentoCorrente.importoDaRata &&
         docPagamentoCorrente.importoResiduo != null) setVal('pag-importo', docPagamentoCorrente.importoResiduo)
     docPagamentoCorrente.importoDaRata = null
-    notaImportoPagamento('residuo')
+    // 106.0 gennaio dopo (controllo campi b) — se resta la cifra scritta a mano, la frase lo dice e dà il residuo
+    // (prima diceva «Proposto: il residuo» accanto a una cifra che non era il residuo).
+    var resP = docPagamentoCorrente.importoResiduo
+    var scrittoAMano = !docPagamentoCorrente.rimborso && resP != null && getVal('pag-importo') !== resP
+    notaImportoPagamento(scrittoAMano ? 'scritto' : 'residuo')
     controllaImportoPagamento()
     return
   }
@@ -27328,6 +27332,12 @@ function notaImportoPagamento(caso, rata) {
   var t = 'Proposto: il residuo. Correggilo se stai pagando meno.'
   if (caso === 'modifica') t = 'Importo già registrato. Correggilo se era diverso.'
   else if (caso === 'rimborso') t = 'Proposto: l\'eccedenza da rimborsare. Correggilo se restituisci meno.'
+  else if (caso === 'scritto') {   // 106.0 gennaio dopo — cifra scritta a mano rimasta dopo «— nessuna rata —»
+    var resS = safeNum(docPagamentoCorrente && docPagamentoCorrente.importoResiduo)
+    t = 'Importo scritto da te.' + (resS != null && resS > 0
+      ? ' Il residuo è ' + fmtNumIt(resS) + ' ' + ((docPagamentoCorrente && docPagamentoCorrente.valuta) || 'CHF') + '.'
+      : '')
+  }
   else if (caso === 'rata' && rata) {
     var ip = safeNum(rata.importo_previsto)
     t = (ip == null || ip === 0) ? 'La rata ' + rata.numero_rata + ' non ha un importo: scrivi quello pagato.'
