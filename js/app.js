@@ -8585,6 +8585,7 @@ async function newFattura(tipo) {
   await loadIbanRubrica(true)   // 105.6 (Skinner) — conti e commesse riletti: un conto appena dato alla commessa si propone subito
   populateEditorIban(null)
   applyIvaModeEditor()
+  riempiCodiceIvaRigheNuove()   // 106.0b gen2 c2 — codici IVA e ditta letti: la riga nuova col codice dell'aliquota ordinaria
   // FASE 27 — il termine si propone (nessun cliente ancora: vale l'aziendale),
   // e resta «non toccato» finche' Umberto non ci mette le mani.
   terminiFatturaToccati = false
@@ -8718,6 +8719,7 @@ async function editFattura(id, correzione) {
     await loadIbanRubrica(true)   // 105.6 (Skinner) — come nella fattura nuova
     populateEditorIban(f.iban || null)
     applyIvaModeEditor()
+    riempiCodiceIvaRigheNuove()   // 106.0b gen2 c2 — solo la riga nuova di una bozza senza righe; le righe lette non si toccano
     await caricaRateEditor(f, inCorrezione)   // 105.5 — le rate salvate della bozza tornano nel modulo
     if (editorFatturaId !== f.id) return   // 105.5 (Fable NO 2) — nel frattempo è aperta un'altra bozza: il resto di questa non la tocca
     renderRigheEditor()
@@ -8787,7 +8789,7 @@ function renderRigheEditor() {
           '<td><input class="cell-input num cell-sconto" type="text" inputmode="decimal" min="0" max="100" step="0.5" placeholder="es. 5"' +
             ' value="' + esc(r.sconto_pct == null ? '' : String(r.sconto_pct)) + '"' +
             ' ondblclick="this.select()" oninput="onRigaInput(' + i + ',\'sconto_pct\',this.value)"></td>' +
-          (ivaOn ? '<td><select class="cell-input" onchange="onRigaInput(' + i + ',\'codice_iva_id\',this.value)">' + buildIvaOptions(r.codice_iva_id) + '</select></td>' : '') +
+          (ivaOn ? '<td><select class="cell-input" data-iva-riga="' + i + '" onchange="onRigaInput(' + i + ',\'codice_iva_id\',this.value)">' + buildIvaOptions(r.codice_iva_id) + '</select></td>' : '') +   // 106.0b gen2 c2: data-iva-riga
           '<td class="num" id="imp-cell-' + i + '">' + cellaImportoRigaHtml(r, calc) + '</td>' +   // 106.0b gen2 _b
           (ivaOn ? '<td class="num" id="iva-cell-' + i + '">' + importoRigaTesto(calc.iva) + '</td>' : '')
         ) +
@@ -8838,6 +8840,16 @@ function onRigaInput(i, field, value) {
   if (impCell) impCell.innerHTML = cellaImportoRigaHtml(fatturaRighe[i], calc)   // 106.0b gen2 _b
   if (ivaCell) ivaCell.textContent = importoRigaTesto(calc.iva)
   recalcFatturaTotals()
+  if (field === 'codice_iva_id') togliAvvisoCodiceIvaSeRisolto()   // 106.0b gen2 c2
+}
+// 106.0b gen2 c2 — scelti tutti i codici, l'avviso di «📨 Emetti» fermato per il codice IVA non resta a dire il falso (in cima e accanto al tasto).
+// L'avviso di «💾 Salva bozza» resta: dice com'è la bozza salvata.
+function togliAvvisoCodiceIvaSeRisolto() {
+  if (righeSenzaCodiceIva(fatturaRighe, editorTipo, getVal('f-fat-data')).length) return
+  ;['fatture-edit-banner', 'f-fat-salva-esito'].forEach(function (id) {
+    var e = el(id)
+    if (e && /il codice IVA: sceglilo/.test(e.textContent) && /La fattura non è emessa\./.test(e.textContent)) html(id, '')
+  })
 }
 
 // 106.0b gen2 _b (Direttore, 21.12.2026 — osservazione del controllo, preesistente) — UNA RIGA CHE NON CONTA SI DICE SUBITO.
@@ -9112,9 +9124,97 @@ function spostaRiga(i, d) {
 // Il segno «nuova» sta qui fuori, non dentro la riga: nella riga non c'è niente di nuovo, al database va quello di prima.
 var righeQta1Nuove = (typeof WeakSet === 'function') ? new WeakSet() : null
 function rigaVoceNuova() {
-  var r = { descrizione: '', quantita: 1, prezzo_unitario: '', codice_iva_id: '', unita: '', tipo_riga: 'voce', sconto_pct: '' }
+  var r = { descrizione: '', quantita: 1, prezzo_unitario: '', codice_iva_id: codiceIvaRigaNuova(), unita: '', tipo_riga: 'voce', sconto_pct: '' }   // 106.0b gen2 c2
   if (righeQta1Nuove) righeQta1Nuove.add(r)
+  if (righeIvaNuove) righeIvaNuove.add(r)   // 106.0b gen2 c2 — se codici IVA e ditta non sono ancora letti, il codice si mette dopo
   return r
+}
+
+// ══ 106.0b gen2 c2 (Direttore, 21.12.2026 — regola fissa di Umberto dell'11.12.2026, CLAUDE.md della cartella) — IVA SU TUTTE LE FATTURE ══
+// Dalla «Data attivazione IVA» IVA su TUTTE le fatture, senza eccezioni; prima nessuna IVA.
+//  · la riga NUOVA (fattura nuova, «+ Aggiungi riga», bozza senza righe, titolo che torna voce, fattura d'acconto) nasce col codice
+//    dell'aliquota ordinaria delle Impostazioni (codiceIvaRigaNuova); si può cambiare nella tendina;
+//  · ogni strada che dà il numero (modulo, scheda, riuso del numero) con una riga con importo e senza codice si ferma (righeSenzaCodiceIva);
+//  · «💾 Salva bozza» salva e lo dice (avviso giallo, in cima e accanto al tasto).
+// Non cambia niente: ditta non soggetta; righe già salvate (non si riempiono da sole); fatture emesse e la loro correzione;
+// note di credito (seguono la fattura che stornano).
+// ▶ UNICO PUNTO DA CAMBIARE quando arriva la «Data attivazione IVA» (105.2e, tm_aziende.iva_attiva_dal): ivaSuOgniFattura(giorno).
+function ivaSuOgniFattura(giorno) {
+  // Senza «Soggetto IVA» il modulo non ha la colonna del codice IVA: chiederlo fermerebbe ogni fattura.
+  if (!isSoggettoIva()) return false
+  var dal = aziendaInfo && aziendaInfo.iva_attiva_dal ? String(aziendaInfo.iva_attiva_dal).slice(0, 10) : ''
+  if (!dal) return true   // 106.0b: la data non c'è ancora, vale «Soggetto IVA»
+  return String(giorno || oggiISO()).slice(0, 10) >= dal
+}
+// Il codice dell'aliquota ordinaria (Impostazioni ditta, «Aliquota IVA ordinaria»). Mai l'imposta sull'acquisto (CH_AC, «reverse charge»),
+// che ha la stessa aliquota ma vale per gli acquisti dall'estero.
+function codiceIvaDAcquisto(c) {
+  return !!c && (/^CH_AC$/i.test(String(c.codice || '')) || /acquist|reverse/i.test(String(c.descrizione || '')))
+}
+function codiceIvaOrdinaria() {
+  var alq = ivaAliquotaOrdinaria()
+  var stessi = (ivaCache || []).filter(function (c) {
+    var a = safeNum(c.aliquota)
+    return a != null && Math.abs(a - alq) < 0.005 && !codiceIvaDAcquisto(c)
+  })
+  return stessi.filter(function (c) { return /ordinari|normal/i.test(String(c.descrizione || '')) })[0] || stessi[0] || null
+}
+// Il codice di una riga NUOVA nel modulo ('' = nessuno, come prima).
+function codiceIvaRigaNuova() {
+  if (editorTipo === 'nota_credito' || editorCorrezione) return ''
+  if (!ivaSuOgniFattura(getVal('f-fat-data'))) return ''
+  var c = codiceIvaOrdinaria()
+  return c ? c.id : ''
+}
+// Le righe nate nuove prima che codici IVA e ditta fossero letti (newFattura, editFattura): il codice si mette appena letti.
+// Solo se la riga è ancora senza codice; una riga letta dal database non è mai qui dentro.
+var righeIvaNuove = (typeof WeakSet === 'function') ? new WeakSet() : null
+function riempiCodiceIvaRigheNuove() {
+  if (!righeIvaNuove) return
+  fatturaRighe.forEach(function (r) {
+    if (!righeIvaNuove.has(r)) return
+    righeIvaNuove.delete(r)
+    if (!r.codice_iva_id && !isRigaTitolo(r) && !isRigaTesto(r)) r.codice_iva_id = codiceIvaRigaNuova()
+  })
+}
+// Le righe che all'uscita non possono restare senza codice: voce con descrizione e importo, codice vuoto.
+// Torna [{ i: indice nella lista, pos: il numero che la riga ha a schermo e in stampa }]. Nota di credito o IVA non dovuta: [].
+function righeSenzaCodiceIva(righe, tipo, giorno) {
+  if (tipo === 'nota_credito' || !ivaSuOgniFattura(giorno)) return []
+  var lista = righe || [], pos = posizioniRighe(lista), out = []
+  lista.forEach(function (r, i) {
+    if (isRigaTitolo(r) || isRigaTesto(r) || rigaSenzaDescrizione(r) || !importiRiga(r)) return
+    if (!r.codice_iva_id) out.push({ i: i, pos: pos[i] })
+  })
+  return out
+}
+function testoSenzaCodiceIva(n) {
+  return n.length === 1
+    ? 'La riga ' + n[0].pos + ' non ha il codice IVA: sceglilo prima di emettere.'
+    : 'Le righe ' + n.map(function (x) { return x.pos }).join(', ') + ' non hanno il codice IVA: sceglilo in ogni riga prima di emettere.'
+}
+// Il tasto accanto all'avviso: porta alla tendina del codice IVA della (prima) riga senza codice.
+function tastoCodiceIvaHtml(dove, n, id) {
+  if (!n) return ''
+  var scritta = '👉 Vai al codice IVA della riga ' + esc(String(n.pos))
+  return dove === 'modulo'
+    ? '<button type="button" class="btn-secondary" onclick="vaiAlCodiceIvaRiga(' + Number(n.i) + ')">' + scritta + '</button>'
+    : '<button type="button" class="btn-secondary" onclick="apriCodiceIvaRiga(&#39;' + esc(id) + '&#39;,' + Number(n.i) + ')">' + scritta + '</button>'
+}
+function vaiAlCodiceIvaRiga(i) {
+  var s = document.querySelector('#fatture-righe select[data-iva-riga="' + Number(i) + '"]')
+  if (!s) return
+  try { s.scrollIntoView({ block: 'center' }) } catch (_) { s.scrollIntoView() }
+  try { s.focus() } catch (_) {}
+}
+// Dalla scheda (o dalla finestra del riuso): si apre la bozza nel modulo, sulla tendina della riga.
+async function apriCodiceIvaRiga(id, i) {
+  if (riusoCorrente) chiudiRiuso()
+  await editFattura(id)
+  if (editorFatturaId !== id) return
+  var n = righeSenzaCodiceIva(fatturaRighe, editorTipo, getVal('f-fat-data'))
+  if (n.length) showFattureBanner('fatture-edit-banner', 'warn', testoSenzaCodiceIva(n) + ' Poi «💾 Salva bozza» e «📨 Emetti».')
+  vaiAlCodiceIvaRiga(i)
 }
 function qta1DaSelezionare(r) { return !!(righeQta1Nuove && r && righeQta1Nuove.has(r)) }
 // Senza onfocus nel campo (regola 11.12): ascolta il documento, una volta sola. Il campo porta data-qta1 finché
@@ -9181,6 +9281,7 @@ function cambiaTipoRiga(i) {
       r.quantita = 1
       if (righeQta1Nuove) righeQta1Nuove.add(r)   // 106.0b gen2 — parte da 1 come una riga nuova: il primo clic seleziona il «1»
     }
+    if (!r.codice_iva_id) r.codice_iva_id = codiceIvaRigaNuova()   // 106.0b gen2 c2 — torna voce: col codice IVA, come una riga nuova
   } else {
     r.tipo_riga = 'titolo'
   }
@@ -9722,16 +9823,19 @@ async function persistBozza() {
 }
 
 // 104.9 — l'esito del salvataggio, uguale a quello in cima, anche accanto a «💾 Salva bozza» (regola di Umberto del 7.12).
+var _rigaIvaBozza = null   // 106.0b gen2 c2 — la prima riga senza codice IVA dell'ultimo «💾 Salva bozza» (null = nessuna)
 function ecoEsitoAlTastoFattura() {
   var b = el('fatture-edit-banner')
   // 105.5 — l'avviso delle rate (con il suo tasto) per primo, subito sotto i tasti, e in vista: dopo l'esito lungo finiva fuori dallo schermo.
-  html('f-fat-salva-esito', (_avvisoRateBozza ? avvisoRateTastoHtml(_avvisoRateBozza) : '') + (b ? b.innerHTML : ''))
-  var x = _avvisoRateBozza ? document.querySelector('#f-fat-salva-esito .avviso-rate-tasto') : null
+  html('f-fat-salva-esito', (_avvisoRateBozza ? avvisoRateTastoHtml(_avvisoRateBozza) : '') + (b ? b.innerHTML : '') +
+    (_rigaIvaBozza ? '<div class="stampa-avviso-slot">' + tastoCodiceIvaHtml('modulo', _rigaIvaBozza) + '</div>' : ''))   // 106.0b gen2 c2
+  var x = _avvisoRateBozza ? document.querySelector('#f-fat-salva-esito .avviso-rate-tasto') : _rigaIvaBozza ? el('f-fat-salva-esito') : null   // 106.0b gen2 c2: in vista
   if (x && x.scrollIntoView) { try { x.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
 }
 async function saveBozza() {
   html('fatture-edit-banner', '')
   html('f-fat-salva-esito', '')
+  _rigaIvaBozza = null   // 106.0b gen2 c2 — l'avviso del codice IVA è di QUESTO salvataggio
   _avvisoRateBozza = ''   // 105.5 (Fable riserva 5) — l'avviso delle rate è di QUESTO salvataggio: se si ferma prima, non resta quello di prima
   var btn = el('btn-salva-bozza'); if (btn) btn.disabled = true
   try {
@@ -9747,6 +9851,10 @@ async function saveBozza() {
       avvisiBozza.push('manca la descrizione: ' + (nSd.length === 1 ? 'la riga ' + nSd[0] + ' ha' : 'le righe ' + nSd.join(', ') + ' hanno') +
         ' il prezzo e non la descrizione. Non è salvata e non conta nel totale: scrivi la descrizione (o togli il prezzo).')
     }
+    // 106.0b gen2 c2 — regola fissa 11.12: la bozza si salva lo stesso; l'avviso dice che «📨 Emetti» si ferma (accanto al tasto: col tasto per la tendina)
+    var nIvaBz = righeSenzaCodiceIva(fatturaRighe, editorTipo, getVal('f-fat-data'))
+    _rigaIvaBozza = nIvaBz.length ? nIvaBz[0] : null
+    if (nIvaBz.length) avvisiBozza.push(testoSenzaCodiceIva(nIvaBz) + ' Senza, «📨 Emetti» si ferma.')
     if (mancaImportoSconto(fatturaRighe, getVal('f-fat-note'))) {   // 104.4 — all'emissione si ferma
       avvisiBozza.push('manca l\'importo dello sconto: nel testo dello sconto scrivi la cifra dopo «CHF» (o togli il testo).')
     }
@@ -10028,6 +10136,9 @@ async function emettiFatturaCorrente() {
       ': scrivila (o togli il prezzo). La fattura non è emessa.')
     return
   }
+  // 106.0b gen2 c2 — regola fissa 11.12: dalla data attivazione IVA ogni riga con importo ha il suo codice IVA. Si ferma, frase accanto al tasto.
+  var senzaIvaMod = righeSenzaCodiceIva(fatturaRighe, editorTipo, getVal('f-fat-data'))
+  if (senzaIvaMod.length) { mostraBloccoEmissione('modulo', { blocco: testoSenzaCodiceIva(senzaIvaMod), senzaIva: senzaIvaMod }); return }
   // 104.4 — il testo dello sconto senza la cifra non esce (RISPOSTE_1925).
   if (mancaImportoSconto(fatturaRighe, el('f-fat-note') ? el('f-fat-note').value : '')) {
     showFattureBanner('fatture-edit-banner', 'err', 'Manca l\'importo dello sconto: nel testo dello sconto scrivi la cifra dopo «CHF» (o togli il testo). La fattura non è emessa.')
@@ -10385,6 +10496,9 @@ async function controlliPrimaDelNumero(id, firmaMostrata) {
       return { data: r.data_prevista || '', testo: r.scadenza_testo || '', importo: safeNum(r.importo_previsto) || 0, pagata: !!r.pagamento_id }
     })
   }
+  // 106.0b gen2 c2 — regola fissa 11.12 (vale per le 3 strade): ogni riga con importo ha il codice IVA. Note di credito escluse.
+  var senzaIvaS = righeSenzaCodiceIva(righe, fs.tipo, fs.data_emissione)
+  if (senzaIvaS.length) { out.senzaIva = senzaIvaS; return ferma('iva', testoSenzaCodiceIva(senzaIvaS)) }
   if (!indirizzoCompletoCliente(fs.cliente_indirizzo, fs.cliente_paese)) {
     return ferma('indirizzo', 'Manca l\'indirizzo completo del cliente (NPA e località). Completa la scheda del cliente in Anagrafiche, ' +
       'poi apri la bozza con «✏️ Modifica bozza» e riprendi l\'indirizzo (o scrivi NPA e località nel campo «Indirizzo»).')
@@ -10412,6 +10526,7 @@ function bloccoEmissioneHtml(dove, ck, id) {
   if (ck.rosso) tasto = dove === 'scheda'
     ? '<button type="button" class="btn-secondary" onclick="pagamentoUnicoDaScheda(&#39;' + esc(id) + '&#39;)">Pagamento unico, niente rate</button>'
     : '<button type="button" class="btn-secondary" onclick="sceltaModoPagamento(&#39;unico&#39;)">Pagamento unico, niente rate</button>'
+  if (ck.senzaIva && ck.senzaIva.length) tasto = tastoCodiceIvaHtml(dove, ck.senzaIva[0], id)   // 106.0b gen2 c2 — alla tendina della riga
   return '<div class="avviso-tasto avviso-emetti-sconto' + (ck.rosso ? ' avviso-rosso' : '') + '"' + (dove === 'scheda' ? ' id="sconto-domanda"' : '') + '><span aria-hidden="true">' + (ck.rosso ? '❌' : '⚠️') + '</span> <span>' +
     esc(testo) + '</span>' + (tasto ? ' ' + tasto : '') + '</div>'
 }
@@ -10468,7 +10583,7 @@ async function doEmitCorrente(firmaMostrata) {
     await controllaRigheSalvate(editorFatturaId, hdrSalv.totale, hdrSalv.arrotondamento)
     var ckNum = await controlliPrimaDelNumero(editorFatturaId, firmaMostrata)   // 104.9f5/f7/f8 — l'ultima porta, sui dati salvati, uguale per le 3 strade
     if (ckNum.blocco) {
-      mostraBloccoEmissione('modulo', { blocco: (ckNum.tipo === 'cambiata' ? 'La bozza è salvata. ' : 'La bozza è salvata, ma: ') + ckNum.blocco, cambia: ckNum.cambia })
+      mostraBloccoEmissione('modulo', { blocco: (ckNum.tipo === 'cambiata' ? 'La bozza è salvata. ' : 'La bozza è salvata, ma: ') + ckNum.blocco, cambia: ckNum.cambia, senzaIva: ckNum.senzaIva })   // 106.0b gen2 c2: senzaIva
       return
     }
     const { data, error } = await sb.rpc('tm_conta_emetti_fattura', { p_fattura_id: editorFatturaId })
@@ -38328,7 +38443,7 @@ async function newFatturaDaAcconto(c, a) {
   fatturaRighe = [{
     descrizione: prop.testo,
     // 90·4 — su un acconto quantità 1 e unità «a corpo»: kg, ml e m² non c'entrano.
-    quantita: 1, prezzo_unitario: safeNum(a.importo), codice_iva_id: '',
+    quantita: 1, prezzo_unitario: safeNum(a.importo), codice_iva_id: codiceIvaRigaNuova(),   // 106.0b gen2 c2 — col codice IVA, come ogni riga nuova
     unita: 'a corpo', tipo_riga: 'voce', sconto_pct: ''
   }]
   if (el('fatture-edit-title')) el('fatture-edit-title').textContent = 'Nuova fattura d\'acconto'
