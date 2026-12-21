@@ -25244,7 +25244,7 @@ function renderElencoCantieri() {
     var noOre = cantiereSenzaOre(k)
     if (noOre) senzaOre.push(partiNomeCantiere(x.cantiere).nome)
     // 106.0 (gennaio) — spese senza importo: segno accanto al margine (al telefono sotto il nome) e nota sotto la tabella.
-    var nSenzaImp = k.speseSenzaImporto.length
+    var nSenzaImp = (k.speseSenzaImporto || []).length
     if (nSenzaImp) senzaImporto.push(partiNomeCantiere(x.cantiere).nome + ': ' + nSenzaImp)
 
     return '<tr class="row-clickable" onclick="apriCantiere(\'' + esc(x.cantiere.id) + '\')">' +
@@ -25445,9 +25445,9 @@ function renderSchedaCantiere() {
     rigaClic('spese', 'Spese di cantiere', k.spese.importo, k.spese.righe.length) +
     '<div class="cant-sub">registrate in App Cantieri dagli operai</div>' +
     // 106.0 (gennaio) — quante sono senza cifra: l'elenco sta nel Risultato, accanto al margine.
-    (k.speseSenzaImporto.length
-      ? '<div class="cant-sub spese-senza-imp-sub"><span aria-hidden="true">⚠️</span> di cui <strong>' + esc(testoSpeseSenzaImporto(k.speseSenzaImporto.length)) +
-        '</strong>: ' + (k.speseSenzaImporto.length === 1 ? 'vale' : 'valgono') + ' 0 CHF, il margine non ' + (k.speseSenzaImporto.length === 1 ? 'la' : 'le') + ' conta</div>'
+    ((k.speseSenzaImporto || []).length
+      ? '<div class="cant-sub spese-senza-imp-sub"><span aria-hidden="true">⚠️</span> di cui <strong>' + esc(testoSpeseSenzaImporto((k.speseSenzaImporto || []).length)) +
+        '</strong>: ' + ((k.speseSenzaImporto || []).length === 1 ? 'vale' : 'valgono') + ' 0 CHF, il margine non ' + ((k.speseSenzaImporto || []).length === 1 ? 'la' : 'le') + ' conta</div>'
       : '') +
     // 84 — le fatture stralciate: il ricavo resta nel fatturato, la perdita qui.
     (k.perdite.importo > 0.005
@@ -25510,7 +25510,7 @@ function renderSchedaCantiere() {
       '<span class="cant-margine-et">' + esc(etichettaMargine) + '</span>' +
       '<span class="cant-margine-imp">' + esc(fmtNumIt(k.margine)) + ' CHF</span>' +
       (cantiereSenzaOre(k) ? '<span class="cant-margine-senza-ore">' + segnoSenzaOreHtml() + '</span>' : '') +   // 105.6
-      (k.speseSenzaImporto.length ? '<span class="cant-margine-senza-imp">' + segnoSpeseSenzaImportoHtml(k.speseSenzaImporto.length) + '</span>' : '') +   // 106.0 (gennaio)
+      ((k.speseSenzaImporto || []).length ? '<span class="cant-margine-senza-imp">' + segnoSpeseSenzaImportoHtml((k.speseSenzaImporto || []).length) + '</span>' : '') +   // 106.0 (gennaio)
       '<span class="cant-margine-perc">' +
         (k.marginePerc == null
           ? '<span class="dim">percentuale non calcolabile: nessun fatturato</span>'
@@ -25519,7 +25519,7 @@ function renderSchedaCantiere() {
     '</div>' +
     '<div class="cant-formula">Fatturato − fatture fornitori − spese di cantiere' +
       (k.margineCompleto ? ' − costo manodopera' : '') + '</div>' +
-    avvisoSpeseSenzaImportoHtml(k.speseSenzaImporto) +   // 106.0 (gennaio) — con l'elenco, accanto al margine
+    ((k.speseSenzaImporto || []).length ? avvisoSpeseSenzaImportoHtml(k.speseSenzaImporto) : '') +   // 106.0 (gennaio) — con l'elenco, accanto al margine
     // 105.6 — fatturato ma nessuna ora nell'App Cantieri: il margine è più alto del vero.
     (cantiereSenzaOre(k)
       ? '<div class="nota-cruscotto avviso avviso-senza-ore" style="margin:10px 0 0">' +
