@@ -25232,8 +25232,11 @@ function avvisoOreNonLetteHtml() {
 // accanto al margine (scheda e tabella dei cantieri) e nell'elenco delle spese. Sola lettura, come sempre per le spese.
 // «Senza importo» = nessuna cifra dall'App Cantieri (vuota o illeggibile) E nessuna cifra dalla classificazione.
 // Uno 0 scritto è una cifra: non è «senza importo».
+// 106.0b riserve (N2) — «nessuna cifra dalla classificazione» = NESSUNA quota con una cifra, non «la somma è 0»: una spesa senza cifra
+// classificata +150 sul cantiere A e −150 sul cantiere B (un costo spostato) contava 0 su tutti e due; ora ogni quota conta sul suo cantiere.
 function spesaSenzaImporto(s) {
-  return !!s && safeNum(s.importo) == null && Math.abs(importoSpesa(s)) < 0.005
+  if (!s || safeNum(s.importo) != null) return false
+  return quoteSpesaCantieri(s).every(function (q) { return Math.abs(q.importo) < 0.005 })
 }
 function testoSpeseSenzaImporto(n) { return n + (n === 1 ? ' spesa senza importo' : ' spese senza importo') }
 function segnoSpeseSenzaImportoHtml(n, dove) {   // dove = 'largo' (accanto al margine) | 'stretto' (sotto il nome, solo telefono) | ''
