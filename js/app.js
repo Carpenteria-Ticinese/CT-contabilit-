@@ -25498,7 +25498,13 @@ function renderSchedaCantiere() {
       : '<div class="nota-cruscotto avviso" style="margin:10px 0 0">' +
         '<span aria-hidden="true">⚠️</span>' +
         '<span><strong>Costo manodopera non calcolabile: manca il costo orario.</strong> ' +
-        'Le ore ci sono, ma senza sapere quanto costa un\'ora non si può dire quanto è costata la manodopera. ' +
+        // 106.0 gennaio dopo b — «Le ore ci sono» solo se ci sono: con 0 ore la frase era falsa.
+        (k.ore > 0
+          ? 'Le ore ci sono, ma senza sapere quanto costa un\'ora non si può dire quanto è costata la manodopera. '
+          : (oreLette()
+              ? 'Nell\'App Cantieri non ci sono ore per questo cantiere' + (k.giornate.length ? ' (' + (k.giornate.length === 1 ? '1 giornata con 0 ore' : k.giornate.length + ' giornate con 0 ore') + ')' : '') +
+                '. Quando ci saranno, senza il costo orario non si potrà dire quanto è costata la manodopera. '
+              : 'Le ore non si sono lette (avviso qui sopra). Anche con le ore, senza il costo orario non si può dire quanto è costata la manodopera. ')) +
         '<button type="button" class="link-btn" onclick="vaiAlCostoOrario()">Impostalo</button></span></div>') +
     (k.regiaAperta.righe.length
       ? '<div class="nota-cruscotto avviso" style="margin:10px 0 0">' +
