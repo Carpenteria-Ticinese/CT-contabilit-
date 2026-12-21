@@ -6245,9 +6245,13 @@ function showFattureView(which) {
 function fattureBackToList() { showFattureView('list') }
 
 function showFattureBanner(elId, tipo, msg) {
+  html(elId, fattureBannerHtml(tipo, msg))
+}
+// 106.0b gen2 c2b2 (R3) — lo stesso riquadro, come testo: serve a rifare un avviso senza scriverlo subito.
+function fattureBannerHtml(tipo, msg) {
   var cls  = tipo === 'ok' ? 'ok' : tipo === 'warn' ? 'warn' : 'err'
   var icon = tipo === 'ok' ? '✅' : tipo === 'warn' ? '⚠️' : '❌'
-  html(elId, '<div class="fase-banner ' + cls + '"><span class="icon" aria-hidden="true">' + icon + '</span><div class="msg">' + escRighe(msg) + '</div></div>')
+  return '<div class="fase-banner ' + cls + '"><span class="icon" aria-hidden="true">' + icon + '</span><div class="msg">' + escRighe(msg) + '</div></div>'
 }
 
 // Traduce i rifiuti del DB (immutabilità post-emissione) in un messaggio chiaro.
@@ -8840,17 +8844,30 @@ function onRigaInput(i, field, value) {
   if (impCell) impCell.innerHTML = cellaImportoRigaHtml(fatturaRighe[i], calc)   // 106.0b gen2 _b
   if (ivaCell) ivaCell.textContent = importoRigaTesto(calc.iva)
   recalcFatturaTotals()
-  if (field === 'codice_iva_id') togliAvvisoCodiceIvaSeRisolto()   // 106.0b gen2 c2
+  if (field === 'codice_iva_id') aggiornaAvvisiCodiceIva()   // 106.0b gen2 c2; c2b2 (R3) — ogni avviso, non solo quello di «Emetti»
 }
-// 106.0b gen2 c2 — scelti tutti i codici, l'avviso di «📨 Emetti» fermato per il codice IVA non resta a dire il falso (in cima e accanto al tasto).
-// L'avviso di «💾 Salva bozza» resta: dice com'è la bozza salvata.
-function togliAvvisoCodiceIvaSeRisolto() {
-  if (righeSenzaCodiceIva(fatturaRighe, editorTipo, getVal('f-fat-data')).length) return
-  ;['fatture-edit-banner', 'f-fat-salva-esito'].forEach(function (id) {
-    var e = el(id)
-    if (e && /il codice IVA: sceglilo/.test(e.textContent) && /La fattura non è emessa\./.test(e.textContent)) html(id, '')
+// 106.0b gen2 c2b2 (R3 del controllo c2) — scelto un codice nella tendina, OGNI avviso «non ha il codice IVA» del modulo (in cima e accanto
+// al tasto) si rifà con le sole righe ancora senza codice, o sparisce: «📨 Emetti» fermato (anche dall'ultima porta), «💾 Salva bozza»,
+// bozza aperta dalla scheda o dal riuso del numero. Ogni avviso si ricorda (ricordaAvvisoCodiceIva) con la funzione che dice quali righe
+// contano e quella che lo rifà; se al suo posto nel frattempo c'è un'altra cosa (un altro salvataggio, un altro avviso), non si tocca.
+var _avvisiCodiceIva = {}
+function ricordaAvvisoCodiceIva(id, quali, rifai) {
+  var e = el(id)
+  if (!e || !e.innerHTML) { delete _avvisiCodiceIva[id]; return }
+  _avvisiCodiceIva[id] = { html: e.innerHTML, quali: quali, rifai: rifai }
+}
+function aggiornaAvvisiCodiceIva() {
+  ;['fatture-edit-banner', 'f-fat-salva-esito'].forEach(function (id) {   // prima quello in cima: l'altro può ripeterlo
+    var a = _avvisiCodiceIva[id], e = el(id)
+    if (!a) return
+    if (!e || e.innerHTML !== a.html) { delete _avvisiCodiceIva[id]; return }
+    var n = a.quali()
+    html(id, a.rifai(n))
+    if (n.length && e.innerHTML) a.html = e.innerHTML
+    else delete _avvisiCodiceIva[id]
   })
 }
+function righeSenzaCodiceIvaModulo() { return righeSenzaCodiceIva(fatturaRighe, editorTipo, getVal('f-fat-data')) }
 
 // 106.0b gen2 _b (Direttore, 21.12.2026 — osservazione del controllo, preesistente) — UNA RIGA CHE NON CONTA SI DICE SUBITO.
 // Una riga col prezzo e SENZA descrizione non si salva e non conta nel totale (104.5: rigaSenzaDescrizione). A schermo la riga
@@ -9231,7 +9248,12 @@ async function apriCodiceIvaRiga(id, i) {
   await editFattura(id)
   if (editorFatturaId !== id) return
   var n = righeSenzaCodiceIva(fatturaRighe, editorTipo, getVal('f-fat-data'))
-  if (n.length) showFattureBanner('fatture-edit-banner', 'warn', testoSenzaCodiceIva(n) + ' Poi «💾 Salva bozza» e «📨 Emetti».')
+  var fraseAp = function (nA) { return nA.length ? fattureBannerHtml('warn', testoSenzaCodiceIva(nA) + ' Poi «💾 Salva bozza» e «📨 Emetti».') : '' }
+  if (n.length) {
+    html('fatture-edit-banner', fraseAp(n))
+    _avvisiCodiceIva = {}
+    ricordaAvvisoCodiceIva('fatture-edit-banner', righeSenzaCodiceIvaModulo, fraseAp)   // 106.0b gen2 c2b2 (R3) — scelto il codice, si rifà o sparisce
+  }
   vaiAlCodiceIvaRiga(i)
 }
 function qta1DaSelezionare(r) { return !!(righeQta1Nuove && r && righeQta1Nuove.has(r)) }
@@ -9845,21 +9867,27 @@ var _rigaIvaBozza = null   // 106.0b gen2 c2 — la prima riga senza codice IVA 
 function ecoEsitoAlTastoFattura() {
   var b = el('fatture-edit-banner')
   // 105.5 — l'avviso delle rate (con il suo tasto) per primo, subito sotto i tasti, e in vista: dopo l'esito lungo finiva fuori dallo schermo.
-  html('f-fat-salva-esito', (_avvisoRateBozza ? avvisoRateTastoHtml(_avvisoRateBozza) : '') + (b ? b.innerHTML : '') +
-    (_rigaIvaBozza ? '<div class="stampa-avviso-slot">' + tastoCodiceIvaHtml('modulo', _rigaIvaBozza) + '</div>' : ''))   // 106.0b gen2 c2
+  html('f-fat-salva-esito', esitoAlTastoHtml(b ? b.innerHTML : ''))
   var x = _avvisoRateBozza ? document.querySelector('#f-fat-salva-esito .avviso-rate-tasto') : _rigaIvaBozza ? el('f-fat-salva-esito') : null   // 106.0b gen2 c2: in vista
   if (x && x.scrollIntoView) { try { x.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
+}
+// 106.0b gen2 c2b2 (R3) — quello che ecoEsitoAlTastoFattura scrive accanto al tasto, dato il riquadro in cima (per rifarlo uguale).
+function esitoAlTastoHtml(bannerInner) {
+  return (_avvisoRateBozza ? avvisoRateTastoHtml(_avvisoRateBozza) : '') + (bannerInner || '') +
+    (_rigaIvaBozza ? '<div class="stampa-avviso-slot">' + tastoCodiceIvaHtml('modulo', _rigaIvaBozza) + '</div>' : '')   // 106.0b gen2 c2
 }
 async function saveBozza() {
   html('fatture-edit-banner', '')
   html('f-fat-salva-esito', '')
   _rigaIvaBozza = null   // 106.0b gen2 c2 — l'avviso del codice IVA è di QUESTO salvataggio
+  _avvisiCodiceIva = {}   // 106.0b gen2 c2b2 (R3) — gli avvisi di prima non si rifanno più
   _avvisoRateBozza = ''   // 105.5 (Fable riserva 5) — l'avviso delle rate è di QUESTO salvataggio: se si ferma prima, non resta quello di prima
   var btn = el('btn-salva-bozza'); if (btn) btn.disabled = true
+  var bannerBozzaIva = null   // 106.0b gen2 c2b2 (R3) — rifà il riquadro di QUESTO salvataggio con le righe ancora senza codice
   try {
     await (typeof conSalvataggioAperto === 'function' ? conSalvataggioAperto(persistBozza) : persistBozza())   // r5 (R12): «Esci» aspetta
     // 104.5 giro 2 — TUTTI gli avvisi, uno per riga (prima se ne vedeva uno solo).
-    var avvisiBozza = []
+    var avvisiBozza = [], kIvaBz = -1
     var ncChk = ncStornoCheck()
     if (ncChk.applicable && ncChk.exceeds) {
       avvisiBozza.push('lo storno (' + fmtNum2(ncChk.tot) + ') supera la fattura originale (' + fmtNum2(ncChk.max) + '): riducilo prima di emettere.')
@@ -9872,7 +9900,7 @@ async function saveBozza() {
     // 106.0b gen2 c2 — regola fissa 11.12: la bozza si salva lo stesso; l'avviso dice che «📨 Emetti» si ferma (accanto al tasto: col tasto per la tendina)
     var nIvaBz = righeSenzaCodiceIva(fatturaRighe, editorTipo, getVal('f-fat-data'))
     _rigaIvaBozza = nIvaBz.length ? nIvaBz[0] : null
-    if (nIvaBz.length) avvisiBozza.push(testoSenzaCodiceIva(nIvaBz) + ' Senza, «📨 Emetti» si ferma.')
+    if (nIvaBz.length) { kIvaBz = avvisiBozza.length; avvisiBozza.push(fraseCodiceIvaBozza(nIvaBz)) }
     if (mancaImportoSconto(fatturaRighe, getVal('f-fat-note'))) {   // 104.4 — all'emissione si ferma
       avvisiBozza.push('manca l\'importo dello sconto: nel testo dello sconto scrivi la cifra dopo «CHF» (o togli il testo).')
     }
@@ -9896,12 +9924,16 @@ async function saveBozza() {
       ? ' Sconto per pagamento rapido salvato: CHF ' + fmtNumIt(_scontoBozza.campo.importo) + ' entro ' + _scontoBozza.campo.giorni + ' giorni.' : ''
     var fraseSc = avvisoFraseScontoSalvata(_scontoBozza)
     if (fraseSc) infoSc += ' ' + fraseSc.charAt(0).toUpperCase() + fraseSc.slice(1)
-    if (avvisiBozza.length) {
-      showFattureBanner('fatture-edit-banner', _avvisoRateBozza === RATE_PERSE_TESTO ? 'err' : 'warn', 'Bozza salvata alle ' + oraAdesso() + '.' + infoSc + '\nMa:\n' +
-        avvisiBozza.map(function (a) { return '• ' + a }).join('\n'))
-    } else {
-      showFattureBanner('fatture-edit-banner', 'ok', 'Bozza salvata alle ' + oraAdesso() + '.' + infoSc)
+    // 106.0b gen2 c2b2 (R3) — il riquadro si fa da una funzione sola: la stessa lo rifà quando si sceglie un codice IVA.
+    var testaBz = 'Bozza salvata alle ' + oraAdesso() + '.' + infoSc, tipoBz = _avvisoRateBozza === RATE_PERSE_TESTO ? 'err' : 'warn'
+    var bannerBozza = function (nI) {
+      var l = avvisiBozza.slice()
+      if (kIvaBz >= 0) { if (nI && nI.length) l[kIvaBz] = fraseCodiceIvaBozza(nI); else l.splice(kIvaBz, 1) }
+      return l.length ? fattureBannerHtml(tipoBz, testaBz + '\nMa:\n' + l.map(function (a) { return '• ' + a }).join('\n'))
+                      : fattureBannerHtml('ok', testaBz)
     }
+    html('fatture-edit-banner', bannerBozza(nIvaBz))
+    if (nIvaBz.length) bannerBozzaIva = bannerBozza
     moduloPulito('fattura')   // 75·5
     // FASE 27 — il termine di QUESTA fattura non tocca la rubrica. Se pero'
     // e' diverso da quello del cliente, val la pena chiederlo: e' una domanda,
@@ -9911,12 +9943,26 @@ async function saveBozza() {
   } catch (e) {
     // Un errore qui va detto forte: una bozza che si crede salvata e non lo e'
     // e' un documento contabile perso.
+    bannerBozzaIva = null   // 106.0b gen2 c2b2 (R3) — l'errore non si rifà mai in «Bozza salvata»
     showFattureBanner('fatture-edit-banner', 'err',
       'Bozza NON salvata: ' + (e.message || e) + ' — riprova, o controlla la connessione.')
   } finally {
     if (btn) btn.disabled = moduloIntatto('fattura')   // 75·5
     if (typeof ecoEsitoAlTastoFattura === 'function') ecoEsitoAlTastoFattura()   // 104.9
+    // 106.0b gen2 c2b2 (R3) — scelto un codice, in cima e accanto al tasto restano solo le righe ancora senza codice (o niente)
+    if (bannerBozzaIva) {
+      var bzIva = bannerBozzaIva
+      ricordaAvvisoCodiceIva('fatture-edit-banner', righeSenzaCodiceIvaModulo, function (n) { return bzIva(n) })
+      ricordaAvvisoCodiceIva('f-fat-salva-esito', righeSenzaCodiceIvaModulo, function (n) {
+        _rigaIvaBozza = n.length ? n[0] : null
+        return esitoAlTastoHtml(bzIva(n))
+      })
+    }
   }
+}
+// 106.0b gen2 c2 — la frase del codice IVA dentro l'avviso di «💾 Salva bozza» (c2b2: in una funzione, la usa anche il rifacimento)
+function fraseCodiceIvaBozza(n) {
+  return testoSenzaCodiceIva(n) + ' Senza, «📨 Emetti» si ferma.'
 }
 
 // ══ 72·3 — LA NOTA DI CREDITO NASCE CLASSIFICATA COME LA FATTURA CHE STORNA ══
@@ -10569,6 +10615,18 @@ function mostraBloccoEmissione(dove, ck, id) {
     showFattureBanner('fatture-edit-banner', ck.rosso ? 'err' : 'warn', testo)
     html('f-fat-salva-esito', bloccoEmissioneHtml('modulo', ck))
     x = el('f-fat-salva-esito')
+    // 106.0b gen2 c2b2 (R3) — fermato per il codice IVA: scelto un codice, in cima e accanto al tasto restano solo le righe ancora senza
+    // codice (stessa frase, stesso tasto alla prima), o niente. ck.prefissoIva: «La bozza è salvata, ma: » dell'ultima porta.
+    if (ck.senzaIva && ck.senzaIva.length) {
+      var preIva = ck.prefissoIva || ''
+      _avvisiCodiceIva = {}
+      ricordaAvvisoCodiceIva('fatture-edit-banner', righeSenzaCodiceIvaModulo, function (n) {
+        return n.length ? fattureBannerHtml('warn', preIva + testoSenzaCodiceIva(n) + ' La fattura non è emessa.') : ''
+      })
+      ricordaAvvisoCodiceIva('f-fat-salva-esito', righeSenzaCodiceIvaModulo, function (n) {
+        return n.length ? bloccoEmissioneHtml('modulo', { blocco: preIva + testoSenzaCodiceIva(n), senzaIva: n }) : ''
+      })
+    }
   }
   if (x && x.scrollIntoView) { try { x.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
 }
@@ -10605,7 +10663,8 @@ async function doEmitCorrente(firmaMostrata) {
       // sulla riga del MODULO, quella che si vede a schermo (righeSalvateNelModulo).
       var senzaIvaNum = ckNum.tipo === 'iva' ? righeSalvateNelModulo(ckNum.senzaIva, ckNum.righe) : null
       var bloccoNum = senzaIvaNum ? testoSenzaCodiceIva(senzaIvaNum) : ckNum.blocco
-      mostraBloccoEmissione('modulo', { blocco: (ckNum.tipo === 'cambiata' ? 'La bozza è salvata. ' : 'La bozza è salvata, ma: ') + bloccoNum, cambia: ckNum.cambia, senzaIva: senzaIvaNum })   // 106.0b gen2 c2: senzaIva
+      var preNum = ckNum.tipo === 'cambiata' ? 'La bozza è salvata. ' : 'La bozza è salvata, ma: '
+      mostraBloccoEmissione('modulo', { blocco: preNum + bloccoNum, cambia: ckNum.cambia, senzaIva: senzaIvaNum, prefissoIva: preNum })   // 106.0b gen2 c2: senzaIva; c2b2 (R3): prefissoIva
       return
     }
     const { data, error } = await sb.rpc('tm_conta_emetti_fattura', { p_fattura_id: editorFatturaId })
