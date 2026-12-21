@@ -24544,7 +24544,11 @@ function contiCantiere(cantiereId) {
     // 104.7 — una spesa dell'App Cantieri in EUR: nessun cambio salvato, quindi fuori dal totale in franchi, e detta.
     var fxSp = fattoreChfDocumento('spese', s.id, s.valuta || 'CHF')
     var senzaImp = spesaSenzaImporto(s)   // 106.0 (gennaio) — nessuna cifra: vale 0 nel margine, ma si dice
-    quoteSpesaCantieri(s).forEach(function (q) {
+    var quoteSp = quoteSpesaCantieri(s)
+    // 106.0b riserve _d (R-2) — «manca il cambio» con la cifra di QUESTO cantiere (somma delle sue quote), non quella dell'App Cantieri:
+    // EUR senza cifra +60 / −60 diceva «0.00 EUR» su tutti e due; 100 divisa 30 / 70 diceva 100 su tutti e due. Una riga sola per spesa.
+    var quotaQui = round2(quoteSp.reduce(function (t, q) { return t + (q.cantiere_id === cantiereId ? q.importo : 0) }, 0))
+    quoteSp.forEach(function (q) {
       if (q.cantiere_id !== cantiereId) return
       if (senzaImp) {
         if (c.speseSenzaImporto.indexOf(s) !== -1) return   // una volta sola, anche con due righe di classificazione sullo stesso cantiere
@@ -24552,7 +24556,7 @@ function contiCantiere(cantiereId) {
         c.spese.righe.push(Object.assign({}, s, { importo: 0, _importoApp: s.importo, _importoClass: 0, _classificata: q.classificata, _senzaImporto: true }))
         return
       }
-      if (fxSp == null) { segnaFuoriCambio(c.fuori, 'spesa:' + s.id, s.valuta, s.importo, s.descrizione || 'Spesa dell\'App Cantieri', s.data); return }
+      if (fxSp == null) { segnaFuoriCambio(c.fuori, 'spesa:' + s.id, s.valuta, quotaQui, s.descrizione || 'Spesa dell\'App Cantieri', s.data); return }
       if (fxSp !== 1) q = Object.assign({}, q, { importo: round2(q.importo * fxSp) })
       c.spese.importo += q.importo
       c.spese.righe.push(Object.assign({}, s, { importo: q.importo, _importoApp: s.importo, _importoClass: importoSpesa(s), _classificata: q.classificata }))   // 96
