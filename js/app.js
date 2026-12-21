@@ -7864,6 +7864,11 @@ function impostaModoCorrezione(c) {
   editorCorrezione = c || null
   if (typeof aggiornaRigaQrQuando === 'function') aggiornaRigaQrQuando()   // 104.9 (typeof: le prove senza browser prendono le funzioni una per una)
   var on = !!editorCorrezione
+  // 105.6 B1 (ricontrollo Skinner c bis) — in correzione la commessa non cambia il conto (proponiIbanDaCommessa): la frase sotto la tendina dice il vero
+  var hintIban = el('f-fat-iban-hint')
+  if (hintIban) hintIban.textContent = on
+    ? 'In correzione il conto non cambia da solo: lo cambi solo tu dalla tendina. I conti si gestiscono in 🏦 Conti della ditta.'
+    : 'Scegliendo la commessa si propone il suo conto. I conti si gestiscono in 🏦 Conti della ditta.'
   var d = el('f-fat-data')
   if (d) {
     d.disabled = on
@@ -8056,6 +8061,7 @@ async function salvaCorrezione() {
     }
     if (!window.confirm('Salvare la correzione della fattura n. ' + c.numero + '?\n\n' +
         (avvScCorr ? '⚠️ ' + avvScCorr + '\n\n' : '') +
+        rigaContoCambiatoCorrezione(c, header.iban) +   // 105.6 B3 — il conto cambiato a mano nella tendina si dice anche qui
         'Totale: ' + fmtNumIt(c.totalePrima) + ' → ' + fmtNumIt(dopo) + ' ' + (header.valuta || 'CHF') + '\n' +
         (rataCambia ? 'Rata «' + c.rata.descrizione + '»: ' + fmtNumIt(c.rata.importo) + ' → ' + fmtNumIt(impDopo) +
                       ' CHF (IVA esclusa), insieme alla fattura.\n' : '') +
@@ -10882,6 +10888,23 @@ function fraseContoCorrezioneHtml(att, iban) {
     ? '. Nella tendina «IBAN della fattura» hai scelto ' + nomeContoScelto(iban) + ': «💾 Salva la correzione» la salva con quel conto.'
     : ': le fatture inviate non cambiano conto.'
   return fraseContoEmessaHtml(frase, !!c.pagata && !cambiato)
+}
+// 105.6 B3 (ricontrollo Skinner c bis) — una riga per la conferma di «💾 Salva la correzione», solo se il conto non è più quello
+// con cui la fattura è uscita: «⚠️ Conto cambiato: «Incassi» (…1111) → «Skinner» (…2222)». Vuoto = la tendina usa il conto dell'azienda,
+// come la stampa e il QR. Solo ultime 4 cifre, mai l'IBAN intero.
+function contoBreveConCifre(iban) {
+  var n = ibanNudo(iban)
+  if (!n) return 'nessun conto'
+  var k = contoPerIban(n)
+  return (k ? '«' + k.nome + '»' : 'IBAN fuori dai «Conti della ditta»') + ' (…' + ultime4Iban(n) + ')'
+}
+function rigaContoCambiatoCorrezione(c, ibanDopo) {
+  if (!c) return ''
+  var az = (aziendaInfo && aziendaInfo.iban) || ''
+  var prima = (c.ibanPrima && String(c.ibanPrima).trim()) ? c.ibanPrima : az
+  var dopo = (ibanDopo && String(ibanDopo).trim()) ? ibanDopo : az
+  if (ibanNudo(prima) === ibanNudo(dopo)) return ''
+  return '⚠️ Conto cambiato: ' + contoBreveConCifre(prima) + ' → ' + contoBreveConCifre(dopo) + '\n'
 }
 function aggiornaContoFattura(esito) {
   var box = el('f-fat-conto-box')
