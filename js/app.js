@@ -9200,7 +9200,11 @@ function righeSenzaCodiceIva(righe, tipo, giorno) {
   if (tipo === 'nota_credito' || !ivaSuOgniFattura(giorno)) return []
   var lista = righe || [], pos = posizioniRighe(lista), out = []
   lista.forEach(function (r, i) {
-    if (isRigaTitolo(r) || isRigaTesto(r) || rigaSenzaDescrizione(r) || !importiRiga(r)) return
+    if (isRigaTitolo(r) || isRigaTesto(r) || rigaSenzaDescrizione(r)) return
+    // 106.0b gen2 c2b2 (R5 del controllo c2) — una riga a 0 CHF (prezzo o quantità 0, sconto di riga 100 %: «omaggio») non ha IVA
+    // da calcolare: senza codice non ferma e non dà avviso.
+    var imp = importiRiga(r)
+    if (!imp || !imp.netto) return
     if (!r.codice_iva_id) out.push({ i: i, pos: pos[i] })
   })
   return out
