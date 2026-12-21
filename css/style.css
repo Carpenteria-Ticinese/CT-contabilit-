@@ -4254,3 +4254,9 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 }
 /* gennaio b (R-B): nei campi numero vuoti della scheda del cantiere il testo d'esempio («es. …») è grigio chiaro, non sembra un numero scritto */
 #cant-dettaglio input::placeholder { color: #a3a9b0; opacity: 1; }
+
+/* 106.0 gennaio dopo d (R5) — avviso vicino al tasto nella finestra «Classifica» */
+.cls-avviso-tasto:empty { display: none; }
+.cls-avviso-tasto .fase-banner { margin: 0 0 8px; }
+#cls-banner-tasto { flex-basis: 100%; }
+#cls-banner-tasto .fase-banner { margin: 0; }

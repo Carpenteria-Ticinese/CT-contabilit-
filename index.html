@@ -3490,6 +3490,7 @@
         <div id="cls-documento"></div>
         <div id="cls-importo-scelta"></div>
         <div id="cls-ai" aria-live="polite"></div>
+        <div id="cls-ai-avviso" class="cls-avviso-tasto" aria-live="polite"></div><!-- 106.0 gennaio dopo d (R5) — vicino ai tasti della lettura -->
 
         <!-- CONTO -->
         <div class="form-group">
@@ -3500,6 +3501,7 @@
           <input type="text" id="cls-conto-search" class="form-input" placeholder="🔍 Cerca conto (codice o descrizione)…" oninput="filterConti()" autocomplete="off" />
           <select id="cls-conto" class="form-input" style="margin-top:8px" onchange="recalcIvaDisplay(); aggiornaGruppoDaConto(); aggiornaAvvisoConto2200()" size="6"></select>
           <div id="cls-conto-avviso" aria-live="polite"></div><!-- 105.4 — il 2200 scelto: avviso vicino -->
+          <div id="cls-nuovo-conto-esito" class="cls-avviso-tasto" aria-live="polite"></div><!-- 106.0 gennaio dopo d (R5) — «Conto creato», vicino alla lista -->
         </div>
 
         <!-- Mini-form nuovo conto -->
@@ -3524,6 +3526,7 @@
             <label for="nc-descrizione" class="form-label">Descrizione</label>
             <input type="text" id="nc-descrizione" class="form-input" maxlength="200" placeholder="es. Spese veicoli aziendali" />
           </div>
+          <div id="nc-avviso" class="cls-avviso-tasto" role="alert" aria-live="assertive"></div><!-- 106.0 gennaio dopo d (R5) — vicino a «Crea conto» -->
           <div class="form-actions" style="margin-top:6px">
             <button type="button" class="btn-primary" onclick="createCustomConto()" id="nc-save-btn">Crea conto</button>
             <button type="button" class="btn-secondary" onclick="toggleNuovoConto()">Annulla</button>
@@ -3614,6 +3617,8 @@
       </div>
 
       <div class="modal-footer">
+        <!-- 106.0 gennaio dopo d (R5) — l'avviso di «Conferma classificazione» anche qui, vicino al tasto: al telefono quello in cima è fuori schermo -->
+        <div id="cls-banner-tasto" class="cls-avviso-tasto" role="alert" aria-live="assertive"></div>
         <div class="modal-footer-note">Proposta modificabile — la validazione finale spetta al commercialista.</div>
         <div class="modal-footer-actions">
           <button type="button" class="btn-secondary" onclick="closeClassifyPanel()">Annulla</button>

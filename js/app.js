@@ -2734,7 +2734,7 @@ function usaContoScontrino(id) {
   aggiornaAvvisoConto2200()   // 105.4
   aggiornaGruppoDaConto(true)
   recalcIvaDisplay()
-  if (divisioneAttiva) showClsBanner('warn', 'Il documento è diviso: il conto si sceglie riga per riga, qui sotto.')
+  if (divisioneAttiva) showClsBanner('warn', 'Il documento è diviso: il conto si sceglie riga per riga, qui sotto.', 'cls-ai-avviso')
   disegnaPropostaScontrino()
 }
 function aggiungiScontrinoAllaNota() {
@@ -3434,13 +3434,30 @@ function recalcIvaDisplay() {
     calcBoxes(tot, 'CHF')
 }
 
-function showClsBanner(tipo, msg) {
+function showClsBanner(tipo, msg, vicinoId, campoId) {
   var b = el('cls-banner')
   if (!b) return
   var cls  = tipo === 'ok' ? 'ok' : tipo === 'warn' ? 'warn' : 'err'
   var icon = tipo === 'ok' ? '✅' : tipo === 'warn' ? '⚠️' : '❌'
   b.innerHTML = '<div class="fase-banner ' + cls + '" style="margin-bottom:14px">' +
     '<span class="icon" aria-hidden="true">' + icon + '</span><div class="msg">' + esc(msg) + '</div></div>'
+  // 106.0 gennaio dopo d (R5) — «avviso vicino al suo tasto» (Umberto, 7.12): la stessa frase anche accanto al
+  // tasto che l'ha fatto partire (al telefono quella in cima è fuori schermo), e il cursore nel campo da sistemare.
+  pulisciAvvisiCls()
+  var vb = vicinoId ? el(vicinoId) : null
+  if (vb) vb.innerHTML = '<div class="fase-banner ' + cls + '">' +
+    '<span class="icon" aria-hidden="true">' + icon + '</span><div class="msg">' + esc(msg) + '</div></div>'
+  if (campoId) vaiAlCampoCls(campoId)
+}
+var AVVISI_VICINO_CLS = ['cls-banner-tasto', 'nc-avviso', 'cls-nuovo-conto-esito', 'cls-ai-avviso']
+function pulisciAvvisiCls() {
+  AVVISI_VICINO_CLS.forEach(function (id) { var e = el(id); if (e) e.innerHTML = '' })
+}
+function vaiAlCampoCls(id) {
+  var c = el(id)
+  if (!c || c.offsetParent === null) return
+  try { c.scrollIntoView({ block: 'center' }) } catch (e) {}
+  try { c.focus({ preventScroll: true }) } catch (e) { c.focus() }
 }
 
 // ── Selezione righe (classificazione in blocco) ──────────────────────────────
@@ -3481,7 +3498,7 @@ async function openSingleClassify(m, prefill, opzioni) {
   disegnaSceltaImporto()
 
   el('cls-title').textContent = prefill ? '✏️ Riclassifica movimento' : '🏷 Classifica movimento'
-  el('cls-banner').innerHTML = ''
+  el('cls-banner').innerHTML = ''; pulisciAvvisiCls()   // 106.0 gennaio dopo d (R5)
   el('cls-suggest').style.display = 'none'
   el('cls-nuovo-conto').style.display = 'none'
   // 96 — la parte della cifra sta sopra. 104 — una spesa nuova parte dalla nota di Cantieri, che là resta com'è.
@@ -3572,7 +3589,7 @@ async function openBulkPanel() {
   html('cls-documento', notaGiustificativiBloccoHtml(classifyTargets))
 
   el('cls-title').textContent = '🏷 Classifica ' + classifyTargets.length + ' movimenti'
-  el('cls-banner').innerHTML = ''
+  el('cls-banner').innerHTML = ''; pulisciAvvisiCls()   // 106.0 gennaio dopo d (R5)
   el('cls-suggest').style.display = 'none'
   el('cls-nuovo-conto').style.display = 'none'
   el('cls-note').value = ''
@@ -3649,8 +3666,8 @@ async function createCustomConto() {
   var codice = el('nc-codice') ? el('nc-codice').value.trim() : ''
   var desc   = el('nc-descrizione') ? el('nc-descrizione').value.trim() : ''
   var tipo   = el('nc-tipo') ? el('nc-tipo').value : 'costo'
-  if (!codice || !desc) { showClsBanner('err', 'Inserisci codice e descrizione del nuovo conto.'); return }
-  if (!currentAziendaId) { showClsBanner('err', 'Azienda non definita: impossibile creare il conto.'); return }
+  if (!codice || !desc) { showClsBanner('err', 'Inserisci codice e descrizione del nuovo conto.', 'nc-avviso', !codice ? 'nc-codice' : 'nc-descrizione'); return }   // 106.0 gennaio dopo d (R5)
+  if (!currentAziendaId) { showClsBanner('err', 'Azienda non definita: impossibile creare il conto.', 'nc-avviso'); return }
 
   var btn = el('nc-save-btn')
   if (btn) { btn.disabled = true; btn.textContent = '⏳…' }
@@ -3674,10 +3691,10 @@ async function createCustomConto() {
     if (el('nc-codice')) el('nc-codice').value = ''
     if (el('nc-descrizione')) el('nc-descrizione').value = ''
     toggleNuovoConto()
-    showClsBanner('ok', 'Conto «' + codice + '» creato (etichetta «mio»).')
+    showClsBanner('ok', 'Conto «' + codice + '» creato (etichetta «mio»).', 'cls-nuovo-conto-esito')
     recalcIvaDisplay()
   } catch (e) {
-    showClsBanner('err', 'Creazione conto: ' + e.message)
+    showClsBanner('err', 'Creazione conto: ' + e.message, 'nc-avviso')
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = 'Crea conto' }
   }
@@ -4095,10 +4112,12 @@ function buildClassRow(m, contoId, ivaId, calc, inclusa, cantiere, note) {
 }
 
 async function saveClassificazione() {
-  if (!currentAziendaId) { showClsBanner('err', 'Azienda non definita.'); return }
+  // 106.0 gennaio dopo d (R5) — gli errori anche vicino a «Conferma classificazione», con il cursore nel campo
+  var errS = function (msg, campo) { showClsBanner('err', msg, 'cls-banner-tasto', campo) }
+  if (!currentAziendaId) { errS('Azienda non definita.'); return }
   if (classifyMode === 'single' && classifyTargets[0] &&
       isBloccato(classifyTargets[0].origine_tipo, classifyTargets[0].origine_id)) {
-    showClsBanner('err', 'Periodo consegnato (bloccato): sblocca il periodo dalla pagina Export per modificare.')
+    errS('Periodo consegnato (bloccato): sblocca il periodo dalla pagina Export per modificare.')
     return
   }
   var contoId = el('cls-conto') ? el('cls-conto').value : ''
@@ -4109,7 +4128,7 @@ async function saveClassificazione() {
   if (classifyMode === 'single' && classifyTargets[0] && classifyTargets[0].origine_tipo === 'spesa' && el('cls-importo-man')) {
     var m96 = classifyTargets[0]
     var n96 = safeNum(el('cls-importo-man').value)
-    if (n96 == null || Math.abs(n96) < 0.005) { showClsBanner('err', 'Scrivi l\'importo da classificare.'); return }
+    if (n96 == null || Math.abs(n96) < 0.005) { errS('Scrivi l\'importo da classificare.', 'cls-importo-man'); return }
     scriviImportoClassifica(el('cls-importo-man').value)
     note = notaSenzaImporto(note)
     if (importoSceltoClassifica != null && safeNum(m96.importo) == null) {
@@ -4122,8 +4141,8 @@ async function saveClassificazione() {
     } else if (importoSceltoClassifica != null) {
       var mot96 = el('cls-importo-motivo') ? el('cls-importo-motivo').value.trim() : ''
       if (!mot96) {
-        showClsBanner('err', 'La cifra ' + fmtNumIt(importoSceltoClassifica) + ' è diversa da quella dell\'operaio nell\'App Cantieri (' +
-          fmtNumIt(safeNum(m96.importo) || 0) + '): scrivi il motivo.')
+        errS('La cifra ' + fmtNumIt(importoSceltoClassifica) + ' è diversa da quella dell\'operaio nell\'App Cantieri (' +
+          fmtNumIt(safeNum(m96.importo) || 0) + '): scrivi il motivo.', 'cls-importo-motivo')
         return
       }
       note = [PREFISSO_NOTA_IMPORTO + fmtNumIt(importoSceltoClassifica) + ' (nell\'App Cantieri ' + fmtNumIt(safeNum(m96.importo) || 0) + '): ' +
@@ -4135,11 +4154,11 @@ async function saveClassificazione() {
   var righeDiv = null
   if (divisioneAttiva) {
     var esito = righeDivisioneValidate()
-    if (esito.errore) { showClsBanner('err', esito.errore); return }
+    if (esito.errore) { errS(esito.errore); return }
     righeDiv = esito.righe
   } else {
-    if (!contoId) { showClsBanner('err', 'Seleziona un conto (proposta modificabile).'); return }
-    if (!ivaId)   { showClsBanner('err', 'Seleziona un codice IVA.'); return }
+    if (!contoId) { errS('Seleziona un conto (proposta modificabile).', 'cls-conto-search'); return }
+    if (!ivaId)   { errS('Seleziona un codice IVA.', 'cls-iva'); return }
   }
   var alq = getSelectedAliquota()
 
@@ -4160,13 +4179,13 @@ async function saveClassificazione() {
       catch (eCp) { esclusiCopia.push({ m: tc, motivo: eCp.message || String(eCp) }) }
     }
     if (esclusiCopia.length && classifyMode === 'single') {
-      showClsBanner('err', 'Classificazione NON salvata: il giustificativo non si è copiato nella Contabilità — ' +
+      errS('Classificazione NON salvata: il giustificativo non si è copiato nella Contabilità — ' +
         esclusiCopia[0].motivo + '. L\'originale nell\'App Cantieri non è stato toccato.')
       return
     }
     var bersagliOk = bersagli.filter(function (t) { return !esclusiCopia.some(function (x) { return x.m === t }) })
     if (!bersagliOk.length) {
-      showClsBanner('err', 'Nessuna classificazione salvata: per nessuna delle spese scelte il giustificativo si è copiato. ' +
+      errS('Nessuna classificazione salvata: per nessuna delle spese scelte il giustificativo si è copiato. ' +
         esclusiCopia.map(function (x) { return '«' + x.m.descrizione + '»: ' + x.motivo }).join(' · '))
       return
     }
@@ -4310,11 +4329,11 @@ async function saveClassificazione() {
     // SQL_FASE25 non e' stato lanciato. Si dice cosa fare, non il testo inglese
     // del database — e si dice anche che il resto continua a funzionare.
     if (String(e.code) === '23505' || /duplicate key|unique constraint/i.test(String(e.message || ''))) {
-      showClsBanner('err', 'Il database non accetta ancora più righe per lo stesso documento: ' +
+      errS('Il database non accetta ancora più righe per lo stesso documento: ' +
         'manca la migrazione. Lancia SQL_FASE25.sql dal SQL Editor di Supabase, poi riprova. ' +
         'Intanto la classificazione su un cantiere solo funziona come sempre.')
     } else {
-      showClsBanner('err', 'Salvataggio: ' + e.message)
+      errS('Salvataggio: ' + e.message)
     }
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '✅ Conferma classificazione' }
