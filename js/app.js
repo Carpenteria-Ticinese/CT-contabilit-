@@ -8113,7 +8113,7 @@ async function salvaCorrezione() {
     var avvScCorr = avvisoScontoCorrezione(c, header, scCorr, scPrimaCorr, vCorr, dopo)
     html('f-fat-salva-esito', (avvScCorr ? '<div class="avviso-tasto avviso-emetti-sconto avviso-correzione-sconto" role="status"><span aria-hidden="true">⚠️</span> <span>' +
       esc(avvScCorr + ' Non blocca: puoi salvare lo stesso.') + '</span></div>' : '') +
-      (avvIvaCorr ? '<div class="avviso-tasto avviso-emetti-sconto" role="status"><span aria-hidden="true">⚠️</span> <span>' +   // c2b2 — solo con 'avviso'
+      (avvIvaCorr ? '<div class="avviso-tasto avviso-emetti-sconto avviso-codice-iva" role="status"><span aria-hidden="true">⚠️</span> <span>' +   // c2b2 — solo con 'avviso'
         esc(avvIvaCorr + ' Non blocca: puoi salvare lo stesso.') + '</span> ' + tastoCodiceIvaHtml('modulo', nIvaCorr[0]) + '</div>' : ''))
     if (avvScCorr || avvIvaCorr) {
       var xEs = el('f-fat-salva-esito'); if (xEs && xEs.scrollIntoView) { try { xEs.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
@@ -8859,7 +8859,9 @@ function onRigaInput(i, field, value) {
   if (impCell) impCell.innerHTML = cellaImportoRigaHtml(fatturaRighe[i], calc)   // 106.0b gen2 _b
   if (ivaCell) ivaCell.textContent = importoRigaTesto(calc.iva)
   recalcFatturaTotals()
-  if (field === 'codice_iva_id') aggiornaAvvisiCodiceIva()   // 106.0b gen2 c2; c2b2 (R3) — ogni avviso, non solo quello di «Emetti»
+  // 106.0b gen2 c2; c2b2 (R3) — ogni avviso, non solo quello di «Emetti»; a ogni campo della riga (anche prezzo a 0, descrizione tolta):
+  // l'avviso del codice accanto al tasto non si spegne più col totale che cambia (aggiornaFraseSconto), quindi si rifà qui.
+  aggiornaAvvisiCodiceIva()
 }
 // 106.0b gen2 c2b2 (R3 del controllo c2) — scelto un codice nella tendina, OGNI avviso «non ha il codice IVA» del modulo (in cima e accanto
 // al tasto) si rifà con le sole righe ancora senza codice, o sparisce: «📨 Emetti» fermato (anche dall'ultima porta), «💾 Salva bozza»,
@@ -9028,7 +9030,8 @@ function fraseScontoNellEditor() {
 function aggiornaFraseSconto() {
   if (!el('f-sc-anteprima')) return
   html('f-sc-metti-avviso', '')   // 104.9 — scritto in una casella: l'avviso del tasto non vale più
-  if (el('f-fat-salva-esito') && el('f-fat-salva-esito').querySelector && el('f-fat-salva-esito').querySelector('.avviso-emetti-sconto')) html('f-fat-salva-esito', '')   // 104.9f4
+  // 104.9f4; 106.0b gen2 c2b2 (R3) — non quello del codice IVA: si rifà da solo quando si sceglie il codice (aggiornaAvvisiCodiceIva)
+  if (el('f-fat-salva-esito') && el('f-fat-salva-esito').querySelector && el('f-fat-salva-esito').querySelector('.avviso-emetti-sconto:not(.avviso-codice-iva)')) html('f-fat-salva-esito', '')
   var d = datiFraseSconto(), c = fraseScontoNellEditor(), h = ''
   if (c && c.vecchia) {
     h += '<div class="nota-cruscotto avviso"><span aria-hidden="true">⚠️</span><span>La frase dello sconto nella fattura ' +
@@ -9372,6 +9375,7 @@ function removeRiga(i) {
   fatturaRighe.splice(i, 1)
   if (!fatturaRighe.length) fatturaRighe.push(rigaVoceNuova())   // 106.0b gen2
   renderRigheEditor()
+  aggiornaAvvisiCodiceIva()   // 106.0b gen2 c2b2 (R3) — riga tolta: i numeri cambiano, l'avviso del codice si rifà
 }
 
 // Calcola i totali dalle righe SENZA scrivere nel DOM (usato dalle validazioni,
@@ -10640,7 +10644,7 @@ function bloccoEmissioneHtml(dove, ck, id) {
     ? '<button type="button" class="btn-secondary" onclick="pagamentoUnicoDaScheda(&#39;' + esc(id) + '&#39;)">Pagamento unico, niente rate</button>'
     : '<button type="button" class="btn-secondary" onclick="sceltaModoPagamento(&#39;unico&#39;)">Pagamento unico, niente rate</button>'
   if (ck.senzaIva && ck.senzaIva.length) tasto = tastoCodiceIvaHtml(dove, ck.senzaIva[0], id)   // 106.0b gen2 c2 — alla tendina della riga
-  return '<div class="avviso-tasto avviso-emetti-sconto' + (ck.rosso ? ' avviso-rosso' : '') + '"' + (dove === 'scheda' ? ' id="sconto-domanda"' : '') + '><span aria-hidden="true">' + (ck.rosso ? '❌' : '⚠️') + '</span> <span>' +
+  return '<div class="avviso-tasto avviso-emetti-sconto' + (ck.rosso ? ' avviso-rosso' : '') + (ck.senzaIva && ck.senzaIva.length ? ' avviso-codice-iva' : '') + '"' + (dove === 'scheda' ? ' id="sconto-domanda"' : '') + '><span aria-hidden="true">' + (ck.rosso ? '❌' : '⚠️') + '</span> <span>' +
     esc(testo) + '</span>' + (tasto ? ' ' + tasto : '') + '</div>'
 }
 // 105.5 (conferma Fable, riserva A) — dalla scheda di una bozza con le rate perse: «Pagamento unico, niente rate».
