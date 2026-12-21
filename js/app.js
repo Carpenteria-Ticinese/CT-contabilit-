@@ -9150,6 +9150,7 @@ function spostaRiga(i, d) {
   fatturaRighe[i] = fatturaRighe[j]
   fatturaRighe[j] = x
   renderRigheEditor()
+  aggiornaAvvisiCodiceIva()   // 106.0b gen2 c2b3 (R-b2-1) — ⬆️ / ⬇️: i numeri cambiano, l'avviso del codice (frase e tasto) si rifà
 }
 
 // ══ 106.0b gen2 (Umberto, 21.12.2026 — RISPOSTE_DIRETTORE_21-12_2005 punto 2 = a) — IL «1» DELLA RIGA NUOVA ══
@@ -9344,6 +9345,7 @@ function installaQta1() {
 function addRiga() {
   fatturaRighe.push(rigaVoceNuova())
   renderRigheEditor()
+  aggiornaAvvisiCodiceIva()   // 106.0b gen2 c2b3 (R-b2-1) — per sicurezza, come ✕ ⬆️ ⬇️ 📌
 }
 
 // Titolo <-> riga normale, sulla riga dov'e'. Cambia SOLO tipo_riga: quantita,
@@ -9370,6 +9372,7 @@ function cambiaTipoRiga(i) {
     r.tipo_riga = 'titolo'
   }
   renderRigheEditor()
+  aggiornaAvvisiCodiceIva()   // 106.0b gen2 c2b3 (R-b2-1) — 📌 Titolo / riga normale: i numeri (1 → 1.1) cambiano, l'avviso si rifà
 }
 function removeRiga(i) {
   fatturaRighe.splice(i, 1)
