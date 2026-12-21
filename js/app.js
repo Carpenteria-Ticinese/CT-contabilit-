@@ -9280,9 +9280,11 @@ function righeSalvateNelModulo(n, righeSalvate) {
 }
 function testoSenzaCodiceIva(n, perCorrezione) {
   var prima = perCorrezione ? 'prima di salvare la correzione.' : 'prima di emettere.'   // c2b2 (R7)
+  // c2b3 (R-b2-3) — con 'avviso' si emette (o si salva) lo stesso: la frase non dice «sceglilo», dice «controlla».
+  var ferma = rigaSenzaCodiceIvaFerma()
   return n.length === 1
-    ? 'La riga ' + n[0].pos + ' non ha il codice IVA: sceglilo ' + prima
-    : 'Le righe ' + n.map(function (x) { return x.pos }).join(', ') + ' non hanno il codice IVA: sceglilo in ogni riga ' + prima
+    ? 'La riga ' + n[0].pos + ' non ha il codice IVA: ' + (ferma ? 'sceglilo ' : 'controlla ') + prima
+    : 'Le righe ' + n.map(function (x) { return x.pos }).join(', ') + ' non hanno il codice IVA: ' + (ferma ? 'sceglilo in ogni riga ' : 'controlla ogni riga ') + prima
 }
 // Il tasto accanto all'avviso: porta alla tendina del codice IVA della (prima) riga senza codice.
 function tastoCodiceIvaHtml(dove, n, id) {
