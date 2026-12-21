@@ -25847,6 +25847,7 @@ async function raccogliDocumentiPacchetto(da, a) {
       sezione: 'spese_cantiere',
       etichetta: sp.descrizione || 'Spesa di cantiere',
       data: sp.data, chi: cantiereSpesaTesto(sp), importo: importoSpesa(sp), valuta: String(sp.valuta || 'CHF').toUpperCase(),   // 88 — una cifra, un cantiere · 104.7 la valuta
+      senzaImporto: spesaSenzaImporto(sp),   // 106.0 gennaio dopo (N1) — nessuna cifra: nel LEGGIMI fra le «senza importo», non fra «manca il cambio»
       allegati: copie.length ? copie
         : (sp.foto_path ? [{ path: sp.foto_path, tipo: 'altro', nome_file: null }] : []),
       id: sp.id,
@@ -26387,7 +26388,11 @@ async function testoLeggimi(r, da, a, allegatiInclusi, allegatiMancanti, pdfGene
   var speseCant = r.voci.filter(function (v) { return v.sezione === 'spese_cantiere' })
   // 104.7 — una spesa dell'App Cantieri in EUR non ha un cambio salvato: fuori dal totale in franchi, e scritto.
   var fuoriSpeseCant = nuovoFuoriCambio()
+  // 106.0 gennaio dopo (N1) — una spesa senza cifra (anche in EUR) vale 0 e si dice come tale: non è un cambio che manca.
+  // Il totale non cambia (prima: 0 se in CHF, fuori dal totale se in EUR; in tutti e due i casi nessuna cifra).
+  var senzaImpSpeseCant = []
   var totSpeseCant = speseCant.reduce(function (s, v) {
+    if (v.senzaImporto) { senzaImpSpeseCant.push(v); return s }
     var fx = fattoreChfDocumento('spese', v.id, v.valuta)
     if (fx == null) { segnaFuoriCambio(fuoriSpeseCant, 'spesa:' + v.id, v.valuta, v.importo, v.etichetta, v.data); return s }
     return s + (safeNum(v.importo) || 0) * fx
@@ -26426,6 +26431,14 @@ async function testoLeggimi(r, da, a, allegatiInclusi, allegatiMancanti, pdfGene
     righe.push('', 'ATTENZIONE: ' + testoAvvisoCambio(x[0], x[1]), codaNelFile(x[0], x[2]))
     elencoFuoriCambio(x[0], 1000).forEach(function (t) { righe.push('  ' + t) })
   })
+  if (senzaImpSpeseCant.length) {   // 106.0 gennaio dopo (N1)
+    var nSI = senzaImpSpeseCant.length
+    righe.push('', 'ATTENZIONE: ' + (nSI === 1 ? '1 spesa di cantiere senza importo' : nSI + ' spese di cantiere senza importo') +
+      ' (salvat' + (nSI === 1 ? 'a' : 'e') + ' nell\'App Cantieri senza la cifra): nel totale delle spese di cantiere qui sopra ' + (nSI === 1 ? 'vale' : 'valgono') + ' 0.')
+    senzaImpSpeseCant.slice().sort(function (p, q) { return String(p.data || '').localeCompare(String(q.data || '')) }).forEach(function (v) {
+      righe.push('  ' + (v.data ? fmtDate(v.data) + ' · ' : '') + (v.etichetta || 'Spesa di cantiere') + ' · ' + String(v.valuta || 'CHF') + ' · senza importo')
+    })
+  }
 
   righe.push('', 'NOTE')
   // Il periodo: e' la nota che evita la telefonata del commercialista.
