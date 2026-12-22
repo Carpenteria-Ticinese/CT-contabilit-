@@ -4091,6 +4091,11 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 /* 106.1 — commessa trovata senza cliente: sotto la casella del cliente */
 #f-cli-commessa-avviso:empty { display: none; }
 #f-cli-commessa-avviso .avviso-tasto { margin: 8px 0 4px; }
+/* 106.1c (R2) — la riga gialla corta sotto il Totale della fattura: «Sconto 5 % da rifare … ⬇ vedi Sconto» */
+#f-sc-pct-totale-avviso:empty { display: none; }
+#f-sc-pct-totale-avviso { display: block; max-width: 100%; }
+#f-sc-pct-totale-avviso .avviso-tasto { margin: 6px 0 0; font-size: 16px; }
+.sc-pct-totale > span:nth-child(2) { flex: 1 1 200px; }
 .sconto-frase-anteprima { margin: 12px 0; font-size: 16px; line-height: 1.5; }
 .sconto-frase-anteprima .frase { background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; }
 /* 104.9 — «Data da», «Data a» e «✔️ Applica» insieme: il tasto sta accanto alle date (al telefono va sotto) */

@@ -9060,11 +9060,19 @@ function errorePctHtml(testo) { return '<div class="cambio-nota err">❌ ' + esc
 function onScontoPctInput() {
   if (!el('f-sc-pct')) return
   var t = getVal('f-sc-pct'), p = leggiPctSconto(t)
-  if (p === null) { scontoPctScritta = null; html('f-sc-pct-msg', ''); return }   // svuotata: lo sconto in CHF resta com'è
+  var vSc = String(getVal('f-fat-valuta') || 'CHF').toUpperCase()
+  html('f-sc-pct-totale-avviso', '')
+  // 106.1c (R1) — in EUR la % non calcola niente e sotto la casella non si scrive niente: la frase giusta è una sola,
+  // «In EUR lo sconto si scrive solo nel testo: svuota le caselle» del riquadro dello sconto (aggiornaFraseSconto).
+  if (vSc !== 'CHF') { scontoPctScritta = null; html('f-sc-pct-msg', ''); aggiornaFraseSconto(); return }
+  if (p === null) {   // svuotata: lo sconto in CHF resta com'è, e lo si dice (106.1c, R5)
+    scontoPctScritta = null
+    var d0 = datiFraseSconto()
+    html('f-sc-pct-msg', (!d0.vuoto && !d0.errore) ? '<div class="sc-pct-calcolo">ℹ️ Lo sconto resta CHF ' + esc(fmtNumIt(d0.sconto)) + ' (la % non si salva).</div>' : '')
+    return
+  }
   // Da qui in giù, se qualcosa non va: frase rossa vicino al campo e NIENTE cambia (CHF, importo scontato, frase).
   if (isNaN(p)) { html('f-sc-pct-msg', errorePctHtml('«' + t + '» non si legge come percentuale: scrivi solo il numero, per esempio 5 oppure 5,5. Lo sconto non è cambiato.')); return }
-  var vSc = String(getVal('f-fat-valuta') || 'CHF').toUpperCase()
-  if (vSc !== 'CHF') { html('f-sc-pct-msg', errorePctHtml('In ' + vSc + ' lo sconto si scrive solo nel testo: la % non calcola niente.')); return }
   var saldo = totaleEditorFattura()
   if (!(saldo > 0)) { html('f-sc-pct-msg', errorePctHtml('Prima le righe: il totale della fattura è zero, la % non calcola niente.')); return }
   if (!(p > 0 && p < 100)) { html('f-sc-pct-msg', errorePctHtml('La percentuale dev\'essere più grande di 0 e più piccola di 100. Lo sconto non è cambiato.')); return }
@@ -9084,11 +9092,23 @@ function rifaiScontoConPct() {
   onScontoPctInput()
   if (el('f-sc-pct')) { try { el('f-sc-pct').focus() } catch (_) {} }
 }
+// «⬇ vedi Sconto» della riga gialla sotto il Totale (106.1c, R2): porta al riquadro giallo della % e mette il fuoco sul suo tasto.
+function vaiAlloScontoPct() {
+  var m = el('f-sc-pct-msg'); if (!m) return
+  try { m.scrollIntoView({ block: 'center', behavior: 'instant' }) } catch (_) { try { m.scrollIntoView() } catch (__) {} }
+  var b = m.querySelector && m.querySelector('button')
+  try { (b || el('f-sc-pct')).focus({ preventScroll: true }) } catch (_) {}
+}
+// chi: come onScontoFraseInput, più 'valuta' (la valuta della fattura è cambiata: onValutaCambiata).
 function aggiornaPctSconto(chi) {
   if (!el('f-sc-pct')) return
+  html('f-sc-pct-totale-avviso', '')   // 106.1c (R2) — la riga gialla vicino al Totale c'è solo col riquadro giallo qui sotto
+  // 106.1c (R1) — in EUR niente calcolo in CHF e niente «↺ Rifai»: la frase giusta è solo quella del riquadro dello sconto.
+  // La % scritta in CHF resta ricordata: tornando in CHF si rivede il calcolo (o il giallo, se il totale è cambiato).
+  if (String(getVal('f-fat-valuta') || 'CHF').toUpperCase() !== 'CHF') { html('f-sc-pct-msg', ''); return }
   var saldo = totaleEditorFattura()
   if (chi === 'pct') { html('f-sc-pct-msg', calcoloPctHtml(scontoPctScritta.pct, saldo)); return }
-  if (chi === 'totale' && scontoPctScritta) {
+  if ((chi === 'totale' || chi === 'valuta') && scontoPctScritta) {
     var scontoOra = safeNum(getVal('f-sc-sconto'))
     var con = saldo > 0 ? scontoDaPct(scontoPctScritta.pct, saldo) : null
     var cent = function (v) { return Math.round((v || 0) * 100) }
@@ -9099,6 +9119,13 @@ function aggiornaPctSconto(chi) {
       (con ? 'Con il ' + esc(testoPct(scontoPctScritta.pct)) + ' % scritto prima sarebbe CHF ' + esc(fmtNumIt(con.arrot)) + ' (arrotondato ai 10 CHF).' : '') + '</span>' +
       (con && con.arrot > 0 && con.arrot < saldo ? '<button type="button" class="btn-secondary" onclick="rifaiScontoConPct()">↺ Rifai lo sconto con il ' + esc(testoPct(scontoPctScritta.pct)) + ' %</button>' : '') + '</div>'
     html('f-sc-pct-msg', h)
+    // 106.1c (R2, regola 7.12 «avviso vicino al tasto») — il totale si cambia dalle righe, lontano da qui: una riga gialla
+    // corta anche sotto il Totale della fattura, col tasto che porta al riquadro.
+    if (saldo > 0 && scontoOra != null) {
+      html('f-sc-pct-totale-avviso', '<div class="avviso-tasto sc-pct-totale"><span aria-hidden="true">⚠️</span> <span>Sconto ' + esc(testoPct(scontoPctScritta.pct)) +
+        ' % da rifare: ora è il ' + esc(testoPct(pctUnDecimale(scontoOra, saldo))) + ' %</span>' +
+        '<button type="button" class="btn-secondary" onclick="vaiAlloScontoPct()">⬇ vedi Sconto</button></div>')
+    }
     return
   }
   // Scritto a mano (CHF o importo scontato), apertura, o totale cambiato senza una % scritta: la % è solo un'informazione.
@@ -9160,7 +9187,7 @@ function aggiornaFraseSconto() {
   var vSc = String(getVal('f-fat-valuta') || 'CHF').toUpperCase()
   try { document.querySelectorAll('#f-sconto-frase-card .sc-valuta').forEach(function (s) { s.textContent = '(' + vSc + ')' }) } catch (_) {}
   if (vSc !== 'CHF') {
-    h += d.vuoto
+    h += (d.vuoto && !getVal('f-sc-pct'))   // 106.1c (R1) — anche la % è una casella: scritta in EUR → «svuota le caselle»
       ? '<div class="nota-cruscotto"><span aria-hidden="true">ℹ️</span><span>In ' + esc(vSc) + ' lo sconto si scrive solo nel testo: lascia vuote le caselle.</span></div>'
       : '<div class="avviso-tasto"><span aria-hidden="true">⚠️</span> <span>In ' + esc(vSc) + ' lo sconto si scrive solo nel testo: svuota le caselle. ' +
         'Il secondo QR non si fa; quando arriva il pagamento, lo sconto si registra a mano.</span></div>'
@@ -21024,7 +21051,7 @@ function avvisoCommessaSenzaCliente(lista) {
   var altre = lista.length - 1
   html('f-cli-commessa-avviso', '<div class="avviso-tasto avviso-commessa-cliente"><span aria-hidden="true">⚠️</span> <span>Trovata la commessa ' + esc(nome) +
     ', senza cliente collegato' + (altre > 0 ? ' (e ' + altre + (altre === 1 ? ' altra commessa' : ' altre commesse') + ')' : '') +
-    '. Il cliente va creato in Anagrafiche → Contatti.</span>' +
+    '. Il cliente va creato in Anagrafiche → Contatti. Poi collegalo alla commessa ' + esc(k.numero_commessa || k.nome || '') + ' in Anagrafiche → Commesse.</span>' +   // 106.1c (R3)
     '<button type="button" class="btn-secondary" onclick="apriAnagraficheDaScelta(\'v\')">📇 Apri Anagrafiche</button></div>')
 }
 
@@ -23172,6 +23199,7 @@ function cambioScrittoNelModulo(k) {
 function onValutaCambiata(k) {
   var val = valutaModulo(k), prima = valutaVistaCambio[k]
   if (k === 'v' && typeof aggiornaFraseSconto === 'function') aggiornaFraseSconto()   // 104.9f7 — le caselle dello sconto con la moneta giusta
+  if (k === 'v' && typeof aggiornaPctSconto === 'function') aggiornaPctSconto('valuta')   // 106.1c (R1) — in EUR via il calcolo in CHF
   // 104.9 — la tendina chiama qui sia con «input» sia con «change»: la seconda volta la valuta è la stessa, niente da togliere.
   if (prima === val) { aggiornaCampoCambio(k); return }
   if (cambioScrittoNelModulo(k)) {
