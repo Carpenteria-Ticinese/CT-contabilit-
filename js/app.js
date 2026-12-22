@@ -9214,7 +9214,10 @@ function ivaSuOgniFattura(giorno) {
 //   si emette (né si salva la correzione); con la conferma si va avanti e la conferma resta scritta (registraConfermaIva:
 //   «Riga N senza IVA confermata da <login> il <data ora>»). «💾 Salva bozza» non chiede niente: mostra solo l'avviso.
 //   La costante la legge SOLO rigaSenzaCodiceIvaFerma(): per cambiare si cambia la riga qui sotto e basta.
-var RIGA_SENZA_CODICE_IVA = 'avviso'
+// 106.0 (22.12.2026, Umberto in chat, passato dal Direttore: SOSTITUISCE il modo avviso) — 'blocco': dalla data attivazione IVA,
+//   con una riga senza codice «📨 Emetti» resta fermo finché si sceglie il codice. Niente «✅ Confermo, è voluto», niente
+//   conferma scritta (il codice della conferma resta, spento: _confermeIva non si riempie mai, registraConfermaIva non parte).
+var RIGA_SENZA_CODICE_IVA = 'blocco'
 function rigaSenzaCodiceIvaFerma() { return RIGA_SENZA_CODICE_IVA !== 'avviso' }
 // ── 106.0 (modo avviso) — LA CONFERMA «✅ Confermo, è voluto» ─────────────────────────────────────────────────────────────────────
 // La conferma vale per QUELLE righe: chiave = dove si emette ('modulo' = il modulo aperto, emissione o correzione; 'id:<fattura>' =
