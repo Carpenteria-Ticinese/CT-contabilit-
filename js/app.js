@@ -9105,7 +9105,12 @@ function aggiornaPctSconto(chi) {
   html('f-sc-pct-totale-avviso', '')   // 106.1c (R2) — la riga gialla vicino al Totale c'è solo col riquadro giallo qui sotto
   // 106.1c (R1) — in EUR niente calcolo in CHF e niente «↺ Rifai»: la frase giusta è solo quella del riquadro dello sconto.
   // La % scritta in CHF resta ricordata: tornando in CHF si rivede il calcolo (o il giallo, se il totale è cambiato).
-  if (String(getVal('f-fat-valuta') || 'CHF').toUpperCase() !== 'CHF') { html('f-sc-pct-msg', ''); return }
+  // 106.1d (ricontrollo, N1) — ma uno sconto scritto a mano (anche in EUR) o una fattura aperta fanno dimenticare la %:
+  // se no, tornando in CHF, il giallo direbbe «il totale è cambiato» quando è cambiato solo lo sconto.
+  if (String(getVal('f-fat-valuta') || 'CHF').toUpperCase() !== 'CHF') {
+    if (chi === undefined || chi === 'apertura') scontoPctScritta = null
+    html('f-sc-pct-msg', ''); return
+  }
   var saldo = totaleEditorFattura()
   if (chi === 'pct') { html('f-sc-pct-msg', calcoloPctHtml(scontoPctScritta.pct, saldo)); return }
   if ((chi === 'totale' || chi === 'valuta') && scontoPctScritta) {
