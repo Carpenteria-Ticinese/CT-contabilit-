@@ -5,15 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Contabilità · Carpenteria Ticinese</title>
   <!-- Identità v100: nome, icona e colore uguali dappertutto (00 DIRETTORE\identita) -->
-  <link rel="manifest" href="manifest.json?v=106.0" />
+  <link rel="manifest" href="manifest.json?v=106.1" />
   <meta name="theme-color" content="#1f6fd1" />
-  <link rel="icon" type="image/png" sizes="32x32" href="icone/icona-32.png?v=106.0" />
-  <link rel="apple-touch-icon" href="icone/icona-180.png?v=106.0" />
+  <link rel="icon" type="image/png" sizes="32x32" href="icone/icona-32.png?v=106.1" />
+  <link rel="apple-touch-icon" href="icone/icona-180.png?v=106.1" />
   <meta name="apple-mobile-web-app-title" content="Contabilità" />
   <!-- ?v= : forza il browser a riprendere CSS/JS aggiornati (niente versioni vecchie in cache) -->
-  <link rel="stylesheet" href="css/style.css?v=106.0" />
+  <link rel="stylesheet" href="css/style.css?v=106.1" />
 </head>
-<body data-versione="106.0">
+<body data-versione="106.1">
 
 <div id="versione-banner"></div>
 <div id="app">
@@ -133,7 +133,7 @@
 
     <div class="sidebar-footer">
       Carpenteria Ticinese Sagl<br>
-      <span id="sidebar-versione">Versione 106.0</span>
+      <span id="sidebar-versione">Versione 106.1</span>
     </div>
 
   </aside>
@@ -1588,6 +1588,8 @@
                 📇 Scegli da Anagrafiche
               </button>
             </div>
+            <!-- 106.1 (caso vero «Villa Argentina», 22.12) — nessun contatto, ma una commessa sì: si dice qui sotto, con il tasto -->
+            <div id="f-cli-commessa-avviso" role="status" aria-live="polite"></div>
             <div class="form-hint">
               Scrivi due lettere per cercare, oppure premi &laquo;Scegli da Anagrafiche&raquo;
               per vedere l&rsquo;elenco completo.
@@ -1755,6 +1757,7 @@
           <div class="form-hint" style="margin-bottom:12px">
             Solo se vuoi dare uno sconto a chi paga presto: scrivi lo <strong>sconto</strong> oppure l&rsquo;<strong>importo scontato</strong>
             (l&rsquo;altro si calcola dal totale della fattura). Senza sconto lascia vuoto.
+            Con la <strong>%</strong> lo sconto in CHF si calcola da solo, arrotondato ai 10 CHF: la % serve solo per il calcolo, sulla fattura va l&rsquo;importo in CHF.
             Lo sconto si <strong>salva nella fattura</strong> con &laquo;💾 Salva bozza&raquo;, e la frase per il cliente si mette da sola
             (con &laquo;➕ Metti la frase nella fattura&raquo; la vedi subito fra le righe). Sulla fattura emessa si stampa un secondo QR
             con l&rsquo;importo scontato, sulla pagina dopo.
@@ -1765,6 +1768,13 @@
               <input type="text" inputmode="numeric" id="f-sc-giorni" class="form-input" value="3" maxlength="3" placeholder="es. 10"
                      ondblclick="this.select()" oninput="aggiornaFraseSconto()" />
             </div>
+            <!-- 106.1 (Umberto, 22.12: «almeno per calcolarlo mi serve») — la % calcola i CHF (arrotondati ai 10 CHF); non si salva -->
+            <div class="form-group">
+              <label for="f-sc-pct" class="form-label">Sconto (%)</label>
+              <input type="text" inputmode="decimal" id="f-sc-pct" class="form-input" maxlength="10" placeholder="es. 5"
+                     ondblclick="this.select()" oninput="onScontoPctInput()" aria-describedby="f-sc-pct-msg" />
+            </div>
+            <div id="f-sc-pct-msg" class="sc-pct-msg" role="status" aria-live="polite"></div>
             <div class="form-group">
               <label for="f-sc-sconto" class="form-label">Sconto <span class="dim sc-valuta">(CHF)</span></label>
               <input type="text" inputmode="decimal" id="f-sc-sconto" class="form-input" placeholder="es. 129.00"
@@ -3742,13 +3752,13 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <!-- SheetJS (xlsx) — generazione Excel/CSV, da cdnjs -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="js/qrfattura.js?v=106.0"></script>
-<script src="js/app.js?v=106.0"></script>
+<script src="js/qrfattura.js?v=106.1"></script>
+<script src="js/app.js?v=106.1"></script>
 <!-- 104.1 (Umberto, 9.11.2026): mai versioni vecchie bloccate. aggiorna.js è lo stesso file in tutte le app (copia di quello dell'Hub): NON si modifica.
      A ogni versione: lo stesso numero in versione.json, qui (?v= e data-versione), in data-versione del body e in VERSIONE di app.js.
      Versione con la lettera (105.3b, 105.3c): la lettera va in ?v=, nel body, nella scritta e in VERSIONE; data-versione qui sotto e versione.json
      restano il numero (105.3), perché aggiorna.js li legge come numeri e con una lettera l'avviso «Nuova versione» si spegnerebbe. -->
-<script src="aggiorna.js?v=106.0" data-versione="106.0"></script>
+<script src="aggiorna.js?v=106.1" data-versione="106.1"></script>
 
 </body>
 </html>

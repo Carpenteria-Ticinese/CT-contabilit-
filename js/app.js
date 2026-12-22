@@ -8592,6 +8592,7 @@ async function newFattura(tipo) {
   if (el('f-cli-contatto-id')) el('f-cli-contatto-id').value = ''
   html('f-cli-contatto-legato', '')
   html('f-cli-nome-suggest', '')
+  html('f-cli-commessa-avviso', '')   // 106.1 — il riquadro della commessa era della fattura di prima
   el('f-cli-indirizzo').value = ''
   impostaPaese('f-cli-paese', PAESE_PREDEFINITO)
   paeseFatturaToccato = false   // e' il predefinito, non una scelta
@@ -8709,6 +8710,7 @@ async function editFattura(id, correzione) {
     // salvato: riaprendo una bozza il collegamento deve essere ancora li'.
     if (el('f-cli-contatto-id')) el('f-cli-contatto-id').value = f.contatto_id || ''
     html('f-cli-nome-suggest', '')
+    html('f-cli-commessa-avviso', '')   // 106.1 — il riquadro della commessa era della fattura di prima
     aggiornaLegatoDaId('v', f.contatto_id)
     el('f-cli-indirizzo').value = f.cliente_indirizzo || ''
     impostaPaese('f-cli-paese', f.cliente_paese || PAESE_PREDEFINITO)
@@ -9005,18 +9007,107 @@ function giorniFraseSconto() {
   var t = getVal('f-sc-giorni')
   return (/^\d{1,3}$/.test(t) && Number(t) >= 1 && Number(t) <= 365) ? Number(t) : null
 }
-function onScontoFraseInput(quale) {
+// 106.1 — chi: undefined = scritto a mano nella casella; 'pct' = dalla casella «Sconto (%)»; 'totale' = il totale è cambiato; 'apertura'.
+function onScontoFraseInput(quale, chi) {
   scontoFraseFonte = quale
   var saldo = totaleEditorFattura()
   var v = safeNum(getVal(quale === 'sconto' ? 'f-sc-sconto' : 'f-sc-scontato'))
   setVal(quale === 'sconto' ? 'f-sc-scontato' : 'f-sc-sconto', (v != null && v > 0 && saldo > 0 && v < saldo) ? fmtNumIt(round2(saldo - v)) : '')
   aggiornaFraseSconto()
+  if (typeof aggiornaPctSconto === 'function') aggiornaPctSconto(chi)   // 106.1 (typeof: le prove senza browser prendono le funzioni una per una)
 }
 // Il totale della fattura è cambiato: la casella scritta per ultima resta, l'altra si rifà.
 function onScontoFraseTotale() {
   if (!el('f-sc-sconto')) return
-  if (getVal(scontoFraseFonte === 'sconto' ? 'f-sc-sconto' : 'f-sc-scontato') === '') { aggiornaFraseSconto(); return }
-  onScontoFraseInput(scontoFraseFonte)
+  if (getVal(scontoFraseFonte === 'sconto' ? 'f-sc-sconto' : 'f-sc-scontato') === '') {
+    aggiornaFraseSconto()
+    if (typeof aggiornaPctSconto === 'function') aggiornaPctSconto('totale')   // 106.1
+    return
+  }
+  onScontoFraseInput(scontoFraseFonte, 'totale')
+}
+
+// ── 106.1 (Umberto, 22.12.2026, facendo una fattura vera: «la app non mi fa mettere uno sconto in % solo in numero
+// (va bene nella fattura, ma almeno per calcolarlo mi serve)») — la casella «Sconto (%)».
+// - La % scritta calcola lo sconto in CHF sul totale della fattura (lo stesso dello sconto di oggi, totaleEditorFattura),
+//   arrotondato ai 10 CHF (regola di Umberto: 5–7 % del saldo, ai 10 CHF). Il calcolo si vede sotto le caselle.
+// - CHF (o importo scontato) scritti a mano: la % si rifà da sola, con 1 decimale, solo come informazione.
+// - Il totale cambia dopo: lo sconto in CHF NON si rifà da solo (resta la casella «Sconto»); riquadro giallo con la % di
+//   adesso e i CHF che darebbe la % scritta prima, e il tasto per rifarlo.
+// - La % non si salva: in fattura (PDF e QR) resta solo l'importo in CHF, come prima.
+var scontoPctScritta = null   // { pct, totale }: la % scritta da Umberto e il totale su cui ha calcolato i CHF
+// La % scritta: null = vuoto; NaN = non si legge («5abc», «7,5,1», «-5»); se no il numero (virgola o punto, come safeNum).
+function leggiPctSconto(t) {
+  var s = String(t == null ? '' : t).replace(/[\s'’%]/g, '')
+  if (!s) return null
+  if (!/^\d+([.,]\d*)?$/.test(s)) return NaN   // «5,» mentre si scrive «5,5» vale 5
+  var n = safeNum(s)
+  return n == null ? NaN : n
+}
+// I CHF di una %: esatti (al centesimo) e arrotondati ai 10 CHF.
+function scontoDaPct(pct, saldo) {
+  var esatto = round2(saldo * pct / 100)
+  return { esatto: esatto, arrot: Math.round(esatto / 10) * 10 }
+}
+function pctUnDecimale(sconto, saldo) { return (Math.round(sconto / saldo * 1000) / 10).toFixed(1) }
+function testoPct(p) { return String(p) }   // col punto, come le cifre di tutta l'app (fmtNumIt)
+function calcoloPctHtml(pct, saldo) {
+  var c = scontoDaPct(pct, saldo)
+  return '<div class="sc-pct-calcolo">🧮 ' + esc(testoPct(pct)) + ' % di CHF ' + esc(fmtNumIt(saldo)) + ' = CHF ' + esc(fmtNumIt(c.esatto)) +
+    ' → arrotondato ai 10 CHF: <strong>CHF ' + esc(fmtNumIt(c.arrot)) + '</strong>. La % non si salva: sulla fattura va l\'importo in CHF.</div>'
+}
+function errorePctHtml(testo) { return '<div class="cambio-nota err">❌ ' + esc(testo) + '</div>' }
+function onScontoPctInput() {
+  if (!el('f-sc-pct')) return
+  var t = getVal('f-sc-pct'), p = leggiPctSconto(t)
+  if (p === null) { scontoPctScritta = null; html('f-sc-pct-msg', ''); return }   // svuotata: lo sconto in CHF resta com'è
+  // Da qui in giù, se qualcosa non va: frase rossa vicino al campo e NIENTE cambia (CHF, importo scontato, frase).
+  if (isNaN(p)) { html('f-sc-pct-msg', errorePctHtml('«' + t + '» non si legge come percentuale: scrivi solo il numero, per esempio 5 oppure 5,5. Lo sconto non è cambiato.')); return }
+  var vSc = String(getVal('f-fat-valuta') || 'CHF').toUpperCase()
+  if (vSc !== 'CHF') { html('f-sc-pct-msg', errorePctHtml('In ' + vSc + ' lo sconto si scrive solo nel testo: la % non calcola niente.')); return }
+  var saldo = totaleEditorFattura()
+  if (!(saldo > 0)) { html('f-sc-pct-msg', errorePctHtml('Prima le righe: il totale della fattura è zero, la % non calcola niente.')); return }
+  if (!(p > 0 && p < 100)) { html('f-sc-pct-msg', errorePctHtml('La percentuale dev\'essere più grande di 0 e più piccola di 100. Lo sconto non è cambiato.')); return }
+  var c = scontoDaPct(p, saldo)
+  if (!(c.arrot > 0 && c.arrot < saldo)) {
+    html('f-sc-pct-msg', errorePctHtml('Il ' + testoPct(p) + ' % di CHF ' + fmtNumIt(saldo) + ' è CHF ' + fmtNumIt(c.esatto) + ': arrotondato ai 10 CHF fa CHF ' + fmtNumIt(c.arrot) + '. Scrivi lo sconto in CHF a mano. Lo sconto non è cambiato.'))
+    return
+  }
+  scontoPctScritta = { pct: p, totale: saldo }
+  setVal('f-sc-sconto', fmtNumIt(c.arrot))
+  onScontoFraseInput('sconto', 'pct')
+}
+// «↺ Rifai lo sconto con il 5 %» del riquadro giallo
+function rifaiScontoConPct() {
+  if (!scontoPctScritta) return
+  setVal('f-sc-pct', testoPct(scontoPctScritta.pct))
+  onScontoPctInput()
+  if (el('f-sc-pct')) { try { el('f-sc-pct').focus() } catch (_) {} }
+}
+function aggiornaPctSconto(chi) {
+  if (!el('f-sc-pct')) return
+  var saldo = totaleEditorFattura()
+  if (chi === 'pct') { html('f-sc-pct-msg', calcoloPctHtml(scontoPctScritta.pct, saldo)); return }
+  if (chi === 'totale' && scontoPctScritta) {
+    var scontoOra = safeNum(getVal('f-sc-sconto'))
+    var con = saldo > 0 ? scontoDaPct(scontoPctScritta.pct, saldo) : null
+    var cent = function (v) { return Math.round((v || 0) * 100) }
+    if (con && scontoOra != null && cent(con.arrot) === cent(scontoOra)) { html('f-sc-pct-msg', calcoloPctHtml(scontoPctScritta.pct, saldo)); return }
+    var h = '<div class="avviso-tasto sc-pct-avviso"><span aria-hidden="true">⚠️</span> <span>Il totale è cambiato (prima CHF ' + esc(fmtNumIt(scontoPctScritta.totale)) +
+      ', adesso CHF ' + esc(fmtNumIt(saldo)) + '): lo sconto <strong>non</strong> si è rifatto da solo, resta CHF ' + esc(fmtNumIt(scontoOra || 0)) + '. ' +
+      (saldo > 0 && scontoOra != null ? 'Adesso è il <strong>' + esc(testoPct(pctUnDecimale(scontoOra, saldo))) + ' %</strong> del totale. ' : '') +
+      (con ? 'Con il ' + esc(testoPct(scontoPctScritta.pct)) + ' % scritto prima sarebbe CHF ' + esc(fmtNumIt(con.arrot)) + ' (arrotondato ai 10 CHF).' : '') + '</span>' +
+      (con && con.arrot > 0 && con.arrot < saldo ? '<button type="button" class="btn-secondary" onclick="rifaiScontoConPct()">↺ Rifai lo sconto con il ' + esc(testoPct(scontoPctScritta.pct)) + ' %</button>' : '') + '</div>'
+    html('f-sc-pct-msg', h)
+    return
+  }
+  // Scritto a mano (CHF o importo scontato), apertura, o totale cambiato senza una % scritta: la % è solo un'informazione.
+  scontoPctScritta = null
+  var d = datiFraseSconto()
+  if (d.vuoto || d.errore || !(d.saldo > 0)) { setVal('f-sc-pct', ''); html('f-sc-pct-msg', ''); return }
+  setVal('f-sc-pct', testoPct(pctUnDecimale(d.sconto, d.saldo)))
+  html('f-sc-pct-msg', '<div class="sc-pct-calcolo">ℹ️ La % è calcolata dallo sconto: CHF ' + esc(fmtNumIt(d.sconto)) + ' su CHF ' + esc(fmtNumIt(d.saldo)) +
+    ' = ' + esc(testoPct(pctUnDecimale(d.sconto, d.saldo))) + ' %. Solo un\'informazione: non si salva.</div>')
 }
 // I dati delle caselle: { vuoto } | { errore } | { giorni, sconto, scontato, saldo, frase, avviso }
 function datiFraseSconto() {
@@ -9126,8 +9217,9 @@ function riempiScontoFrase(f) {
   setVal('f-sc-giorni', c ? c.giorni : 3)
   setVal('f-sc-sconto', c && c.sconto > 0 ? fmtNumIt(c.sconto) : '')
   setVal('f-sc-scontato', '')
-  if (c && c.sconto > 0) onScontoFraseInput('sconto')
-  else aggiornaFraseSconto()
+  scontoPctScritta = null   // 106.1 — la % scritta era della fattura di prima
+  if (c && c.sconto > 0) onScontoFraseInput('sconto', 'apertura')
+  else { aggiornaFraseSconto(); if (typeof aggiornaPctSconto === 'function') aggiornaPctSconto('apertura') }
 }
 // 104.8 (Umberto, 7.12.2026: «Lo sconto deve essere un campo salvato nella fattura») — quello che si salva.
 // Caselle piene e giuste → lo sconto delle caselle; e la frase nella fattura deve dire la stessa cosa: se manca, dice
@@ -20899,13 +20991,41 @@ async function rubricaSuggerisci(prefix) {
     }
   }
 
-  if (q.length < 2) { chiudiSuggerimenti(prefix); return }
+  if (q.length < 2) { chiudiSuggerimenti(prefix); if (prefix === 'v') html('f-cli-commessa-avviso', ''); return }   // 106.1
 
   try { await loadContatti() } catch (e) { /* la ricerca è un aiuto, non un requisito */ }
   try { await loadCantieri() } catch (e) { /* 105.4 — le commesse aiutano a trovare, non servono */ }
 
   var r = cercaContatti(contattiCache, cantieriCache, q, c.soloCategoria)   // 105.4 — dentro le parole, anche le commesse
   mostraSuggerimenti(prefix, r.trovati.slice(0, 8), false, r.note)
+  // 106.1 — il riquadro della commessa senza cliente; solo se nel frattempo non è stata scritta un'altra cosa né scelto un contatto
+  if (prefix === 'v' && getVal(c.testo).toLowerCase() === q && !(el(c.hidden) && el(c.hidden).value)) {
+    avvisoCommessaSenzaCliente(r.trovati.length ? [] : commesseSenzaCliente(cantieriCache, q))
+  }
+}
+
+// 106.1 (caso vero, 22.12.2026: Umberto cercava «Villa Argentina» nel cliente della fattura; c'era solo la commessa 26-010,
+// «Lavoro finito», senza contatto) — nessun contatto risponde ma una commessa sì: lo si dice sotto la casella, giallo, con il
+// tasto per Anagrafiche. Pura. Le commesse SENZA cliente collegato (cliente_id vuoto) che rispondono a TUTTE le parole scritte
+// in numero, nome o committente (le colonne già lette da loadCantieri: niente lettura nuova).
+function commesseSenzaCliente(cantieri, q) {
+  var termini = testoCercabile(q).split(/\s+/).filter(Boolean)
+  if (!termini.length) return []
+  return (cantieri || []).filter(function (k) {
+    if (!k || k.cliente_id) return false
+    var h = testoCercabile([k.numero_commessa, k.nome, k.committente].filter(Boolean).join(' '))
+    return termini.every(function (t) { return h.indexOf(t) !== -1 })
+  })
+}
+function avvisoCommessaSenzaCliente(lista) {
+  if (!lista || !lista.length) { html('f-cli-commessa-avviso', ''); return }
+  var k = lista[0]
+  var nome = [k.numero_commessa, k.nome].filter(Boolean).join(' ') + (k.stato ? ' (' + k.stato + ')' : '')
+  var altre = lista.length - 1
+  html('f-cli-commessa-avviso', '<div class="avviso-tasto avviso-commessa-cliente"><span aria-hidden="true">⚠️</span> <span>Trovata la commessa ' + esc(nome) +
+    ', senza cliente collegato' + (altre > 0 ? ' (e ' + altre + (altre === 1 ? ' altra commessa' : ' altre commesse') + ')' : '') +
+    '. Il cliente va creato in Anagrafiche → Contatti.</span>' +
+    '<button type="button" class="btn-secondary" onclick="apriAnagraficheDaScelta(\'v\')">📇 Apri Anagrafiche</button></div>')
 }
 
 // FASE 18 — «📇 Scegli dalla rubrica»: lo stesso menu, ma con TUTTI i contatti
@@ -21000,6 +21120,7 @@ async function scegliContatto(prefix, id) {
   if (el(c.testo))  el(c.testo).value = contattoNome(x)
   if (el(c.hidden)) el(c.hidden).value = id
   chiudiSuggerimenti(prefix)
+  if (prefix === 'v') html('f-cli-commessa-avviso', '')   // 106.1 — scelto un contatto: il riquadro della commessa va via
 
   // FASE 29 — scelto il fornitore sull'acquisto, le sue offerte vanno in cima.
   if (prefix === 'a' && typeof riempiTendinaOfferte === 'function') {
@@ -33701,7 +33822,7 @@ window.addEventListener('beforeunload', function (ev) {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '106.0'
+var VERSIONE = '106.1'
 
 function controllaVersionePagina() {
   try {

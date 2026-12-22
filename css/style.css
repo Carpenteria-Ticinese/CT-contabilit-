@@ -4081,6 +4081,16 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 /* ── 104.8 C — la frase pronta dello sconto, nella modifica della fattura ── */
 .sconto-frase-campi { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; }
 .sconto-frase-campi .form-group { flex: 1 1 180px; margin-bottom: 0; }
+/* 106.1 — il calcolo della %, la frase rossa e il riquadro giallo: sotto le caselle (riga intera); al telefono, dove le caselle
+   vanno una sotto l'altra, subito sotto «Sconto (%)» */
+.sconto-frase-campi .sc-pct-msg { flex: 1 1 100%; order: 10; font-size: 16px; line-height: 1.5; }
+.sconto-frase-campi .sc-pct-msg:empty { display: none; }
+.sc-pct-msg .avviso-tasto { margin-top: 0; }
+.sc-pct-avviso > span:nth-child(2), .avviso-commessa-cliente > span:nth-child(2) { flex: 1 1 240px; }   /* l'icona resta accanto al testo */
+@media (max-width: 560px) { .sconto-frase-campi .sc-pct-msg { order: 0; } }
+/* 106.1 — commessa trovata senza cliente: sotto la casella del cliente */
+#f-cli-commessa-avviso:empty { display: none; }
+#f-cli-commessa-avviso .avviso-tasto { margin: 8px 0 4px; }
 .sconto-frase-anteprima { margin: 12px 0; font-size: 16px; line-height: 1.5; }
 .sconto-frase-anteprima .frase { background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; }
 /* 104.9 — «Data da», «Data a» e «✔️ Applica» insieme: il tasto sta accanto alle date (al telefono va sotto) */
