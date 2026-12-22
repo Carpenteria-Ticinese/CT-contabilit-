@@ -8724,9 +8724,9 @@ async function editFattura(id, correzione) {
       if (correzione) correzione.scontoPrima = scontoCampoDi(f)   // 104.9f3 — lo sconto salvato prima: con le caselle in errore resta com'è
       if (correzione) { correzione.ibanPrima = f.iban || ''; correzione.pagata = f.stato_pagamento === 'pagato' }   // 105.6 R1/R2 — il conto con cui è uscita
       // 106.0b gen2 c2b3 (R-b2-2, regola fissa di Umberto: le fatture emesse prima dell'iscrizione IVA non hanno IVA, mai) —
-      // la emessa «ha l'IVA» se una sua riga salvata ha un codice IVA o se la sua IVA non è zero. Senza: la riga aggiunta nasce
-      // senza codice e «💾 Salva la correzione» non si ferma per il codice.
-      if (correzione) correzione.conIva = fatturaEmessaConIva(f, righe)
+      // la emessa «ha l'IVA» se la sua IVA non è zero o una sua riga salvata ha IVA o un codice IVA (fatturaHaIva, come la stampa:
+      // c2b4, N-b3-1). Senza: la riga aggiunta nasce senza codice e «💾 Salva la correzione» non si ferma per il codice.
+      if (correzione) correzione.conIva = fatturaHaIva(f, righe || [])
       impostaModoCorrezione(correzione)
     }
     // 104 — una fattura che ha già la sua riga, senza un calcolo da rifare: la tiene.
@@ -9210,7 +9210,7 @@ function codiceIvaOrdinaria() {
   return stessi.filter(function (c) { return /ordinari|normal/i.test(String(c.descrizione || '')) })[0] || stessi[0] || null
 }
 // Il codice di una riga NUOVA nel modulo ('' = nessuno, come prima). c2b2 (R7): anche nella correzione di una emessa;
-// c2b3 (R-b2-2): solo se la emessa ha già l'IVA (fatturaEmessaConIva). Una emessa senza IVA (prima dell'iscrizione) non la prende mai.
+// c2b3 (R-b2-2): solo se la emessa ha già l'IVA (fatturaHaIva, c2b4). Una emessa senza IVA (prima dell'iscrizione) non la prende mai.
 function codiceIvaRigaNuova() {
   if (editorTipo === 'nota_credito') return ''
   if (editorCorrezione && editorCorrezione.conIva !== true) return ''
@@ -9240,11 +9240,7 @@ function righeSenzaCodiceIvaCorrezione() {
   if (!editorCorrezione || editorCorrezione.conIva !== true) return []   // c2b3 (R-b2-2) — emessa senza IVA: nessuna IVA, mai
   return righeSenzaCodiceIvaModulo().filter(function (n) { return !rigaLettaDalDb(fatturaRighe[n.i]) })
 }
-// c2b3 (R-b2-2) — una fattura emessa ha l'IVA se una riga salvata ha il codice IVA, o se la sua IVA salvata non è zero.
-function fatturaEmessaConIva(f, righe) {
-  if (Math.abs(safeNum(f && f.totale_iva) || 0) >= 0.005) return true
-  return (righe || []).some(function (r) { return !!(r && r.codice_iva_id) })
-}
+// c2b4 (N-b3-1) — «la emessa ha l'IVA» lo dice fatturaHaIva, la stessa funzione della stampa (niente seconda funzione).
 // Le righe che all'uscita non possono restare senza codice: voce con descrizione e importo, codice vuoto.
 // Torna [{ i: indice nella lista, pos: il numero che la riga ha a schermo e in stampa }]. Nota di credito o IVA non dovuta: [].
 function righeSenzaCodiceIva(righe, tipo, giorno) {
@@ -12461,9 +12457,15 @@ function rigaStampaScontoCassa(f, v) {
 
 // 104 — la fattura dice da sola se ha l'IVA: conta quello che è stato emesso, non l'impostazione di oggi
 // (che può essere cambiata, o non ancora letta). Se l'IVA è nel totale, si stampa.
+// 106.0b gen2 c2b4 (N-b3-1) — UNICA funzione «la fattura ha l'IVA», per la stampa E per la correzione (editFattura → correzione.conIva):
+// ha l'IVA se l'IVA salvata non è zero, o se una riga (non testo/titolo) ha IVA o un codice IVA. Un codice c'è solo se la ditta era
+// soggetta quando l'ha scritta (senza «Soggetto IVA» il modulo non ha la colonna): anche con sole righe esenti 0 % è una fattura con l'IVA.
+// Le fatture emesse prima dell'iscrizione (nessun codice, IVA zero) non l'hanno, mai (regola fissa di Umberto).
 function fatturaHaIva(f, righe) {
   if (Math.abs(safeNum(f && f.totale_iva) || 0) >= 0.005) return true
-  return (righe || []).some(function (r) { return r.tipo_riga !== 'testo' && r.tipo_riga !== 'titolo' && Math.abs(safeNum(r.iva_riga) || 0) >= 0.005 })
+  return (righe || []).some(function (r) {
+    return !!r && r.tipo_riga !== 'testo' && r.tipo_riga !== 'titolo' && (Math.abs(safeNum(r.iva_riga) || 0) >= 0.005 || !!r.codice_iva_id)
+  })
 }
 // 104 — un documento non stampa mai un totale che non è la somma di quello che si vede:
 // imponibile + IVA (se si stampa) + arrotondamento = totale documento, al centesimo.
