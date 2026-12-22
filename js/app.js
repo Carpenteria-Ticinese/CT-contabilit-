@@ -9249,6 +9249,7 @@ function riempiScontoFrase(f) {
   setVal('f-sc-giorni', c ? c.giorni : 3)
   setVal('f-sc-sconto', c && c.sconto > 0 ? fmtNumIt(c.sconto) : '')
   setVal('f-sc-scontato', '')
+  setVal('f-sc-pct', '')   // 106.1f (controllo N2, C1) — anche la % a schermo era della fattura di prima: in EUR nessuno la rifà
   scontoPctScritta = null   // 106.1 — la % scritta era della fattura di prima
   if (c && c.sconto > 0) onScontoFraseInput('sconto', 'apertura')
   else { aggiornaFraseSconto(); if (typeof aggiornaPctSconto === 'function') aggiornaPctSconto('apertura') }
