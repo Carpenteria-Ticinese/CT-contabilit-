@@ -9191,7 +9191,7 @@ function aggiornaFraseSconto() {
   // 104.9f7 (Direttore) — le caselle portano la moneta della fattura (mai «(CHF)» su una fattura in EUR); in EUR il riquadro lo dice chiaro.
   var vSc = String(getVal('f-fat-valuta') || 'CHF').toUpperCase()
   try { document.querySelectorAll('#f-sconto-frase-card .sc-valuta').forEach(function (s) { s.textContent = '(' + vSc + ')' }) } catch (_) {}
-  var avvisoValuta = ''   // 106.2 (N2) — la copia sotto la tendina «Valuta»
+  var avvisoValuta = ''   // 106.3 (N2) — la copia sotto la tendina «Valuta»
   if (vSc !== 'CHF') {
     var fraseSvuota = '<span aria-hidden="true">⚠️</span> <span>In ' + esc(vSc) + ' lo sconto si scrive solo nel testo: svuota le caselle. ' +
       'Il secondo QR non si fa; quando arriva il pagamento, lo sconto si registra a mano.</span>'
@@ -9209,12 +9209,12 @@ function aggiornaFraseSconto() {
       (d.avviso ? '<div class="cambio-nota avviso" style="margin-top:8px">⚠️ ' + esc(d.avviso) + '</div>' : '')
   }
   html('f-sc-anteprima', h)
-  // 106.2 (N2, regola di Umberto 7.12 «l'avviso vicino al tasto che l'ha fatto partire») — scelto EUR (o USD) con le caselle
+  // 106.3 (N2, regola di Umberto 7.12 «l'avviso vicino al tasto che l'ha fatto partire») — scelto EUR (o USD) con le caselle
   // dello sconto scritte, la stessa frase anche subito sotto la tendina «Valuta», con i tasti per decidere lì. Solo schermo:
   // niente cambia nei calcoli, nel PDF o nel QR.
   if (el('f-fat-valuta-avviso')) html('f-fat-valuta-avviso', avvisoValuta)
 }
-// 106.2 (N2) — «🧹 Svuota le caselle dello sconto» dell'avviso sotto la Valuta: come svuotarle a mano (%, Sconto, Importo scontato).
+// 106.3 (N2) — «🧹 Svuota le caselle dello sconto» dell'avviso sotto la Valuta: come svuotarle a mano (%, Sconto, Importo scontato).
 function svuotaCaselleSconto() {
   if (!el('f-sc-sconto')) return
   setVal('f-sc-pct', ''); setVal('f-sc-sconto', ''); setVal('f-sc-scontato', '')
@@ -33876,7 +33876,7 @@ window.addEventListener('beforeunload', function (ev) {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '106.1'
+var VERSIONE = '106.3'
 
 function controllaVersionePagina() {
   try {

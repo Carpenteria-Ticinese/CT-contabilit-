@@ -4096,7 +4096,7 @@ tr.riga-bozza > td:first-child { box-shadow: inset 4px 0 0 #b45309; }
 #f-sc-pct-totale-avviso { display: block; max-width: 100%; }
 #f-sc-pct-totale-avviso .avviso-tasto { margin: 6px 0 0; font-size: 16px; }
 .sc-pct-totale > span:nth-child(2) { flex: 1 1 200px; }
-/* 106.2 (N2) — l'avviso EUR dello sconto anche subito sotto la tendina «Valuta» della fattura, con i suoi tasti */
+/* 106.3 (N2) — l'avviso EUR dello sconto anche subito sotto la tendina «Valuta» della fattura, con i suoi tasti */
 #f-fat-valuta-avviso:empty { display: none; }
 #f-fat-valuta-avviso .avviso-tasto { margin: 8px 0 0; font-size: 16px; }
 #f-fat-valuta-avviso .btn-secondary { min-height: 44px; }   /* tasti grandi: anche con i guanti */
