@@ -9191,18 +9191,38 @@ function aggiornaFraseSconto() {
   // 104.9f7 (Direttore) — le caselle portano la moneta della fattura (mai «(CHF)» su una fattura in EUR); in EUR il riquadro lo dice chiaro.
   var vSc = String(getVal('f-fat-valuta') || 'CHF').toUpperCase()
   try { document.querySelectorAll('#f-sconto-frase-card .sc-valuta').forEach(function (s) { s.textContent = '(' + vSc + ')' }) } catch (_) {}
+  var avvisoValuta = ''   // 106.2 (N2) — la copia sotto la tendina «Valuta»
   if (vSc !== 'CHF') {
+    var fraseSvuota = '<span aria-hidden="true">⚠️</span> <span>In ' + esc(vSc) + ' lo sconto si scrive solo nel testo: svuota le caselle. ' +
+      'Il secondo QR non si fa; quando arriva il pagamento, lo sconto si registra a mano.</span>'
     h += (d.vuoto && !getVal('f-sc-pct'))   // 106.1c (R1) — anche la % è una casella: scritta in EUR → «svuota le caselle»
       ? '<div class="nota-cruscotto"><span aria-hidden="true">ℹ️</span><span>In ' + esc(vSc) + ' lo sconto si scrive solo nel testo: lascia vuote le caselle.</span></div>'
-      : '<div class="avviso-tasto"><span aria-hidden="true">⚠️</span> <span>In ' + esc(vSc) + ' lo sconto si scrive solo nel testo: svuota le caselle. ' +
-        'Il secondo QR non si fa; quando arriva il pagamento, lo sconto si registra a mano.</span></div>'
+      : '<div class="avviso-tasto">' + fraseSvuota + '</div>'
+    if (!(d.vuoto && !getVal('f-sc-pct'))) {
+      avvisoValuta = '<div class="avviso-tasto avviso-valuta-sconto">' + fraseSvuota +
+        '<button type="button" class="btn-secondary" onclick="svuotaCaselleSconto()">🧹 Svuota le caselle dello sconto</button>' +
+        '<button type="button" class="btn-secondary" onclick="vaiAlleCaselleSconto()">⬇ vedi Sconto</button></div>'
+    }
   } else if (d.errore) h += '<div class="cambio-nota err">❌ ' + esc(d.errore) + '</div>'
   else if (!d.vuoto) {
     h += '<div style="margin-bottom:6px">' + (c ? 'Prende il posto della frase che c\'è già. ' : '') + 'Frase che va nella fattura:</div><div class="frase">' + esc(d.frase) + '</div>' +
       (d.avviso ? '<div class="cambio-nota avviso" style="margin-top:8px">⚠️ ' + esc(d.avviso) + '</div>' : '')
   }
   html('f-sc-anteprima', h)
+  // 106.2 (N2, regola di Umberto 7.12 «l'avviso vicino al tasto che l'ha fatto partire») — scelto EUR (o USD) con le caselle
+  // dello sconto scritte, la stessa frase anche subito sotto la tendina «Valuta», con i tasti per decidere lì. Solo schermo:
+  // niente cambia nei calcoli, nel PDF o nel QR.
+  if (el('f-fat-valuta-avviso')) html('f-fat-valuta-avviso', avvisoValuta)
 }
+// 106.2 (N2) — «🧹 Svuota le caselle dello sconto» dell'avviso sotto la Valuta: come svuotarle a mano (%, Sconto, Importo scontato).
+function svuotaCaselleSconto() {
+  if (!el('f-sc-sconto')) return
+  setVal('f-sc-pct', ''); setVal('f-sc-sconto', ''); setVal('f-sc-scontato', '')
+  onScontoPctInput()
+  onScontoFraseInput('sconto')
+  moduloModificato('fattura')
+}
+// «⬇ vedi Sconto» dell'avviso sotto la Valuta usa vaiAlleCaselleSconto() che c'è già (104.9f4, più giù): casella «Sconto» al centro, col fuoco.
 // La frase nelle righe: cambia la prima riga di testo che dice uno sconto, o ne aggiunge una in fondo. Torna l'indice cambiato (−1 = aggiunta).
 function scriviFraseScontoNelleRighe(frase) {
   var i = -1
