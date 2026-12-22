@@ -8150,7 +8150,7 @@ async function salvaCorrezione() {
         'Numero e data di emissione restano. La versione di prima va nello storico della fattura e non si cancella.')) return
     await maybeSaveNewIbanToRubrica()
     html('fatture-edit-banner', loadingRow('Salvataggio della correzione…'))
-    if (confIvaCorr) await registraConfermaIva(c.id, avvIvaCorr)   // 106.0 — prima della correzione: se non si scrive, non si salva
+    if (confIvaCorr) await registraConfermaIva(c.id, avvIvaCorr, true)   // 106.0 — prima della correzione: se non si scrive, non si salva (R-b4-1: e.confermaIva)
     const { error } = await sb.rpc('tm_conta_correggi_fattura', {
       p_fattura_id: c.id, p_numero_conferma: c.numero, p_motivo: c.motivo,
       p_testata: header, p_righe: righe })
@@ -8214,7 +8214,8 @@ async function salvaCorrezione() {
                                ' CHF: le cifre del contratto si sono rifatte.' : '') +
       (avvisi.length ? '\n\n' + avvisi.join('\n') : ''))
   } catch (e) {
-    showFattureBanner('fatture-edit-banner', 'err', 'Correzione non salvata: ' + messaggioCorrezione(e))
+    if (e && e.confermaIva) mostraConfermaNonSalvata('modulo', e)   // 106.0 (R-b4-1) — al posto della riga ✅, accanto al tasto
+    else showFattureBanner('fatture-edit-banner', 'err', 'Correzione non salvata: ' + messaggioCorrezione(e))
   } finally {
     if (btn) btn.disabled = false
   }
@@ -9261,19 +9262,53 @@ async function confermaRigheSenzaIva(chiave) {
 // «iva_riga_senza_codice_confermata:<id fattura>», una riga per conferma. Nessuna colonna nuova (Direttore, 22.12). Si vede nella
 // scheda della fattura, sopra lo storico (rigaConfermeIvaHtml). Si scrive PRIMA del numero: se non si scrive, non si emette.
 function chiaveConfermaIva(id) { return 'iva_riga_senza_codice_confermata:' + id }
-async function registraConfermaIva(id, testo) {
+// 106.0 (R-b4-1 del ricontrollo) — la conferma non scritta ha la SUA frase e il SUO errore (e.confermaIva): non passa da
+// friendlyFatturaError (che vedendo «emessa» diceva «Questa fattura è emessa…», falso) e accanto al tasto prende il posto della riga ✅.
+function fraseConfermaNonSalvata(perCorrezione) {
+  return perCorrezione ? 'La conferma non è stata salvata: la correzione NON è salvata. Riprova.'
+    : 'La conferma non è stata salvata: la fattura NON è emessa. Riprova.'
+}
+function erroreConfermaIva(perCorrezione, causa) {
+  var e = new Error(fraseConfermaNonSalvata(perCorrezione) + (causa ? ' (Causa: ' + causa + ')' : ''))
+  e.confermaIva = true
+  return e
+}
+// dove: 'modulo' (emissione dal modulo, ultima porta, correzione), 'scheda', 'riuso' — in cima e accanto al tasto, rosso
+function mostraConfermaNonSalvata(dove, e) {
+  var testo = (e && e.message) || fraseConfermaNonSalvata(false), x = null
+  var box = '<div class="avviso-tasto avviso-emetti-sconto avviso-rosso avviso-conferma-non-salvata" role="alert"><span aria-hidden="true">❌</span> <span>' + esc(testo) + '</span></div>'
+  if (dove === 'scheda') {
+    showFattureBanner('fatture-detail-banner', 'err', testo)
+    var vecchio = el('fatture-emetti-esito'); if (vecchio && vecchio.parentNode) vecchio.parentNode.removeChild(vecchio)
+    var b = document.querySelector('#fatture-detail-actions button[onclick^="emettiFatturaById"]')
+    if (b) b.insertAdjacentHTML('afterend', '<div id="fatture-emetti-esito" class="stampa-avviso-slot" role="status">' + box + '</div>')
+    x = el('fatture-emetti-esito')
+  } else if (dove === 'riuso') {
+    var conf = document.querySelectorAll('#riuso-sconto .riuso-conferma-iva')
+    for (var k = 0; k < conf.length; k++) conf[k].parentNode.removeChild(conf[k])
+    html('riuso-errore', box)
+    x = el('riuso-errore')
+  } else {
+    _avvisiCodiceIva = {}   // i riquadri ricordati non si rifanno sopra questo
+    showFattureBanner('fatture-edit-banner', 'err', testo)
+    html('f-fat-salva-esito', box)
+    x = el('f-fat-salva-esito')
+  }
+  if (x && x.scrollIntoView) { try { x.scrollIntoView({ block: 'nearest' }) } catch (_) {} }
+}
+async function registraConfermaIva(id, testo, perCorrezione) {
   var chiave = chiaveConfermaIva(id)
   // quello che c'è già si rilegge adesso dal database (un'altra finestra può aver scritto): si aggiunge una riga, non si sostituisce
   const { data: gia, error: eGia } = await sb.from('tm_conta_impostazioni').select('valore').eq('azienda_id', currentAziendaId).eq('chiave', chiave).maybeSingle()
-  if (eGia) throw new Error('la conferma della riga senza codice IVA non si è salvata (' + (eGia.message || eGia) + ')')
+  if (eGia) throw erroreConfermaIva(perCorrezione, eGia.message || String(eGia))
   var prima = gia && gia.valore ? String(gia.valore) : ''
   var valore = (prima ? prima + '\n' : '') + testo
   const { data, error } = await sb.from('tm_conta_impostazioni')
     .upsert({ azienda_id: currentAziendaId, chiave: chiave, valore: valore, note: 'Conferme del titolare: righe di questa fattura senza codice IVA (106.0, modo avviso). Una riga per conferma.' },
             { onConflict: 'azienda_id,chiave' })
     .select('chiave')
-  if (error) throw new Error('la conferma della riga senza codice IVA non si è salvata (' + (error.message || error) + ')')
-  if (!data || !data.length) throw new Error('la conferma della riga senza codice IVA non si è salvata (il database non ha scritto niente: permessi?)')
+  if (error) throw erroreConfermaIva(perCorrezione, error.message || String(error))
+  if (!data || !data.length) throw erroreConfermaIva(perCorrezione, 'il database non ha scritto niente: permessi?')
   if (!impostazioniConta) impostazioniConta = {}
   impostazioniConta[chiave] = valore
 }
@@ -10860,7 +10895,7 @@ async function doEmitCorrente(firmaMostrata) {
     }
     // 106.0 (modo avviso) — la conferma resta scritta PRIMA del numero: se non si scrive, la fattura non si emette.
     var testoConfNum = ckNum.confermataIva ? testoConfermaIva(ckNum.confermataIva.righe, ckNum.confermataIva.conferma, '📨 Emetti') : ''
-    if (testoConfNum) { try { await registraConfermaIva(editorFatturaId, testoConfNum) } catch (eC) { throw new Error((eC.message || eC) + '. La fattura non è emessa: riprova.') } }
+    if (testoConfNum) await registraConfermaIva(editorFatturaId, testoConfNum)   // non scritta → e.confermaIva, qui sotto (R-b4-1)
     const { data, error } = await sb.rpc('tm_conta_emetti_fattura', { p_fattura_id: editorFatturaId })
     if (error) throw error
     var emessa = Array.isArray(data) ? data[0] : data
@@ -10893,7 +10928,8 @@ async function doEmitCorrente(firmaMostrata) {
       fattureBackToList()
     }
   } catch (e) {
-    showFattureBanner('fatture-edit-banner', 'err', 'Emissione: ' + friendlyFatturaError(e))
+    if (e && e.confermaIva) mostraConfermaNonSalvata('modulo', e)   // 106.0 (R-b4-1) — frase vera, non friendlyFatturaError
+    else showFattureBanner('fatture-edit-banner', 'err', 'Emissione: ' + friendlyFatturaError(e))
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '📨 Emetti (assegna numero)' }
   }
@@ -10955,7 +10991,7 @@ async function doEmitById(id, firmaMostrata) {
     if (ckNumS.blocco) { html('fatture-detail-banner', ''); mostraBloccoEmissione('scheda', ckNumS, id); return }
     // 106.0 (modo avviso) — la conferma resta scritta PRIMA del numero: se non si scrive, la fattura non si emette.
     var testoConfS = ckNumS.confermataIva ? testoConfermaIva(ckNumS.confermataIva.righe, ckNumS.confermataIva.conferma, '📨 Emetti della scheda') : ''
-    if (testoConfS) { try { await registraConfermaIva(id, testoConfS) } catch (eC) { throw new Error((eC.message || eC) + '. La fattura non è emessa: riprova.') } }
+    if (testoConfS) await registraConfermaIva(id, testoConfS)   // non scritta → e.confermaIva, qui sotto (R-b4-1)
     const { error } = await sb.rpc('tm_conta_emetti_fattura', { p_fattura_id: id })
     if (error) throw error
     // 72·3 — su una fattura normale torna vuoto dopo una lettura.
@@ -10973,7 +11009,8 @@ async function doEmitById(id, firmaMostrata) {
     else if (testoConfS) showFattureBanner('fatture-detail-banner', 'ok', 'Fattura' + (currentDetailFattura && currentDetailFattura.numero ? ' n. ' + currentDetailFattura.numero : '') +
       ' emessa alle ' + oraAdesso() + '.\n✅ ' + testoConfS + ': resta scritto nella scheda (riga gialla qui sotto).')   // 106.0 (modo avviso)
   } catch (e) {
-    showFattureBanner('fatture-detail-banner', 'err', 'Emissione: ' + friendlyFatturaError(e))
+    if (e && e.confermaIva) mostraConfermaNonSalvata('scheda', e)   // 106.0 (R-b4-1) — frase vera, non friendlyFatturaError
+    else showFattureBanner('fatture-detail-banner', 'err', 'Emissione: ' + friendlyFatturaError(e))
   }
 }
 
@@ -13253,7 +13290,7 @@ async function aggiornaRiusoSconto() {
     if (opt && ck.fs) opt.textContent = (ck.fs.cliente_nome || '—') + ' · ' + fmtImporto(ck.fs.totale, ck.fs.valuta)
     html('riuso-sconto', '<div class="riuso-sconto-riga"><strong>✂️ Sconto per pagamento rapido:</strong> ' +
       esc(ck.tipo === 'sconto' ? 'la fattura nuova non si può emettere così (vedi il riquadro giallo qui sotto).' : (ck.riga || 'nessuno')) + '</div>' +
-      (ck.avvisoIva ? '<div class="riuso-sconto-riga">✅ ' + esc(ck.avvisoIva) + '</div>' : ''))   // 106.0 (modo avviso) — confermata («✅ Confermo, è voluto»)
+      (ck.avvisoIva ? '<div class="riuso-sconto-riga riuso-conferma-iva">✅ ' + esc(ck.avvisoIva) + '</div>' : ''))   // 106.0 (modo avviso) — confermata («✅ Confermo, è voluto»)
     html('riuso-errore', ck.blocco ? bloccoEmissioneHtml('riuso', ck, id) : '')
   } catch (e) {
     if (getVal('riuso-bozza') !== id) return
@@ -13308,7 +13345,8 @@ async function confermaRiuso() {
     showFattureBanner('fatture-detail-banner', 'ok', 'Il numero ' + nuova.numero + ' ora è di ' + (nuova.cliente_nome || '—') +
       '. La fattura vecchia è nell\'archivio nascosto, con la riga nello storico.')
   } catch (e) {
-    showFattureBanner('riuso-errore', 'err', 'Numero NON riusato: ' + (e.message || e))
+    if (e && e.confermaIva) mostraConfermaNonSalvata('riuso', e)   // 106.0 (R-b4-1) — al posto della riga ✅, sopra il tasto
+    else showFattureBanner('riuso-errore', 'err', 'Numero NON riusato: ' + (e.message || e))
   } finally {
     if (btn) btn.disabled = false
   }
