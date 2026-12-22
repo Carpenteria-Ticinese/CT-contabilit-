@@ -33528,7 +33528,7 @@ window.addEventListener('beforeunload', function (ev) {
 // modulo perde il lavoro. Lo dice, e lascia premere.
 // ══════════════════════════════════════════════════════════════════════════════
 
-var VERSIONE = '106.0b'
+var VERSIONE = '106.0'
 
 function controllaVersionePagina() {
   try {
